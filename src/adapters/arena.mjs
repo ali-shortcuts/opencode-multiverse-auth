@@ -1,0 +1,787 @@
+// src/adapters/arena.mjs — the arena.ai (LMArena) Direct Chat web lane.
+//
+// Arena's web app speaks a Next.js internal API in front of Supabase Auth.
+// The whole protocol the bridge uses is the one the browser uses:
+//
+//   login    POST /nextjs-api/sign-in/email   {email, password}   -> cookies
+//   session  cookie arena-auth-prod-v1        "base64-" + urlsafe b64 of
+//            {access_token, refresh_token, expires_at}; chunks .0/.1/.2 at
+//            3180 bytes when the session is long
+//   refresh  POST {supabase-iss}/token?grant_type=refresh_token  (apikey =
+//            anon key), or a GET / on the origin and reading Set-Cookie
+//   models   GET  /nextjs-api/model-catalog   UUID ids + publicName
+//   chat     POST /nextjs-api/stream/create-evaluation            (new conv)
+//            POST /nextjs-api/stream/post-to-evaluation/{convId} (follow-up)
+//            body: {id, mode:"direct-battle", modelAId, userMessageId,
+//                   modelAMessageId, userMessage:{content,…}, modality,
+//                   recaptchaV3Token}  as Content-Type text/plain
+//   stream   a0:"text" ag:"thinking" a2/ak media ac citations a3 error
+//            ad:{"finishReason":…}
+//
+// Arena keeps the transcript server-side per conversation, so the bridge
+// reuses a conversation when the incoming messages are a strict append of
+// what it already sent (hash-chain match) and folds system + older history
+// into the prompt when a fresh conversation is needed.
+//
+// The reCAPTCHA v3 token (action chat_submit, ~115 s lifetime) is minted by
+// arena.ai in a real logged-in browser. The bridge never solves challenges:
+// it caches a token pushed to it — via the `set-recaptcha-token` action or
+// the `recaptchaToken` option — and fails with actionable guidance when it
+// has none and `allowMissingRecaptcha` is false.
+
+import {
+  ARENA_COOKIE,
+  arenaSessionExpiresAt,
+  buildArenaCookieHeader,
+  decodeArenaSession,
+  isArenaSessionUsable,
+  looksLikeEmailCredentials,
+  normaliseArenaAuthInput,
+  parseJsonSafe,
+  supabaseAuthBase,
+  arenaRefreshTokenOf,
+  encodeArenaSession
+} from "../core/session.mjs"
+import { jwtPayload } from "../core/session.mjs"
+import { parseArenaLine, sseLines, sseErrorResponse } from "../core/sse.mjs"
+import { fingerprint } from "../core/cache.mjs"
+import { uuid7, randomId } from "../core/uuid7.mjs"
+
+const RECAPTCHA_TTL_MS = 110_000
+const CONVERSATION_LIMIT = 100
+const CONVERSATION_TTL_MS = 24 * 60 * 60 * 1000
+const DEFAULT_FOLD_BUDGET = 24_000
+const ANON_KEY_MAX = 2000
+
+function hashChain(messages, model) {
+  const hashes = []
+  let acc = fingerprint(`arena:${model}`)
+  for (const message of Array.isArray(messages) ? messages : []) {
+    acc = fingerprint(`${acc}|${message?.role}|${JSON.stringify(message?.content ?? "")}`)
+    hashes.push(acc)
+  }
+  return hashes
+}
+
+function flattenContent(content) {
+  if (content == null) return ""
+  if (typeof content === "string") return content
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => (typeof part === "string" ? part : part?.text || ""))
+      .filter(Boolean)
+      .join("\n")
+  }
+  return ""
+}
+
+// Folds system prompt + older turns into one transcript so a fresh Arena
+// conversation still receives the context it needs. Oldest lines are cut
+// first when the budget is exceeded.
+export function foldPrompt(messages, { budget = DEFAULT_FOLD_BUDGET } = {}) {
+  const list = Array.isArray(messages) ? messages : []
+  const system = []
+  const convo = []
+  for (const raw of list) {
+    const role = String(raw?.role || "").toLowerCase()
+    const text = flattenContent(raw?.content)
+    if (!text.trim()) continue
+    if (role === "system" || role === "developer") system.push(text)
+    else if (role === "user") convo.push(`User: ${text}`)
+    else if (role === "assistant") convo.push(`Assistant: ${text}`)
+    else if (role === "tool") convo.push(`[Tool result]: ${text}`)
+  }
+
+  const current = convo.length ? convo[convo.length - 1] : ""
+  const older = convo.slice(0, -1)
+
+  let transcript = ""
+  const lines = [...older]
+  while (lines.length) {
+    const candidate = lines.join("\n\n")
+    if (
+      candidate.length + system.join("\n").length + current.length <=
+      budget
+    ) {
+      transcript = candidate
+      break
+    }
+    lines.shift()
+  }
+  if (!lines.length) transcript = older.join("\n\n")
+
+  const parts = []
+  if (system.length) parts.push(system.join("\n\n"))
+  if (transcript) parts.push("Earlier conversation:\n\n" + transcript)
+  if (current) parts.push(current)
+  return parts.join("\n\n")
+}
+
+function pickConversation(store, hashes) {
+  const now = Date.now()
+  let best = null
+  for (const [key, entry] of store) {
+    if (now - entry.at > CONVERSATION_TTL_MS) {
+      store.delete(key)
+      continue
+    }
+    const stored = entry.hashes
+    // The follow-up may append several messages (assistant reply + the new
+    // user turn), so any strict prefix wins — the longest one is best.
+    if (!stored.length || hashes.length <= stored.length) continue
+    let match = true
+    for (let i = 0; i < stored.length; i += 1) {
+      if (stored[i] !== hashes[i]) {
+        match = false
+        break
+      }
+    }
+    if (match && (!best || stored.length > best.hashes.length)) {
+      best = entry
+    }
+  }
+  if (store.size > CONVERSATION_LIMIT) {
+    while (store.size > CONVERSATION_LIMIT) {
+      store.delete(store.keys().next().value)
+    }
+  }
+  return best
+}
+
+function rememberConversation(store, hashes, conversationId) {
+  store.set(hashes[hashes.length - 1] || randomId(), {
+    hashes: [...hashes],
+    conversationId,
+    at: Date.now()
+  })
+  while (store.size > CONVERSATION_LIMIT) {
+    store.delete(store.keys().next().value)
+  }
+}
+
+export const arenaAdapter = {
+  id: "arena",
+  label: "Arena",
+  sdk: "@ai-sdk/openai-compatible",
+
+  bridge: true,
+
+  // Arena's terms allow one account per user; the loader warns when a
+  // second account shows up in the same host.
+  allowMultiAccount: false,
+  minTokenLength: 10,
+
+  notice:
+    "Personal-use bridge to your own arena.ai account, speaking the same " +
+    "protocol as the web app. Conversations may be disclosed to AI " +
+    "providers or publicly — never send private code, credentials or " +
+    "sensitive data. The protocol is not a published API and can change " +
+    "at any time.",
+
+  actions: [
+    { id: "diagnose", label: "Run a self-test" },
+    { id: "refresh-usage", label: "Read usage again" },
+    {
+      id: "set-recaptcha-token",
+      label: "Push a fresh reCAPTCHA token from your browser"
+    },
+    { id: "refresh-session", label: "Refresh the Arena session now" }
+  ],
+
+  defaults: {
+    apiBase: "https://arena.ai",
+    modelsPath: "/nextjs-api/model-catalog",
+    usagePath: "",
+    checkinPath: "",
+    oauthTokenPath: "",
+    chatPath: "/chat/completions",
+    timeoutMs: 180_000,
+    metaTimeoutMs: 20_000,
+    maxRetries: 1,
+    modelsTtlMs: 900_000,
+    usageTtlMs: 60_000,
+    historyFoldBudget: DEFAULT_FOLD_BUDGET,
+    recaptchaToken: "",
+    allowMissingRecaptcha: false,
+    supabaseAnonKey: "",
+    cfClearance: "",
+    cfBm: "",
+    cfuvid: "",
+    provisionalUserId: "",
+    userAgent:
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+      "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+  },
+
+  modelDefaults: {
+    limit: { context: 256_000, output: 16_000 },
+    tool_call: false,
+    reasoning: false,
+    attachment: true
+  },
+
+  // A placeholder that resolves to the account's first chat model at
+  // request time; real ids come from the live catalogue.
+  fallbackModels: {
+    "arena-direct": {
+      id: "arena-direct",
+      name: "Arena Direct Chat (auto pick)",
+      limit: { context: 256_000, output: 16_000 },
+      tool_call: false,
+      reasoning: false,
+      attachment: true
+    }
+  },
+
+  methods() {
+    return [
+      {
+        type: "api",
+        label:
+          "Arena email login — paste `email:password` — or paste the " +
+          "arena-auth-prod-v1 cookie (any format: raw value, Cookie " +
+          "header, chunked .0/.1, JSON export)",
+        placeholder: "you@example.com:password   |   base64-…   |   arena-auth-prod-v1.0=…; …"
+      }
+    ]
+  },
+
+  credentialOf(auth) {
+    if (!auth) return null
+    const raw =
+      (auth.type === "api" && auth.key) ||
+      (auth.type === "oauth" && (auth.refresh || auth.access)) ||
+      ""
+    const text = String(raw).trim()
+    if (!text) return null
+
+    const credentials = looksLikeEmailCredentials(text)
+    if (credentials) return { kind: "email", value: text, ...credentials }
+
+    const cookie = normaliseArenaAuthInput(text)
+    if (cookie) return { kind: "cookie", value: cookie }
+    return null
+  },
+
+  // --- session lifecycle --------------------------------------------------
+
+  cookieFor(account, sessionValue) {
+    return buildArenaCookieHeader({
+      arenaAuth: sessionValue,
+      cfClearance: account.state.get("cfClearance") || account.opts.cfClearance,
+      cfBm: account.state.get("cfBm") || account.opts.cfBm,
+      cfuvid: account.state.get("cfuvid") || account.opts.cfuvid,
+      provisionalUserId:
+        account.state.get("provisionalUserId") || account.opts.provisionalUserId
+    })
+  },
+
+  headers(account, sessionValue, extra = {}) {
+    return {
+      "user-agent": account.userAgent,
+      origin: account.opts.apiBase,
+      referer: `${account.opts.apiBase}/?mode=direct`,
+      cookie: this.cookieFor(account, sessionValue),
+      ...extra
+    }
+  },
+
+  captureCookies(account, response) {
+    const setCookie = response.headers.get("set-cookie") || ""
+    if (!setCookie) return
+    for (const part of setCookie.split(/,(?=[^;]+?=)/)) {
+      const pair = part.trim().split(";", 1)[0]
+      const eq = pair.indexOf("=")
+      if (eq < 0) continue
+      const name = pair.slice(0, eq).trim()
+      const value = pair.slice(eq + 1).trim()
+      if (!value) continue
+      if (name === ARENA_COOKIE) account.state.set("cookie", value)
+      else if (name.startsWith(`${ARENA_COOKIE}.`)) {
+        const suffix = name.slice(ARENA_COOKIE.length + 1)
+        if (/^\d+$/.test(suffix)) {
+          const chunks = account.state.get("chunks") || new Map()
+          chunks.set(Number(suffix), value)
+          account.state.set("chunks", chunks)
+        }
+      } else if (name === "cf_clearance") account.state.set("cfClearance", value)
+      else if (name === "__cf_bm") account.state.set("cfBm", value)
+      else if (name === "_cfuvid") account.state.set("cfuvid", value)
+      else if (name === "provisional_user_id") account.state.set("provisionalUserId", value)
+    }
+  },
+
+  // Joins chunked values captured via Set-Cookie into one session, falling
+  // back to the unsplit cookie and finally the pasted credential.
+  sessionValue(account) {
+    const state = account.state
+    const chunks = state.get("chunks")
+    if (chunks && chunks.size) {
+      return [...chunks.keys()]
+        .sort((a, b) => a - b)
+        .map((index) => chunks.get(index))
+        .join("")
+    }
+    const cookie = state.get("cookie")
+    if (cookie) return cookie
+    if (account.credential.kind === "cookie") return account.credential.value
+    return ""
+  },
+
+  async signInWithEmail(account) {
+    const { email, password } = account.credential
+    const response = await account.raw("/nextjs-api/sign-in/email", {
+      method: "POST",
+      headers: {
+        accept: "*/*",
+        "content-type": "application/json",
+        "user-agent": account.userAgent,
+        origin: account.opts.apiBase,
+        referer: `${account.opts.apiBase}/`
+      },
+      body: JSON.stringify({ email, password, shouldLinkHistory: true })
+    })
+
+    const bodyText = await response.text().catch(() => "")
+    const payload = parseJsonSafe(bodyText)
+    const isChallenge =
+      response.status === 403 || /just a moment|cloudflare/i.test(bodyText)
+
+    if (isChallenge) {
+      throw new Error(
+        "Arena sign-in hit a Cloudflare challenge from this network. " +
+          "Sign in once at https://arena.ai in your browser and paste the " +
+          "arena-auth-prod-v1 cookie instead (chunked .0/.1 values are fine)."
+      )
+    }
+
+    if (!response.ok || !payload?.success) {
+      const reason =
+        payload?.requiresVerification
+          ? "the email needs verification first"
+          : payload?.error || payload?.message || `HTTP ${response.status}`
+      throw new Error(`Arena email sign-in failed: ${reason}.`)
+    }
+    if (payload?.user && payload.user.emailConfirmed === false) {
+      throw new Error("Arena email sign-in succeeded but the email is not confirmed.")
+    }
+
+    this.captureCookies(account, response)
+    const session = this.sessionValue(account)
+    if (!session) {
+      throw new Error("Arena sign-in did not return a usable session cookie.")
+    }
+    return session
+  },
+
+  // Supabase grant needs the public anon key; it is either configured or
+  // discovered once from the site's own HTML/JS bundles.
+  async anonKey(account) {
+    const configured = String(account.opts.supabaseAnonKey || "").trim()
+    if (configured) return configured
+    const cached = account.state.get("anonKey")
+    if (cached) return cached
+
+    return account.singleFlight("anonKey", async () => {
+      try {
+        const response = await account.raw("/", {
+          method: "GET",
+          headers: { "user-agent": account.userAgent, accept: "text/html" }
+        })
+        const html = (await response.text().catch(() => "")).slice(0, 4_000_000)
+        const matches = html.match(/eyJ[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+/g) || []
+        for (const candidate of matches.slice(0, ANON_KEY_MAX)) {
+          const role = jwtPayload(candidate)?.role
+          if (role === "anon") {
+            account.state.set("anonKey", candidate)
+            return candidate
+          }
+        }
+      } catch {
+        // Discovery is best-effort; a configured key remains the reliable path.
+      }
+      return ""
+    })
+  },
+
+  // Two refresh paths, most reliable first:
+  //   1. Supabase refresh_token grant (needs the anon key)
+  //   2. the origin's own Set-Cookie rotation on GET /
+  async refreshSession(account, sessionValue) {
+    const refreshToken = arenaRefreshTokenOf(sessionValue)
+
+    const anonKey = refreshToken ? await this.anonKey(account) : ""
+    if (refreshToken && anonKey) {
+      const base = supabaseAuthBase(sessionValue)
+      if (base) {
+        // The Supabase host is a different origin than apiBase, so this call
+        // goes through plain fetch (the raw transport is bound to arena.ai).
+        const grant = await fetch(`${base.replace(/\/+$/, "")}/token?grant_type=refresh_token`, {
+          method: "POST",
+          headers: {
+            accept: "application/json",
+            "content-type": "application/json",
+            apikey: anonKey,
+            authorization: `Bearer ${anonKey}`,
+            "user-agent": account.userAgent
+          },
+          body: JSON.stringify({ refresh_token: refreshToken }),
+          redirect: "error"
+        }).catch(() => null)
+        if (grant?.ok) {
+          const session = parseJsonSafe(await grant.text().catch(() => ""))
+          if (session?.access_token) {
+            const cookie = encodeArenaSession({
+              access_token: session.access_token,
+              refresh_token: session.refresh_token || refreshToken,
+              expires_at:
+                session.expires_at ||
+                Math.floor(Date.now() / 1000) + Number(session.expires_in || 0)
+            })
+            account.state.set("cookie", cookie)
+            account.state.delete("chunks")
+            return cookie
+          }
+        }
+      }
+    }
+
+    // Site rotation: an expired session cookie traded for a fresh one.
+    try {
+      const response = await account.raw("/", {
+        method: "GET",
+        headers: this.headers(account, sessionValue, { accept: "text/html" })
+      })
+      this.captureCookies(account, response)
+      const fresh = this.sessionValue(account)
+      if (fresh && fresh !== sessionValue && isArenaSessionUsable(fresh, 0)) {
+        return fresh
+      }
+    } catch {
+      // Cloudflare may challenge a bare fetch; the Supabase grant above is
+      // the primary path.
+    }
+    return ""
+  },
+
+  // Returns a usable session cookie, refreshing or re-signing in as needed.
+  async session(account, { force = false } = {}) {
+    const state = account.state
+    const credential = account.credential
+
+    if (credential.kind === "email" && !state.get("cookie")) {
+      return account.singleFlight("session", () => this.signInWithEmail(account))
+    }
+
+    const current = state.get("cookie") || (credential.kind === "cookie" ? credential.value : "")
+    if (!force && current && isArenaSessionUsable(current, 60)) return current
+
+    return account.singleFlight("session", async () => {
+      const value = state.get("cookie") || (credential.kind === "cookie" ? credential.value : "")
+      if (!force && value && isArenaSessionUsable(value, 60)) return value
+
+      const refreshed = await this.refreshSession(account, value)
+      if (refreshed) return refreshed
+
+      if (credential.kind === "email") return this.signInWithEmail(account)
+
+      throw new Error(
+        "The Arena session expired and could not be refreshed. Open " +
+          "https://arena.ai, sign in, and paste the new arena-auth-prod-v1 " +
+          "cookie (or configure supabaseAnonKey so the embedded refresh " +
+          "token can be used)."
+      )
+    })
+  },
+
+  // --- recaptcha ----------------------------------------------------------
+
+  recaptchaToken(account) {
+    const cached = account.state.get("recaptcha")
+    if (cached && Date.now() - cached.at < RECAPTCHA_TTL_MS) return cached.token
+    const staticToken = String(account.opts.recaptchaToken || "").trim()
+    if (staticToken) return staticToken
+    return ""
+  },
+
+  // --- models -------------------------------------------------------------
+
+  mapModels(payload, defaults) {
+    const list = Array.isArray(payload)
+      ? payload
+      : Array.isArray(payload?.models)
+        ? payload.models
+        : Array.isArray(payload?.data)
+          ? payload.data
+          : []
+    // Entries whose chat rank sits at the sentinel (Number.MAX_SAFE_INTEGER)
+    // are image / video / search specialists, not chat models — a chat
+    // completion against them can only fail, so they stay out of the map.
+    const CHAT_SENTINEL = 900_000_000_000_000
+    const models = {}
+    for (const entry of list) {
+      if (!entry || typeof entry !== "object") continue
+      if (entry.userSelectable === false) continue
+      const id = String(entry.id || entry.uuid || "").trim()
+      const name = String(entry.displayName || entry.publicName || id).trim()
+      if (!id || !name) continue
+      const chatRank = Number(entry.rankByModality?.chat)
+      if (Number.isFinite(chatRank) && chatRank > CHAT_SENTINEL) continue
+      const caps = entry.capabilities || {}
+      models[id] = {
+        id,
+        name,
+        limit: defaults.limit,
+        tool_call: defaults.tool_call,
+        // Arena publishes reasoning effort in the display name suffix.
+        reasoning: /-(high|medium|low|xhigh)$/i.test(name),
+        attachment: Boolean(caps.inputCapabilities?.image || caps.inputCapabilities?.file)
+      }
+    }
+    return models
+  },
+
+  // --- chat ---------------------------------------------------------------
+
+  async chat(account, body, ctx) {
+    const opts = ctx.opts
+
+    let session
+    try {
+      session = await this.session(account)
+    } catch (error) {
+      const { status, body: payload } = sseErrorResponse(502, error.message)
+      return new Response(payload, {
+        status,
+        headers: { "content-type": "application/json" }
+      })
+    }
+
+    const messages = Array.isArray(body?.messages) ? body.messages : []
+    if (!messages.some((m) => m?.role === "user")) {
+      const { status, body: payload } = sseErrorResponse(400, "No user message in the request.")
+      return new Response(payload, {
+        status,
+        headers: { "content-type": "application/json" }
+      })
+    }
+
+    const requested = String(body?.model || "").trim()
+    const catalogue = account.state.get("catalogue") || {}
+    const catalogueByName = account.state.get("catalogueByName") || {}
+    let modelId =
+      catalogue[requested]?.id ||
+      catalogueByName[String(requested).toLowerCase()]?.id ||
+      ""
+    if (!modelId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requested)) {
+      modelId = requested
+    }
+    // The arena-direct placeholder always resolves to the account's first
+    // chat-capable model from the catalogue.
+    if (!modelId && requested === "arena-direct") {
+      modelId = account.state.get("firstChatModel") || ""
+    }
+    if (!modelId) {
+      const { status, body: payload } = sseErrorResponse(
+        502,
+        `Arena model "${requested || "(default)"}" is not in the account's catalogue yet. ` +
+          `Use an id from the catalogue (they look like UUIDs), the "arena-direct" ` +
+          `placeholder, or run the "refresh-usage" action once online.`
+      )
+      return new Response(payload, {
+        status,
+        headers: { "content-type": "application/json" }
+      })
+    }
+
+    const recaptcha = this.recaptchaToken(account)
+    if (!recaptcha && opts.allowMissingRecaptcha !== true) {
+      const { status, body: payload } = sseErrorResponse(
+        502,
+        "No reCAPTCHA v3 token is available. arena.ai mints one in a real " +
+          "logged-in browser (action chat_submit, ~115 s lifetime). Push a " +
+          "fresh token with the set-recaptcha-token action, set the " +
+          "recaptchaToken option, or set allowMissingRecaptcha: true to try " +
+          "without one."
+      )
+      return new Response(payload, {
+        status,
+        headers: { "content-type": "application/json" }
+      })
+    }
+
+    const hashes = hashChain(messages, requested)
+    const conversations = account.state.get("conversations") || new Map()
+    const reusable =
+      messages[messages.length - 1]?.role === "user"
+        ? pickConversation(conversations, hashes)
+        : null
+
+    const isNew = !reusable
+    const prompt = isNew
+      ? foldPrompt(messages, { budget: opts.historyFoldBudget })
+      : flattenContent(messages[messages.length - 1]?.content)
+
+    const conversationId = reusable?.conversationId || uuid7()
+    const payload = {
+      id: conversationId,
+      ...(isNew ? { mode: "direct-battle" } : {}),
+      modelAId: modelId,
+      userMessageId: uuid7(),
+      modelAMessageId: uuid7(),
+      userMessage: {
+        content: prompt,
+        experimental_attachments: [],
+        metadata: {}
+      },
+      modality: "text",
+      recaptchaV3Token: recaptcha
+    }
+
+    const path = isNew
+      ? "/nextjs-api/stream/create-evaluation"
+      : `/nextjs-api/stream/post-to-evaluation/${conversationId}`
+
+    const response = await account.raw(path, {
+      method: "POST",
+      headers: this.headers(account, session, {
+        "content-type": "text/plain;charset=UTF-8",
+        accept: "text/event-stream"
+      }),
+      body: JSON.stringify(payload)
+    })
+
+    if (response.status === 401 || response.status === 403) {
+      await response.body?.cancel().catch(() => {})
+      const challenge = response.status === 403
+      const retrySession = await this.session(account, { force: true }).catch(() => "")
+      if (!retrySession) {
+        const { status, body: errBody } = sseErrorResponse(
+          502,
+          challenge
+            ? "Arena answered 403 — the session was rejected or a reCAPTCHA/" +
+              "Cloudflare challenge is active. Refresh the cookie from your " +
+              "browser, or push a fresh reCAPTCHA token."
+            : "The Arena session was rejected (401). Re-paste a fresh cookie."
+        )
+        return new Response(errBody, {
+          status,
+          headers: { "content-type": "application/json" }
+        })
+      }
+      account.state.set("recaptcha", null)
+      const retry = await this.chat(account, body, ctx)
+      return retry
+    }
+
+    if (!response.ok) {
+      const detail = (await response.text().catch(() => "")).slice(0, 300)
+      const rateLimited = response.status === 429
+      const { status, body: errBody } = sseErrorResponse(
+        rateLimited ? 429 : 502,
+        `Arena chat failed (HTTP ${response.status}): ${detail || "no body"}` +
+          (rateLimited
+            ? " — arena.ai rate-limits chat creation hard; respect the Retry-After."
+            : "")
+      )
+      return new Response(errBody, {
+        status,
+        headers: { "content-type": "application/json" }
+      })
+    }
+
+    // The turn is accepted — record the conversation for append-only reuse.
+    rememberConversation(conversations, hashes, conversationId)
+    account.state.set("conversations", conversations)
+
+    return this.streamTurn(response.body, requested || modelId)
+  },
+
+  // Streams a0/ag lines straight through as OpenAI chunks.
+  async streamTurn(upstream, model) {
+    let failure = ""
+    const encoder = new TextEncoder()
+
+    const stream = new ReadableStream({
+      async start(controller) {
+        const chunkId = `chatcmpl-${randomId().replace(/-/g, "").slice(0, 24)}`
+        const created = Math.floor(Date.now() / 1000)
+        const push = (delta, finish = null) =>
+          controller.enqueue(
+            encoder.encode(
+              `data: ${JSON.stringify({
+                id: chunkId,
+                object: "chat.completion.chunk",
+                created,
+                model,
+                choices: [{ index: 0, delta, finish_reason: finish }]
+              })}\n\n`
+            )
+          )
+        const raw = (text) => controller.enqueue(encoder.encode(text))
+
+        push({ role: "assistant", content: "" })
+        let finish = "stop"
+
+        try {
+          for await (const line of sseLines(upstream)) {
+            const events = parseArenaLine(line)
+            const list = Array.isArray(events) ? events : [events]
+            for (const event of list) {
+              if (event.kind === "text") push({ content: event.text })
+              else if (event.kind === "reasoning") push({ reasoning_content: event.reasoning })
+              else if (event.kind === "media") {
+                const markdown =
+                  typeof event.media === "string"
+                    ? event.media
+                    : event.media?.url
+                      ? `![media](${event.media.url})`
+                      : ""
+                if (markdown) push({ content: markdown })
+              } else if (event.kind === "error") failure = event.message
+              else if (event.kind === "finish") finish = event.finish || "stop"
+            }
+          }
+        } catch (error) {
+          failure = error?.message || "Arena stream failed"
+        }
+
+        if (failure) {
+          raw(
+            `data: ${JSON.stringify({
+              error: { message: `Arena stream error: ${failure}`, type: "upstream_error" }
+            })}\n\n`
+          )
+        }
+        push({}, finish)
+        raw("data: [DONE]\n\n")
+        controller.close()
+      }
+    })
+
+    return new Response(stream, {
+      headers: {
+        "content-type": "text/event-stream",
+        "cache-control": "no-cache",
+        connection: "keep-alive"
+      }
+    })
+  },
+
+  // --- auth.refresh hook ---------------------------------------------------
+
+  async refreshAuth(auth, account) {
+    const credential = account.credential
+    if (credential.kind === "email") return auth
+    try {
+      const session = await this.session(account, { force: true })
+      if (session && session !== credential.value) {
+        return { ...auth, key: session, type: auth.type || "api" }
+      }
+    } catch {
+      // Surface nothing here; the chat lane reports refresh failures with
+      // full context.
+    }
+    return auth
+  }
+}
