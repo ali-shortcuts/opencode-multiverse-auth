@@ -1,0 +1,583 @@
+// src/adapters/infinall.mjs — the Infinall Chat web lane.
+//
+// Infinall ships a marketing workspace (app.infinall.ai) whose chat answers
+// an internal JSON API on api.infinall.ai. There is no public model
+// catalogue and no public API key flow; the credential is the
+// `refresh_token` cookie a browser login leaves behind, exchanged at
+// /auth/refresh for a short-lived Bearer access token (the endpoint rotates
+// the cookie on every refresh). Chat is a two-step dance:
+//
+//   POST /chat/api/chat                      multipart fields, -> {run_id}
+//   GET  /chat/api/runs/{run_id}/events      SSE: text / model / context /
+//                                            error / [DONE]
+//
+// The client keeps no server-side thread: every request carries the whole
+// transcript (`history` + `message`), so the bridge is stateless apart from
+// the access-token cache. Tools ride the honest JSON text convention; tool
+// results are folded back as `[Tool result for <name>]:` user turns, and the
+// system prompt is folded into the first user turn — exactly what the web
+// client's own transcripts look like.
+
+import {
+  normaliseInfinallRefresh,
+  jwtExp,
+  parseJsonSafe
+} from "../core/session.mjs"
+import { parseInfinallEvent, sseLines, openAiSseWriter, sseErrorResponse } from "../core/sse.mjs"
+import { renderToolPrompt, parseToolCalls, toolCallPayload } from "../core/tools.mjs"
+import { randomId } from "../core/uuid7.mjs"
+
+const ACCESS_EXPIRY_MARGIN_MS = 120_000
+const TITLE_MAX_RUNES = 60
+
+function truncateRunes(text, max) {
+  const value = String(text || "")
+  if (value.length <= max) return value
+  return [...value].slice(0, max).join("")
+}
+
+function flattenContent(content) {
+  if (content == null) return ""
+  if (typeof content === "string") return content
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => {
+        if (typeof part === "string") return part
+        if (part?.type === "text" || part?.type === "input_text") return part.text || ""
+        return ""
+      })
+      .filter(Boolean)
+      .join("\n")
+  }
+  if (typeof content === "object" && typeof content.text === "string") {
+    return content.text
+  }
+  return ""
+}
+
+// Splits the OpenAI transcript the way the web client lays it out:
+// system/developer prompts fold into the first user turn, tool results
+// become annotated user turns, and the trailing user message is `message`
+// while everything before it rides in `history`.
+export function splitMessages(messages, toolPrompt = "") {
+  const systemParts = []
+  if (toolPrompt) systemParts.push(toolPrompt)
+  const toolNames = new Map()
+  const convo = []
+
+  for (const raw of Array.isArray(messages) ? messages : []) {
+    const role = String(raw?.role || "").toLowerCase()
+    const text = flattenContent(raw?.content)
+
+    if (role === "system" || role === "developer") {
+      if (text.trim()) systemParts.push(text)
+      continue
+    }
+
+    if (role === "assistant") {
+      let rendered = text
+      const calls = raw?.tool_calls
+      if (Array.isArray(calls) && calls.length) {
+        const renderedCalls = calls
+          .map((call) => {
+            const name = call?.function?.name
+            if (!name) return ""
+            if (call?.id) toolNames.set(String(call.id), name)
+            let args = call?.function?.arguments
+            if (typeof args === "string") {
+              const parsed = parseJsonSafe(args)
+              args = parsed && typeof parsed === "object" ? parsed : args
+            }
+            return `${name}(${JSON.stringify(args ?? {})})`
+          })
+          .filter(Boolean)
+          .join("; ")
+        if (renderedCalls) {
+          rendered = rendered ? `${rendered}\n[Called ${renderedCalls}]` : `[Called ${renderedCalls}]`
+        }
+      }
+      if (rendered) convo.push({ role: "assistant", content: rendered })
+      continue
+    }
+
+    if (role === "tool") {
+      if (!text.trim()) continue
+      const label =
+        String(raw?.name || "") || toolNames.get(String(raw?.tool_call_id || "")) || ""
+      convo.push({
+        role: "user",
+        content: label
+          ? `[Tool result for ${label}]:\n${text}`
+          : `[Tool result]:\n${text}`
+      })
+      continue
+    }
+
+    if (role === "user" && text) {
+      convo.push({ role: "user", content: text })
+    }
+  }
+
+  const lastUser = convo.map((m) => m.role).lastIndexOf("user")
+  if (lastUser < 0) return null
+
+  const message = convo[lastUser].content
+  const history = [...convo.slice(0, lastUser), ...convo.slice(lastUser + 1)]
+
+  // The conversation label the web client shows comes from the first user
+  // turn, not the latest one.
+  const firstUser = convo.find((m) => m.role === "user")
+  const title = truncateRunes(firstUser?.content || message, TITLE_MAX_RUNES)
+
+  if (systemParts.length) {
+    const preamble = systemParts.join("\n\n")
+    const firstUser = history.findIndex((m) => m.role === "user")
+    if (firstUser >= 0) {
+      history[firstUser] = {
+        role: "user",
+        content: `${preamble}\n\n${history[firstUser].content}`
+      }
+    } else {
+      return {
+        message: `${preamble}\n\n${message}`,
+        history,
+        userSeq: history.filter((m) => m.role === "user").length,
+        title
+      }
+    }
+  }
+
+  return {
+    message,
+    history,
+    userSeq: history.filter((m) => m.role === "user").length,
+    title
+  }
+}
+
+export const infinallAdapter = {
+  id: "infinall",
+  label: "Infinall",
+  sdk: "@ai-sdk/openai-compatible",
+
+  // Bridge lane: the loader returns a translating fetch and chat requests
+  // never leave this process in OpenAI shape.
+  bridge: true,
+  allowMultiAccount: true,
+  minTokenLength: 8,
+
+  notice:
+    "Uses your own Infinall account through the same protocol as the " +
+    "app.infinall.ai web client. The protocol is not a published API and " +
+    "can change at any time; keep usage within the terms that apply to " +
+    "your account.",
+
+  actions: [
+    { id: "diagnose", label: "Run a self-test" },
+    { id: "refresh-usage", label: "Read usage again" },
+    { id: "refresh-session", label: "Exchange the refresh token now" }
+  ],
+
+  defaults: {
+    apiBase: "https://api.infinall.ai/api/v1",
+    // Internal API: no public model catalogue and no usage endpoint.
+    modelsPath: "",
+    usagePath: "",
+    checkinPath: "",
+    oauthTokenPath: "/auth/refresh",
+    chatPath: "/chat/completions",
+    timeoutMs: 120_000,
+    metaTimeoutMs: 20_000,
+    maxRetries: 1,
+    modelsTtlMs: 600_000,
+    usageTtlMs: 45_000,
+    webSearch: false,
+    timeZone: "",
+    browserUA:
+      "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) " +
+      "Chrome/140.0.0.0 Safari/537.36"
+  },
+
+  modelDefaults: {
+    limit: { context: 200_000, output: 32_000 },
+    tool_call: true,
+    reasoning: false,
+    attachment: false
+  },
+
+  // Only ids observed on the live protocol ship as fallbacks; anything else
+  // the account can serve is accepted verbatim (the site routes it).
+  fallbackModels: {
+    "claude-opus-5-5": {
+      id: "claude-opus-5-5",
+      name: "Claude Opus 5.5 (Infinall)",
+      limit: { context: 200_000, output: 32_000 },
+      tool_call: true,
+      reasoning: true,
+      attachment: true
+    }
+  },
+
+  methods() {
+    return [
+      {
+        type: "api",
+        label:
+          "Infinall refresh_token cookie (paste the cookie value, a Cookie " +
+          "header, or credential.json from app.infinall.ai)",
+        placeholder: "refresh_token=…  |  {…credential.json…}"
+      }
+    ]
+  },
+
+  credentialOf(auth) {
+    if (!auth) return null
+    const raw =
+      (auth.type === "api" && auth.key) ||
+      (auth.type === "oauth" && (auth.refresh || auth.access)) ||
+      ""
+    const text = String(raw).trim()
+    if (!text) return null
+    // A bare JWT is a direct access token; everything else is a refresh
+    // token in one of the paste formats.
+    if (/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$/.test(text)) {
+      return { kind: "access", value: text }
+    }
+    const refresh = normaliseInfinallRefresh(text)
+    if (refresh) return { kind: "refresh", value: refresh }
+    return null
+  },
+
+  // --- access token lifecycle -------------------------------------------
+
+  async accessToken(account, { force = false } = {}) {
+    const state = account.state
+    const cached = state.get("access")
+    const now = Date.now()
+    if (
+      !force &&
+      cached &&
+      cached.token &&
+      cached.expires - now > ACCESS_EXPIRY_MARGIN_MS
+    ) {
+      return cached.token
+    }
+
+    return account.singleFlight("access", async () => {
+      const fresh = state.get("access")
+      if (
+        !force &&
+        fresh &&
+        fresh.token &&
+        fresh.expires - Date.now() > ACCESS_EXPIRY_MARGIN_MS
+      ) {
+        return fresh.token
+      }
+
+      const credential = account.credential
+      if (credential.kind === "access") {
+        return credential.value
+      }
+
+      const response = await account.raw("/auth/refresh", {
+        method: "POST",
+        headers: {
+          accept: "application/json",
+          "user-agent": account.userAgent,
+          cookie: `refresh_token=${credential.value}`
+        }
+      })
+
+      if (!response.ok) {
+        const body = (await response.text().catch(() => "")).slice(0, 300)
+        const error = new Error(
+          `Infinall token refresh failed (HTTP ${response.status}): ${body || "no body"}. ` +
+            `The refresh_token may have been rotated or expired — sign in to ` +
+            `app.infinall.ai again and paste the new cookie.`
+        )
+        error.status = response.status === 401 || response.status === 403 ? 401 : 502
+        throw error
+      }
+
+      const payload = parseJsonSafe(await response.text().catch(() => ""))
+      const accessToken = payload?.data?.accessToken
+      if (!accessToken) {
+        throw new Error("Infinall token refresh returned no accessToken.")
+      }
+
+      const rotated = (response.headers.get("set-cookie") || "")
+        .split(/,(?=[^;]+?=)/)
+        .map((part) => part.trim())
+        .map((part) => part.split(";", 1)[0])
+        .map((pair) => pair.split("=", 2))
+        .find(([name]) => name.trim() === "refresh_token")?.[1]
+
+      if (rotated && rotated !== credential.value) {
+        state.set("refreshToken", rotated)
+        account.onRotate?.(rotated)
+      }
+
+      const expSeconds = jwtExp(accessToken) || Math.floor(Date.now() / 1000) + 900
+      state.set("access", {
+        token: accessToken,
+        expires: expSeconds * 1000
+      })
+      return accessToken
+    })
+  },
+
+  // --- chat --------------------------------------------------------------
+
+  async chat(account, body, ctx) {
+    const opts = ctx.opts
+    const requested = String(body?.model || "").trim() || "claude-opus-5-5"
+    const toolPrompt = renderToolPrompt(body?.tools, body?.tool_choice)
+    const split = splitMessages(body?.messages, toolPrompt)
+
+    if (!split) {
+      const { status, body: payload } = sseErrorResponse(400, "No user message in the request.")
+      return new Response(payload, {
+        status,
+        headers: { "content-type": "application/json" }
+      })
+    }
+
+    let access
+    try {
+      access = await this.accessToken(account)
+    } catch (error) {
+      const { status, body: payload } = sseErrorResponse(
+        error.status || 502,
+        error.message
+      )
+      return new Response(payload, {
+        status,
+        headers: { "content-type": "application/json" }
+      })
+    }
+
+    const timeZone =
+      opts.timeZone ||
+      (globalThis.Intl?.DateTimeFormat
+        ? (() => {
+            try {
+              return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
+            } catch {
+              return "UTC"
+            }
+          })()
+        : "UTC")
+
+    const sendChat = async (token) => {
+      const form = new FormData()
+      form.append("message", split.message)
+      form.append("conversation_id", `conversation-${randomId()}`)
+      form.append("model", requested)
+      form.append("history", JSON.stringify(split.history))
+      form.append("doc_ids", "[]")
+      form.append("user_seq", String(split.userSeq))
+      form.append("brand_id", "")
+      form.append("web_search", opts.webSearch === true ? "true" : "false")
+      form.append("title", split.title)
+      form.append("time_zone", timeZone)
+
+      return account.raw("/chat/api/chat", {
+        method: "POST",
+        headers: {
+          accept: "application/json",
+          authorization: `Bearer ${token}`,
+          "user-agent": account.userAgent
+        },
+        body: form
+      })
+    }
+
+    let response = await sendChat(access)
+    if (response.status === 401 || response.status === 403) {
+      await response.body?.cancel().catch(() => {})
+      access = await this.accessToken(account, { force: true })
+      response = await sendChat(access)
+    }
+
+    if (!response.ok) {
+      const detail = (await response.text().catch(() => "")).slice(0, 300)
+      const { status, body: payload } = sseErrorResponse(
+        response.status === 429 ? 429 : 502,
+        `Infinall chat failed (HTTP ${response.status}): ${detail || "no body"}`
+      )
+      return new Response(payload, {
+        status,
+        headers: { "content-type": "application/json" }
+      })
+    }
+
+    const start = parseJsonSafe(await response.text().catch(() => ""))
+    const runId = String(start?.run_id || "")
+    if (!runId) {
+      const { status, body: payload } = sseErrorResponse(
+        502,
+        "Infinall chat answered without a run_id."
+      )
+      return new Response(payload, {
+        status,
+        headers: { "content-type": "application/json" }
+      })
+    }
+
+    const events = await account.raw(
+      `/chat/api/runs/${encodeURIComponent(runId)}/events?after=0`,
+      {
+        method: "GET",
+        headers: {
+          accept: "text/event-stream",
+          authorization: `Bearer ${access}`,
+          "user-agent": account.userAgent
+        }
+      }
+    )
+
+    if (!events.ok) {
+      const detail = (await events.text().catch(() => "")).slice(0, 300)
+      const { status, body: payload } = sseErrorResponse(
+        events.status === 429 ? 429 : 502,
+        `Infinall event stream failed (HTTP ${events.status}): ${detail || "no body"}`
+      )
+      return new Response(payload, {
+        status,
+        headers: { "content-type": "application/json" }
+      })
+    }
+
+    const wantsTools = Array.isArray(body?.tools) && body.tools.length > 0
+    if (wantsTools) {
+      return this.toolTurn(events.body, requested, body.tools)
+    }
+    return this.streamTurn(events.body, requested)
+  },
+
+  // Full transcript collected, parsed for the need_tool convention, and
+  // either emitted as tool_calls or as a plain reply.
+  async toolTurn(upstream, requestedModel, tools) {
+    let text = ""
+    let routed = requestedModel
+    let failure = ""
+
+    for await (const line of sseLines(upstream)) {
+      const event = parseInfinallEvent(line.replace(/^data:\s?/, ""))
+      if (event.kind === "done") break
+      if (event.kind === "text") text += event.text
+      else if (event.kind === "model") routed = event.model
+      else if (event.kind === "error") failure = event.message
+    }
+
+    if (failure) {
+      const { status, body } = sseErrorResponse(502, `Infinall run error: ${failure}`)
+      return new Response(body, {
+        status,
+        headers: { "content-type": "application/json" }
+      })
+    }
+
+    const { calls, preamble } = parseToolCalls(text, tools)
+    const id = `chatcmpl-${randomId().replace(/-/g, "").slice(0, 24)}`
+    const created = Math.floor(Date.now() / 1000)
+
+    if (calls.length) {
+      const payload = {
+        id,
+        object: "chat.completion",
+        created,
+        model: routed,
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: "assistant",
+              content: preamble || null,
+              tool_calls: toolCallPayload(calls)
+            },
+            finish_reason: "tool_calls"
+          }
+        ]
+      }
+      return new Response(JSON.stringify(payload), {
+        headers: { "content-type": "application/json" }
+      })
+    }
+
+    const payload = {
+      id,
+      object: "chat.completion",
+      created,
+      model: routed,
+      choices: [
+        {
+          index: 0,
+          message: { role: "assistant", content: text },
+          finish_reason: "stop"
+        }
+      ]
+    }
+    return new Response(JSON.stringify(payload), {
+      headers: { "content-type": "application/json" }
+    })
+  },
+
+  // Streams the run's text events straight through as OpenAI chunks.
+  async streamTurn(upstream, requestedModel) {
+    const writer = openAiSseWriter()
+    writer.setModel(requestedModel)
+    let routed = requestedModel
+
+    const stream = new ReadableStream({
+      async start(controller) {
+        const encoder = new TextEncoder()
+        const push = (chunk) => controller.enqueue(encoder.encode(chunk))
+        push(writer.chunk({ role: "assistant", content: "" }))
+
+        let failure = ""
+        try {
+          for await (const line of sseLines(upstream)) {
+            const event = parseInfinallEvent(line.replace(/^data:\s?/, ""))
+            if (event.kind === "done") break
+            if (event.kind === "text") push(writer.chunk({ content: event.text }))
+            else if (event.kind === "model") {
+              routed = event.model
+              writer.setModel(routed)
+            } else if (event.kind === "error") failure = event.message
+          }
+        } catch (error) {
+          failure = error?.message || "Infinall stream failed"
+        }
+
+        if (failure) {
+          push(
+            `data: ${JSON.stringify({
+              error: { message: `Infinall run error: ${failure}`, type: "upstream_error" }
+            })}\n\n`
+          )
+        }
+        push(writer.chunk({}, "stop"))
+        push(writer.done())
+        controller.close()
+      }
+    })
+
+    return new Response(stream, {
+      headers: {
+        "content-type": "text/event-stream",
+        "cache-control": "no-cache",
+        connection: "keep-alive"
+      }
+    })
+  },
+
+  // --- auth.refresh hook -------------------------------------------------
+
+  async refreshAuth(auth, account) {
+    if (account?.credential?.kind !== "refresh") return auth
+    const rotated = account.state.get("refreshToken")
+    if (!rotated || rotated === account.credential.value) return auth
+    return { ...auth, key: rotated, type: auth.type || "api" }
+  }
+}
