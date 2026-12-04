@@ -1,0 +1,155 @@
+// src/core/tools.mjs — the honest JSON tool convention.
+//
+// Neither web-chat lane speaks OpenAI tool_calls natively (Infinall renders
+// tools as prompt text, Arena has no tool channel at all), so client tools
+// ride a text convention the model is told about exactly once per turn:
+// reply with one fenced ```json block shaped {"status":"need_tool","calls":[…]}
+// and the bridge parses it back into standard tool_calls.
+
+import { parseJsonSafe } from "./session.mjs"
+
+function scalar(value) {
+  if (value == null) return "any"
+  if (Array.isArray(value)) return value.map(scalar).join(" | ")
+  return String(value)
+}
+
+function signatureOf(schema) {
+  const properties = schema?.properties
+  if (!properties || typeof properties !== "object") return "{}"
+  const required = new Set(
+    Array.isArray(schema.required) ? schema.required : []
+  )
+  return `{ ${Object.entries(properties)
+    .map(([name, spec]) => {
+      const type = scalar(spec?.type)
+      const requiredMark = required.has(name) ? "" : "?"
+      const description = spec?.description ? ` — ${spec.description}` : ""
+      return `${name}${requiredMark}: ${type}${description}`
+    })
+    .join(", ")} }`
+}
+
+export function renderToolPrompt(tools, toolChoice) {
+  const list = Array.isArray(tools) ? tools : []
+  if (!list.length) return ""
+  if (toolChoice === "none") return ""
+
+  const lines = [
+    "## Tools",
+    "",
+    "You can run tools for the caller. To run one, reply with a single fenced",
+    "```json block and nothing after it, shaped exactly like this:",
+    '```json {"status":"need_tool","calls":[{"name":"<tool name>","arguments":{…}}]} ```',
+    "Use one block per turn; list several calls inside it if several tools are",
+    "needed. After the caller appends `[Tool result for <name>]:` messages,",
+    "continue the task. If no tool is needed, just answer normally.",
+    "",
+    "Available tools:"
+  ]
+
+  for (const tool of list) {
+    const fn = tool?.function || tool || {}
+    const name = String(fn.name || "").trim()
+    if (!name) continue
+    const description = String(fn.description || "").trim()
+    lines.push(
+      `- ${name}${description ? `: ${description}` : ""}` +
+        (fn.parameters ? ` Parameters: ${signatureOf(fn.parameters)}` : "")
+    )
+  }
+
+  return lines.join("\n")
+}
+
+function canonicalName(name) {
+  return String(name || "").trim().toLowerCase().replace(/[\s-]+/g, "_")
+}
+
+// parseToolCalls(text, tools) -> { calls: [{name, arguments, raw}], preamble }
+// Calls are validated against the declared tools; unknown names and
+// non-object arguments are dropped so a chatty model cannot invent tools.
+export function parseToolCalls(text, tools) {
+  const list = Array.isArray(tools) ? tools : []
+  const known = new Map()
+  for (const tool of list) {
+    const fn = tool?.function || tool || {}
+    const name = String(fn.name || "").trim()
+    if (name) known.set(canonicalName(name), name)
+  }
+
+  const calls = []
+  const removals = []
+  const source = String(text || "")
+
+  // Fenced blocks first: remember the whole fence so it can be cut from the
+  // preamble afterwards.
+  const fence = /```(?:json)?\s*([\s\S]*?)```/g
+  let match
+  while ((match = fence.exec(source)) !== null) {
+    const parsed = parseJsonSafe(match[1].trim())
+    if (!parsed || typeof parsed !== "object") continue
+    if (parsed.status !== "need_tool" && !Array.isArray(parsed.calls)) continue
+    const valid = collectValidCalls(parsed.calls, known)
+    if (!valid.length) continue
+    removals.push([match.index, match.index + match[0].length])
+    for (const call of valid) {
+      calls.push({ ...call, raw: match[1].trim() })
+    }
+  }
+
+  // A bare need_tool object without a fence (models forget the fence).
+  if (!removals.length) {
+    const bare = source.match(/\{\s*"status"\s*:\s*"need_tool"[\s\S]*\}/)
+    if (bare) {
+      const parsed = parseJsonSafe(bare[0])
+      const valid = parsed ? collectValidCalls(parsed.calls, known) : []
+      if (valid.length) {
+        removals.push([bare.index, bare.index + bare[0].length])
+        for (const call of valid) calls.push({ ...call, raw: bare[0] })
+      }
+    }
+  }
+
+  let preamble = ""
+  let cursor = 0
+  for (const [start, end] of removals) {
+    preamble += source.slice(cursor, start)
+    cursor = end
+  }
+  preamble += source.slice(cursor)
+
+  return { calls, preamble: preamble.trim() }
+}
+
+function collectValidCalls(entries, known) {
+  const list = Array.isArray(entries) ? entries : []
+  const out = []
+  for (const call of list) {
+    if (
+      !call ||
+      typeof call !== "object" ||
+      !known.has(canonicalName(call.name)) ||
+      (call.arguments != null && typeof call.arguments !== "object")
+    ) {
+      continue
+    }
+    out.push({
+      name: known.get(canonicalName(call.name)),
+      arguments: call.arguments && Object.keys(call.arguments).length ? call.arguments : {}
+    })
+  }
+  return out
+}
+
+export function toolCallPayload(calls, { idPrefix = "call_" } = {}) {
+  const list = Array.isArray(calls) ? calls : []
+  return list.map((call, index) => ({
+    id: `${idPrefix}${Date.now().toString(36)}${index}`,
+    type: "function",
+    function: {
+      name: call.name,
+      arguments: JSON.stringify(call.arguments ?? {})
+    }
+  }))
+}
