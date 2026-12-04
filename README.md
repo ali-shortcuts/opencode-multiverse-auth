@@ -1,0 +1,230 @@
+# opencode-multiverse-auth
+
+An [OpenCode](https://opencode.ai) / **magpie** provider plugin that turns
+**your own Infinall** and **arena.ai (LMArena)** accounts into
+OpenAI-compatible models for any CLI coding agent routed through magpie —
+Claude Code, Codex, Gemini CLI, OpenCode, pi and friends.
+
+```
+Claude Code / Codex / OpenCode / pi …
+│  Anthropic · Responses · Chat · Gemini
+▼
+magpie gateway (127.0.0.1:3425)
+│  OpenAI Chat Completions (stream / non-stream)
+▼
+opencode-multiverse-auth ── translate · session lifecycle · tool bridge
+│                            ┌──────────────────────────────┐
+├────────────────────────────┤ Infinall lane  (multi-acct)  │
+│  POST /auth/refresh  (refresh_token cookie → Bearer access token)
+│  POST /chat/api/chat (multipart) → {run_id}
+│  GET  /chat/api/runs/{id}/events (SSE) → OpenAI chunks
+│                            ┌──────────────────────────────┐
+└────────────────────────────┤ Arena lane    (single-acct)  │
+   POST /nextjs-api/sign-in/email  (email + password → session cookie)
+   POST /nextjs-api/stream/create-evaluation | post-to-evaluation/{id}
+   Vercel AI data stream (a0 / ag / ad) → OpenAI chunks
+```
+
+Both lanes speak the **same protocol the web app itself uses** — the plugin
+sits where the browser would sit, with your own logged-in session, and does
+one thing well: translate that dialect into OpenAI Chat Completions without
+buffering the reply.
+
+> **Disclaimer** — an engineering research plugin for personal use and
+> protocol interoperability with accounts you own. Neither lane is a
+> published API; they can change at any time. Not affiliated with or
+> endorsed by Infinall or Arena/LMArena. Make sure your use complies with
+> the terms that apply to your account.
+
+## Install
+
+### 1. Requirements
+
+- **magpie** (the OpenCode plugin host), running in Bun.
+- One credential per provider (see sign-in below).
+- Node ≥ 20 only if you want to run the tests; the plugin itself is pure
+  ESM with zero third-party dependencies.
+
+### 2. Install the plugin
+
+```bash
+magpie plugin add opencode-multiverse-auth   # npm, a local directory, or a git URL
+```
+
+## Sign-in
+
+### Infinall (multi-account)
+
+1. Sign in once at **app.infinall.ai** with your email in the browser.
+2. Copy the `refresh_token` cookie (DevTools → Application → Cookies, or a
+   `credential.json` export).
+3. At `magpie login`, paste any of these into the plugin's field:
+   - the bare cookie value
+   - a whole `Cookie:` header containing `refresh_token=…`
+   - a `credential.json` payload (including `{"cookies":{"refresh_token":…}}`
+     and cookie-export arrays)
+
+The plugin exchanges the refresh cookie for a short-lived Bearer access
+token at `POST /api/v1/auth/refresh`, keeps it fresh automatically, and
+tracks the **rotated** refresh cookie in memory. If an account ever stops
+working after a restart (the site rotated the cookie), run the
+**refresh-session** action or re-paste the cookie.
+
+Multiple Infinall accounts work side by side; each gets its own token state.
+
+### Arena / LMArena (single account)
+
+Two ways to sign in — pick one at `magpie login`:
+
+- **Email login** — paste `email:password` (one line) into the plugin's
+  field. The plugin performs the site's own
+  `POST /nextjs-api/sign-in/email`, captures the session cookie (including
+  the chunked `arena-auth-prod-v1.0/.1` format) and re-signs in silently
+  whenever the session expires. If your network is behind a Cloudflare
+  challenge at sign-in time, the plugin tells you to fall back to the
+  cookie method.
+- **Cookie paste** — sign in at **arena.ai** once, copy the
+  `arena-auth-prod-v1` cookie and paste it in any format: the raw
+  `base64-…` value, a whole Cookie header with `.0`/`.1` chunks, or a JSON
+  cookie export. Chunked cookies are joined automatically and re-split for
+  the wire exactly the way @supabase/ssr chunks them.
+
+Session refresh happens automatically, in this order:
+
+1. **Supabase grant** — the embedded `refresh_token` is exchanged at the
+   project's own auth endpoint. Provide the public `supabaseAnonKey`
+   option, or let the plugin discover it once from the site's own HTML.
+2. **Site rotation** — a `GET /` with the current cookies picks up a fresh
+   `Set-Cookie`.
+3. **Re-sign-in** — email accounts simply log in again.
+
+#### reCAPTCHA v3 (Arena)
+
+arena.ai mints a reCAPTCHA Enterprise v3 token (action `chat_submit`,
+~115 s lifetime) inside a real logged-in browser and expects it in the chat
+payload. The bridge **never solves challenges**: it uses a token you give it
+and fails with actionable guidance when it has none.
+
+- Set the `recaptchaToken` option, or push fresh tokens with the
+  **set-recaptcha-token** action (a companion userscript in your own
+  logged-in tab can do this continuously).
+- Set `allowMissingRecaptcha: true` to try without a token — works for as
+  long as arena.ai accepts it, and surfaces the site's own error when not.
+
+## Chat behaviour
+
+- **Streaming, unbuffered** — Infinall's `text` events and Arena's
+  `a0`/`ag` frames re-emit as OpenAI `content` / `reasoning_content` chunks
+  the moment they arrive; the turn ends on the site's own finish rule.
+- **Infinall keeps no server-side thread** — the whole transcript rides
+  every request (`history` + `message`), system prompts fold into the first
+  user turn, tool results return as `[Tool result for <name>]:` user turns.
+- **Arena keeps history server-side** — conversations are reused when the
+  incoming messages are a strict append of what was already sent
+  (hash-chain match, longest prefix wins); otherwise a fresh conversation
+  is created with the system prompt and older turns folded into one prompt
+  under a character budget. Edited or branched history can never silently
+  continue the wrong thread.
+- **Tool calls are a text convention** — client tools are announced in the
+  prompt; the model replies with a fenced
+  `{"status":"need_tool","calls":[…]}` JSON block that the bridge parses
+  back into standard `tool_calls`, validating names against the declared
+  tools. Reliability depends on the model honouring the convention.
+- **Sampling params** — `temperature` / `max_tokens` do not exist in either
+  web protocol and are ignored.
+
+## Models
+
+- **Infinall** — `claude-opus-5-5` ships as the verified fallback; any
+  model id the site serves is accepted verbatim (the site routes it).
+- **Arena** — the live catalogue (`GET /nextjs-api/model-catalog`) is
+  fetched once per account: UUID ids, display names, image-capable flags.
+  Image/video/search-only entries (chat-rank sentinel) are excluded from
+  chat. The `arena-direct` placeholder always resolves to the account's
+  first chat-capable model, and display names are accepted as model ids.
+
+## Options
+
+```bash
+magpie plugin options infinall '{ "debug": true }'
+magpie plugin options arena '{ "supabaseAnonKey": "…", "recaptchaToken": "…" }'
+```
+
+| Option (both) | Default | Meaning |
+| --- | --- | --- |
+| `apiBase` | lane default | override the upstream origin (HTTPS only, loopback exempt) |
+| `debug` | `false` | verbose logging (always redacted) |
+| `timeoutMs` | `120000` / `180000` | chat request header timeout |
+| `maxRetries` | `1` | network-level retries only; HTTP statuses reach magpie untouched |
+
+| Option (Infinall) | Default | Meaning |
+| --- | --- | --- |
+| `browserUA` | Chrome 140 | the UA the web client sends |
+| `webSearch` | `false` | pass the site's `web_search` flag through |
+| `timeZone` | host zone | the `time_zone` chat field |
+
+| Option (Arena) | Default | Meaning |
+| --- | --- | --- |
+| `supabaseAnonKey` | discovered | public anon key for the refresh grant |
+| `recaptchaToken` | — | static reCAPTCHA v3 token to reuse |
+| `allowMissingRecaptcha` | `false` | attempt chats without a token |
+| `historyFoldBudget` | `24000` | chars budget when folding a fresh conversation |
+| `cfClearance` / `cfBm` / `cfuvid` / `provisionalUserId` | — | Cloudflare cookies to send alongside the session |
+
+## Security & credentials
+
+- The bridge fetch serves **one origin only**: a chat request aimed at any
+  other origin is refused with a structured error — no open proxy.
+- Every outbound request passes the same-origin guard, HTTPS enforcement
+  (loopback exempt) and `redirect: "error"`.
+- Cookies never travel on magpie-facing requests; they live per account in
+  the plugin's process state.
+- Log lines run through `redact()` — refresh cookies, `base64-…` sessions,
+  JWTs and bearer headers all come out as `head…redacted`.
+- magpie already owns 429/5xx semantics; the plugin never retries those and
+  forwards `Retry-After` untouched.
+
+## Testing (no account needed)
+
+```bash
+bun install        # dev only; the plugin has no runtime dependencies
+bun test           # 115 tests across 6 files
+bun --check index.mjs
+```
+
+The suite runs both lanes end-to-end against loopback HTTP servers that
+speak the real site protocols (refresh → multipart → SSE for Infinall,
+sign-in → catalogue → create/post evaluation for Arena), plus the unit
+matrix for every credential paste format, stream dialect, tool-convention
+round-trip and security guard.
+
+For a manual smoke test with the real magpie CLI, run the standalone fake
+lanes and point the plugin at them:
+
+```bash
+bun test/harness/run-bridge.mjs &          # Infinall on :8787, Arena on :8788
+magpie plugin options infinall '{ "apiBase": "http://127.0.0.1:8787/api/v1" }'
+magpie plugin options arena    '{ "apiBase": "http://127.0.0.1:8788", "allowMissingRecaptcha": true }'
+magpie plugin login infinall               # paste any string as the refresh token
+magpie plugin login arena                  # paste any string, or "you@example.com:pw"
+magpie provider test infinall
+magpie provider test arena
+```
+
+## Known limitations
+
+- **Arena rate limits chat creation hard** — a real `Retry-After` of about
+  20 minutes when hammered; keep request bursts small and let magpie fail
+  over.
+- **Arena tool calls stay a simulation** (see above), and only text
+  modality is sent (`modality: "text"`).
+- **Infinall rotation persistence** — the rotated refresh cookie lives in
+  process memory; if the account stops working after a host restart,
+  re-paste the cookie (the site may have invalidated the old one).
+- **Protocols move** — both lanes are private web APIs. When a site ships a
+  change, the failing request is logged (redacted) and the plugin surfaces
+  the upstream status instead of guessing.
+
+## License
+
+MIT.
