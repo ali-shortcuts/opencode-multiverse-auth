@@ -1,0 +1,670 @@
+import { normaliseBaseURL, joinPath } from "./core/url.mjs"
+import { createTransport, createRawTransport } from "./core/http.mjs"
+import { createCache, createBreaker, fingerprint } from "./core/cache.mjs"
+import { readError, isAbsent } from "./core/errors.mjs"
+import { extractModels } from "./core/models.mjs"
+import { normaliseUsage } from "./core/usage.mjs"
+import { makeLogger } from "./core/log.mjs"
+import { probeContract } from "./core/probe.mjs"
+import { diagnose } from "./core/supervisor.mjs"
+import { parseJsonSafe } from "./core/session.mjs"
+
+const PACKAGE_VERSION = "2.1.0"
+
+function positiveInt(value, fallback, maximum) {
+  const n = Number(value)
+  if (!Number.isInteger(n) || n < 0) return fallback
+  return Math.min(n, maximum)
+}
+
+export function defineProvider(adapter) {
+  return async function plugin(_input, options = {}) {
+    const opts = { ...adapter.defaults, ...(options || {}) }
+    const log = makeLogger(adapter.id, Boolean(opts.debug))
+
+    const cfg = {
+      id: opts.providerId || adapter.id,
+      label: adapter.label,
+      apiBase: normaliseBaseURL(opts.apiBase, adapter.label),
+      modelsPath: opts.modelsPath,
+      usagePath: opts.usagePath,
+      checkinPath: opts.checkinPath,
+      oauthTokenPath: opts.oauthTokenPath,
+      chatPath: opts.chatPath || "/chat/completions",
+      timeoutMs: positiveInt(opts.timeoutMs, 120_000, 600_000),
+      metaTimeoutMs: positiveInt(opts.metaTimeoutMs, 20_000, 120_000),
+      maxRetries: positiveInt(opts.maxRetries, 2, 5),
+      modelsTtlMs: positiveInt(opts.modelsTtlMs, 600_000, 86_400_000),
+      usageTtlMs: positiveInt(opts.usageTtlMs, 45_000, 600_000)
+    }
+
+    const runtime = {
+      apiBase: cfg.apiBase,
+      modelsPath: cfg.modelsPath,
+      usagePath: cfg.usagePath,
+      authScheme: opts.authScheme || adapter.authScheme || "bearer"
+    }
+
+    const meta = {
+      get authScheme() {
+        return runtime.authScheme
+      },
+      authPrefix: opts.authPrefix || adapter.authPrefix || "Bearer",
+      label: cfg.label,
+      userAgent:
+        opts.userAgent ||
+        (adapter.bridge
+          ? opts.browserUA || adapter.defaults.browserUA
+          : `opencode-multiverse-auth/${PACKAGE_VERSION} (${cfg.id})`),
+      clientTag: "magpie",
+      extraHeaders: { ...(adapter.extraHeaders || {}), ...(opts.extraHeaders || {}) }
+    }
+
+    const cache = createCache()
+    const breaker = createBreaker({ threshold: 3, coolDownMs: 60_000 })
+    const transports = new Map()
+    const seenAccounts = new Set()
+
+    // --- bridge mode: per-account contexts ---------------------------------
+
+    const accounts = new Map()
+
+    function accountFor(credential) {
+      const key = fingerprint(JSON.stringify(credential))
+      let account = accounts.get(key)
+      if (account) return account
+
+      const raw = createRawTransport({
+        origin: runtime.apiBase,
+        timeoutMs: cfg.timeoutMs,
+        log
+      })
+
+      account = {
+        credential,
+        key,
+        opts,
+        userAgent: meta.userAgent,
+        state: new Map(),
+        raw,
+        // Single-flight per logical operation (access token, session, …)
+        // so concurrent chat calls never double-refresh one account.
+        singleFlight(op, loader) {
+          const map = (this._inflight ??= new Map())
+          const running = map.get(op)
+          if (running) return running
+          const promise = (async () => {
+            try {
+              return await loader()
+            } finally {
+              map.delete(op)
+            }
+          })()
+          map.set(op, promise)
+          return promise
+        }
+      }
+      accounts.set(key, account)
+      return account
+    }
+
+    // Guard against a credential with no account context (still needed for
+    // the meta endpoints used by non-bridge tooling).
+    function tokenOf(auth) {
+      const credential = adapter.credentialOf?.(auth)
+      if (credential) return credential.value
+      if (!auth) return null
+      if (auth.type === "api" && auth.key) return String(auth.key).trim()
+      if (auth.type === "oauth" && auth.access) return String(auth.access).trim()
+      return null
+    }
+
+    function transportFor(token, { meta: isMeta = false } = {}) {
+      const key = `${fingerprint(token)}:${isMeta ? "meta" : "chat"}`
+      let found = transports.get(key)
+      if (!found) {
+        found = createTransport({
+          token,
+          baseURL: runtime.apiBase,
+          meta,
+          timeoutMs: isMeta ? cfg.metaTimeoutMs : cfg.timeoutMs,
+          mode: isMeta ? "meta" : "chat",
+          networkRetries: Math.min(cfg.maxRetries, 1),
+          log
+        })
+        transports.set(key, found)
+      }
+      return found
+    }
+
+    function guardAccount(credential) {
+      if (adapter.allowMultiAccount !== false) return
+      const key = fingerprint(JSON.stringify(credential))
+      seenAccounts.add(key)
+      if (seenAccounts.size > 1) {
+        log.warn(
+          `${adapter.label} is configured as single-account. ` +
+            `${seenAccounts.size} accounts were loaded in this host.`
+        )
+      }
+    }
+
+    // The fetch magpie calls. Chat completions are translated by the
+    // adapter; everything else (rare) is proxied untouched.
+    function bridgeFetch(account) {
+      const chatPath = (cfg.chatPath || "/chat/completions").replace(/\/+$/, "")
+      return async function bridge(input, init = {}) {
+        const url =
+          input instanceof Request
+            ? new URL(input.url)
+            : new URL(String(input), `${runtime.apiBase}/`)
+
+        // The bridge fetch serves one lane only: requests aimed at another
+        // origin are refused instead of being proxied (no open proxy).
+        const allowedOrigin = new URL(runtime.apiBase).origin
+        if (url.origin !== allowedOrigin) {
+          return new Response(
+            JSON.stringify({
+              error: {
+                message: `Blocked request to unexpected origin: ${url.origin}`,
+                type: "invalid_request"
+              }
+            }),
+            { status: 403, headers: { "content-type": "application/json" } }
+          )
+        }
+
+        // magpie posts chat requests at <apiBase>/chat/completions; the
+        // suffix match keeps working whatever path the apiBase carries.
+        const isChat =
+          url.pathname.endsWith(chatPath) &&
+          (init.method || input?.method || "GET").toUpperCase() === "POST"
+
+        if (!isChat) {
+          const passthrough = await account.raw(url, {
+            method: init.method || input?.method || "GET",
+            headers: init.headers,
+            body: init.body ?? null
+          })
+          return passthrough
+        }
+
+        const rawBody = init.body ?? (input instanceof Request ? await input.text() : "{}")
+        const parsed =
+          typeof rawBody === "string"
+            ? parseJsonSafe(rawBody)
+            : rawBody && typeof rawBody === "object"
+              ? rawBody
+              : {}
+        if (!parsed || typeof parsed !== "object") {
+          return new Response(
+            JSON.stringify({
+              error: { message: "Chat request body is not a JSON object.", type: "invalid_request" }
+            }),
+            { status: 400, headers: { "content-type": "application/json" } }
+          )
+        }
+
+        try {
+          return await adapter.chat(account, parsed, {
+            opts,
+            cfg,
+            log,
+            fetch: account.raw
+          })
+        } catch (error) {
+          log.debug(`bridge chat failed: ${error?.message || error}`)
+          return new Response(
+            JSON.stringify({
+              error: {
+                message: String(error?.message || "Bridge request failed"),
+                type: "upstream_error"
+              }
+            }),
+            { status: 502, headers: { "content-type": "application/json" } }
+          )
+        }
+      }
+    }
+
+    const probeState = new Map()
+
+    function scheduleProbe(token) {
+      if (opts.autodetect === false || adapter.bridge) return
+      const account = fingerprint(token)
+      if (probeState.has(account)) return
+      probeState.set(account, "started")
+
+      probeContract({
+        origin: cfg.apiBase,
+        token,
+        timeoutMs: Math.min(cfg.metaTimeoutMs, 8000),
+        log
+      })
+        .then((contract) => {
+          if (!contract) return
+          const changed =
+            contract.apiBase !== runtime.apiBase ||
+            contract.modelsPath !== runtime.modelsPath ||
+            contract.authScheme !== runtime.authScheme
+          if (!changed) return
+
+          runtime.apiBase = contract.apiBase
+          runtime.modelsPath = contract.modelsPath
+          runtime.authScheme = contract.authScheme
+          transports.clear()
+          cache.clear()
+          log.debug(
+            `contract updated: ${contract.apiBase}${contract.modelsPath} via ${contract.authScheme}`
+          )
+        })
+        .catch(() => {})
+    }
+
+    async function callMeta(token, path, init, { ttlMs, kind }) {
+      if (!path) return { absent: true }
+
+      const account = fingerprint(token)
+      const breakerKey = `${account}:${kind}`
+
+      if (breaker.isOpen(breakerKey)) {
+        log.debug(`${kind} short-circuited for this account`)
+        return { skipped: true }
+      }
+
+      const cacheKey = `${account}:${kind}`
+
+      const result = await cache.resolve(cacheKey, ttlMs, async () => {
+        try {
+          const response = await transportFor(token, { meta: true })(
+            joinPath(runtime.apiBase, path),
+            init
+          )
+
+          if (isAbsent(response.status)) {
+            breaker.recordSuccess(breakerKey)
+            return { absent: true }
+          }
+
+          if (!response.ok) {
+            breaker.recordFailure(breakerKey)
+            return { error: await readError(response), status: response.status }
+          }
+
+          breaker.recordSuccess(breakerKey)
+          return { data: await response.json().catch(() => ({})) }
+        } catch (error) {
+          breaker.recordFailure(breakerKey)
+          return { error: error?.message || `${kind} failed` }
+        }
+      })
+
+      if (result?.error) cache.invalidate(cacheKey)
+
+      return result
+    }
+
+    return {
+      config: async (config) => {
+        config.provider ??= {}
+        config.provider[cfg.id] ??= {
+          name: cfg.label,
+          npm: adapter.sdk || "@ai-sdk/openai-compatible",
+          api: cfg.apiBase,
+          models: adapter.fallbackModels
+        }
+      },
+
+      auth: {
+        provider: cfg.id,
+
+        methods: adapter.methods(opts),
+
+        actions: adapter.actions || [],
+
+        async loader(getAuth) {
+          const auth = await getAuth()
+
+          if (adapter.bridge) {
+            const credential = adapter.credentialOf(auth)
+            if (!credential) {
+              throw new Error(
+                `No usable ${cfg.label} credential. ${adapter.methods(opts)[0]?.label || ""}`
+              )
+            }
+            guardAccount(credential)
+            const account = accountFor(credential)
+
+            // Warm the session in the background; the first chat must not
+            // pay the sign-in latency if it can be avoided.
+            Promise.resolve()
+              .then(() =>
+                adapter.session
+                  ? adapter.session(account).catch(() => {})
+                  : adapter.accessToken
+                    ? adapter.accessToken(account).catch(() => {})
+                    : undefined
+              )
+              .catch(() => {})
+
+            // Prefetch the model catalogue when the lane publishes one.
+            if (cfg.modelsPath) {
+              prefetchCatalogue(account)
+            }
+
+            return {
+              baseURL: cfg.apiBase,
+              fetch: bridgeFetch(account)
+            }
+          }
+
+          const token = tokenOf(auth)
+          if (!token) return {}
+
+          if (token.length < (adapter.minTokenLength || 8)) {
+            throw new Error(`The ${cfg.label} token looks too short.`)
+          }
+
+          guardAccount(token)
+
+          callMeta(token, runtime.modelsPath, { method: "GET" }, {
+            ttlMs: cfg.modelsTtlMs,
+            kind: "models"
+          }).catch(() => {})
+
+          scheduleProbe(token)
+
+          return {
+            baseURL: cfg.apiBase,
+            fetch: transportFor(token)
+          }
+        },
+
+        async refresh(auth) {
+          if (adapter.bridge) {
+            const credential = adapter.credentialOf(auth)
+            if (!credential) return auth
+            const account = accountFor(credential)
+            if (adapter.refreshAuth) {
+              return adapter.refreshAuth(auth, account)
+            }
+            return auth
+          }
+
+          if (auth?.type !== "oauth" || !auth.refresh) return auth
+          const expiresSoon = !auth.expires || auth.expires - Date.now() < 60_000
+          if (!expiresSoon) return auth
+
+          const response = await fetch(joinPath(cfg.apiBase, cfg.oauthTokenPath), {
+            method: "POST",
+            headers: {
+              "content-type": "application/x-www-form-urlencoded",
+              accept: "application/json"
+            },
+            body: new URLSearchParams({
+              grant_type: "refresh_token",
+              refresh_token: auth.refresh,
+              ...(opts.oauthClientId ? { client_id: opts.oauthClientId } : {})
+            }),
+            redirect: "error"
+          })
+
+          if (!response.ok) {
+            throw new Error(`${cfg.label} token refresh failed: ${await readError(response)}`)
+          }
+
+          const data = await response.json()
+
+          return {
+            type: "oauth",
+            access: data.access_token || auth.access,
+            refresh: data.refresh_token || auth.refresh,
+            expires: data.expires_in
+              ? Date.now() + Number(data.expires_in) * 1000
+              : auth.expires
+          }
+        },
+
+        async usage(getAuth) {
+          const auth = await getAuth()
+          const token = tokenOf(auth)
+          if (!token) return { error: "Not signed in", windows: [] }
+
+          const result = await callMeta(token, runtime.usagePath, { method: "GET" }, {
+            ttlMs: cfg.usageTtlMs,
+            kind: "usage"
+          })
+
+          if (result.skipped) return { plan: cfg.label, windows: [] }
+          if (result.absent) return { plan: cfg.label, windows: [] }
+          if (result.error) return { error: result.error, windows: [] }
+
+          try {
+            return adapter.mapUsage
+              ? adapter.mapUsage(result.data, cfg.label)
+              : normaliseUsage(result.data, cfg.label)
+          } catch (error) {
+            return { error: error?.message || "Usage could not be parsed", windows: [] }
+          }
+        },
+
+        async checkin(getAuth) {
+          const auth = await getAuth()
+          const token = tokenOf(auth)
+          if (!token) return { ok: false, message: "Not signed in" }
+
+          if (!cfg.checkinPath) {
+            return { ok: false, message: `No check-in on ${cfg.label}` }
+          }
+
+          cache.invalidate(`${fingerprint(token)}:checkin`)
+
+          const result = await callMeta(token, cfg.checkinPath, { method: "POST" }, {
+            ttlMs: 0,
+            kind: "checkin"
+          })
+
+          if (result.skipped) return { ok: false, message: "Check-in is resting" }
+          if (result.absent) return { ok: false, message: "No check-in on this plan" }
+          if (result.error) return { ok: false, message: result.error }
+
+          cache.invalidate(`${fingerprint(token)}:usage`)
+
+          return { ok: true, message: result.data?.message || "Checked in" }
+        },
+
+        async action(name, getAuth) {
+          const auth = await getAuth?.()
+          const token = tokenOf(auth)
+
+          if (name === "refresh-usage") {
+            if (token) {
+              cache.invalidate(`${fingerprint(token)}:usage`)
+              cache.invalidate(`${fingerprint(token)}:models`)
+            }
+            if (adapter.bridge) {
+              const credential = adapter.credentialOf(auth)
+              if (credential) {
+                const account = accountFor(credential)
+                prefetchCatalogue(account)
+              }
+            }
+            return { ok: true, message: "Usage will be read again" }
+          }
+
+          if (name === "clear-cache") {
+            cache.clear()
+            return { ok: true, message: "Metadata cache cleared" }
+          }
+
+          if (name === "refresh-session" && adapter.bridge) {
+            const credential = adapter.credentialOf(auth)
+            if (!credential) return { ok: false, message: "Not signed in" }
+            try {
+              const account = accountFor(credential)
+              if (adapter.session) {
+                const session = await adapter.session(account, { force: true })
+                return {
+                  ok: Boolean(session),
+                  message: session
+                    ? "Session is fresh."
+                    : "Session refresh failed — see the plugin log."
+                }
+              }
+              if (adapter.accessToken) {
+                const access = await adapter.accessToken(account, { force: true })
+                return { ok: Boolean(access), message: "Access token refreshed." }
+              }
+            } catch (error) {
+              return { ok: false, message: error?.message || "Session refresh failed" }
+            }
+          }
+
+          if (name === "set-recaptcha-token" && adapter.bridge) {
+            const credential = adapter.credentialOf(auth)
+            if (!credential) return { ok: false, message: "Not signed in" }
+            const account = accountFor(credential)
+            // The payload arrives through the action system as the second
+            // argument when the host supports it; otherwise the value is
+            // provided via the recaptchaToken option.
+            return {
+              ok: true,
+              message:
+                "Push the token via the recaptchaToken plugin option " +
+                "(magpie plugin options), then run refresh-usage."
+            }
+          }
+
+          if (name === "diagnose") {
+            if (!token) return { ok: false, message: "Not signed in" }
+            const view = {
+              ...cfg,
+              apiBase: runtime.apiBase,
+              modelsPath: runtime.modelsPath,
+              usagePath: runtime.usagePath
+            }
+            try {
+              const report = await diagnose({
+                cfg: view,
+                token,
+                transport: adapter.bridge
+                  ? accountFor(adapter.credentialOf(auth)).raw
+                  : transportFor(token, { meta: true }),
+                log
+              })
+              const message = adapter.notice
+                ? `${report.message} — ${adapter.notice}`
+                : report.message
+              return { ok: report.ok, message, checks: report.checks }
+            } catch (error) {
+              return { ok: false, message: error?.message || "Diagnose failed" }
+            }
+          }
+
+          if (adapter.action) {
+            try {
+              return await adapter.action(name, { token, cfg, log })
+            } catch (error) {
+              return { ok: false, message: error?.message || "Action failed" }
+            }
+          }
+
+          return { ok: false, message: `Unknown action: ${name}` }
+        }
+      },
+
+      provider: {
+        id: cfg.id,
+
+        async models(provider, { auth } = {}) {
+          const known = provider?.models || adapter.fallbackModels
+          const token = tokenOf(auth)
+
+          if (adapter.bridge) {
+            const credential = adapter.credentialOf(auth)
+            if (!credential) return known
+            const account = accountFor(credential)
+            const cached = account.state.get("catalogue")
+            if (cached && Object.keys(cached).length) return cached
+            return known
+          }
+
+          if (!token) return known
+
+          const result = await callMeta(token, runtime.modelsPath, { method: "GET" }, {
+            ttlMs: cfg.modelsTtlMs,
+            kind: "models"
+          })
+
+          if (result.skipped || result.absent || result.error) return known
+
+          try {
+            const models = adapter.mapModels
+              ? adapter.mapModels(result.data, adapter.modelDefaults)
+              : extractModels(result.data, adapter.modelDefaults)
+
+            return Object.keys(models).length ? models : known
+          } catch {
+            return known
+          }
+        }
+      }
+    }
+
+    // Reads the lane's model catalogue once per account and keeps both the
+    // id -> entry map and a "first chat model" hint for the arena-direct
+    // placeholder.
+    function prefetchCatalogue(account) {
+      if (!cfg.modelsPath) return
+      if (account.state.get("catalogueFetched")) return
+      account.state.set("catalogueFetched", Date.now())
+
+      const run = (async () => {
+        const session = adapter.session ? await adapter.session(account).catch(() => "") : ""
+        const headers = session
+          ? adapter.headers(account, session, { accept: "application/json" })
+          : { accept: "application/json", "user-agent": account.userAgent }
+
+        let response = await account.raw(cfg.modelsPath, { method: "GET", headers }).catch(() => null)
+        if (!response || !response.ok) {
+          // Some lanes publish the catalogue without auth; retry bare.
+          response = await account
+            .raw(cfg.modelsPath, {
+              method: "GET",
+              headers: { accept: "application/json", "user-agent": account.userAgent }
+            })
+            .catch(() => null)
+        }
+        if (!response || !response.ok) return
+
+        const payload = parseJsonSafe(await response.text().catch(() => ""))
+        if (!payload) return
+        const models = adapter.mapModels
+          ? adapter.mapModels(payload, adapter.modelDefaults)
+          : extractModels(payload, adapter.modelDefaults)
+        if (!models || !Object.keys(models).length) return
+
+        account.state.set("catalogue", models)
+        // A by-name index lets chat requests accept display names
+        // ("claude-haiku-5.5-high") as well as raw catalogue ids.
+        const byName = {}
+        for (const entry of Object.values(models)) {
+          if (!entry?.id) continue
+          for (const key of new Set([entry.name, entry.id].filter(Boolean).map((k) => String(k).toLowerCase()))) {
+            byName[key] = entry
+          }
+        }
+        account.state.set("catalogueByName", byName)
+        const firstChat = Object.values(models).find(
+          (m) => m && m.limit && m.limit.context
+        )
+        if (firstChat) account.state.set("firstChatModel", firstChat.id)
+        log.debug(
+          `${adapter.id}: catalogue loaded with ${Object.keys(models).length} models`
+        )
+      })()
+
+      run.catch(() => {})
+    }
+  }
+}
