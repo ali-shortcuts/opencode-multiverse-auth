@@ -1,0 +1,46 @@
+{
+  "name": "opencode-multiverse-auth",
+  "version": "2.1.0",
+  "description": "Magpie / OpenCode provider plugin that bridges your own Infinall and arena.ai (LMArena) web-chat accounts into OpenAI-compatible models for CLI coding agents",
+  "type": "module",
+  "main": "./index.mjs",
+  "exports": {
+    "./server": "./index.mjs",
+    ".": "./index.mjs"
+  },
+  "files": [
+    "index.mjs",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "magpie",
+    "magpie-plugin",
+    "infinall",
+    "arena",
+    "lmarena",
+    "web-bridge",
+    "ai-provider",
+    "multi-provider"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "bun test",
+    "check": "bun test && bun --check index.mjs"
+  },
+  "magpie": {
+    "name": "Infinall + Arena (web bridge)",
+    "icon": "https://app.infinall.ai/favicon.ico",
+    "summary": {
+      "en": "Use your own Infinall and arena.ai accounts in Magpie: email or cookie sign-in, web-chat protocol translated to OpenAI-compatible models.",
+      "fa": "استفاده از حساب‌های خودتان در Infinall و arena.ai داخل Magpie: ورود با ایمیل یا کوکی، ترجمه پروتکل وب‌چت به مدل‌های سازگار با OpenAI."
+    },
+    "maxConcurrency": 4
+  }
+}
