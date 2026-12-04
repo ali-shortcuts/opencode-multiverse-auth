@@ -1,0 +1,44 @@
+import { defineProvider } from "./src/registry.mjs"
+import { infinallAdapter } from "./src/adapters/infinall.mjs"
+import { arenaAdapter } from "./src/adapters/arena.mjs"
+
+import * as url from "./src/core/url.mjs"
+import * as headers from "./src/core/headers.mjs"
+import * as http from "./src/core/http.mjs"
+import * as cache from "./src/core/cache.mjs"
+import * as models from "./src/core/models.mjs"
+import * as usage from "./src/core/usage.mjs"
+import * as errors from "./src/core/errors.mjs"
+import * as log from "./src/core/log.mjs"
+import * as sse from "./src/core/sse.mjs"
+import * as session from "./src/core/session.mjs"
+import * as tools from "./src/core/tools.mjs"
+import * as uuid7 from "./src/core/uuid7.mjs"
+import { probeContract } from "./src/core/probe.mjs"
+import { diagnose } from "./src/core/supervisor.mjs"
+
+export const InfinallAuthPlugin = defineProvider(infinallAdapter)
+
+export const ArenaAuthPlugin = defineProvider(arenaAdapter)
+
+// _internal is a plain object, never a function, so magpie does not
+// mistake it for a third plugin. Helper functions live only here.
+export const _internal = {
+  defineProvider,
+  infinallAdapter,
+  arenaAdapter,
+  probeContract,
+  diagnose,
+  ...url,
+  ...headers,
+  ...http,
+  ...cache,
+  ...models,
+  ...usage,
+  ...errors,
+  ...log,
+  ...sse,
+  ...session,
+  ...tools,
+  ...uuid7
+}
