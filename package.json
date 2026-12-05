@@ -11,6 +11,8 @@
     "./package.json": "./package.json"
   },
   "files": [
+    "opencode.mjs",
+    "opencode2.mjs",
     "index.mjs",
     "src",
     "README.md",
