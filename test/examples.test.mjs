@@ -13,6 +13,7 @@
 
 import { describe, expect, test } from "bun:test"
 import { readFileSync, readdirSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 
 const root = new URL("../", import.meta.url)
 const read = (rel) => readFileSync(new URL(rel, root), "utf8")
@@ -67,7 +68,22 @@ describe("examples: every option is one the code reads", () => {
 
 describe("examples: the smoke script actually runs", () => {
   test("it loads both plugins and reports what they register", () => {
-    const out = Bun.spawnSync(["node", "examples/smoke.mjs"], { cwd: root.pathname }).stdout.toString()
+    // fileURLToPath, not URL.pathname: on Windows the latter is "/D:/a/…",
+    // which is not a directory and makes spawn fail with ENOENT.
+    const run = Bun.spawnSync(["node", "examples/smoke.mjs"], {
+      cwd: fileURLToPath(root)
+    })
+    const out = run.stdout.toString()
+    // A non-zero exit with empty stdout used to surface as a bare
+    // "expected string to contain …", which says nothing about why. Report
+    // what actually happened instead.
+    if (run.exitCode !== 0 || !out) {
+      throw new Error(
+        `examples/smoke.mjs exited ${run.exitCode}\n` +
+          `stdout: ${out || "(empty)"}\n` +
+          `stderr: ${run.stderr.toString() || "(empty)"}`
+      )
+    }
     expect(out).toContain("InfinallAuthPlugin")
     expect(out).toContain("ArenaAuthPlugin")
     expect(out).toContain("id=infinall")

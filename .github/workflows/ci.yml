@@ -68,11 +68,14 @@ jobs:
       - name: pack, install, and load the tarball
         run: |
           set -e
+          cd "$GITHUB_WORKSPACE"
           TARBALL=$(npm pack --silent)
           echo "packed $TARBALL"
           mkdir -p /tmp/consumer && cd /tmp/consumer
           npm init -y > /dev/null
-          npm install "/github/workspace/$TARBALL" --silent
+          # GITHUB_WORKSPACE, not a literal path: the runner's checkout is
+          # /home/runner/work/<repo>/<repo>, not /github/workspace.
+          npm install "$GITHUB_WORKSPACE/$TARBALL" --silent
           node -e "
           const assert = require('assert');
           (async () => {
@@ -104,6 +107,7 @@ jobs:
 
       - name: the protocol notes ship with it
         run: |
+          cd "$GITHUB_WORKSPACE"
           TARBALL=$(ls *.tgz | head -1)
           for doc in SECURITY.md PROTOCOL-INFINALL.md PROTOCOL-ARENA.md README.md; do
             tar -tzf "$TARBALL" | grep -q "package/$doc" || { echo "missing from tarball: $doc"; exit 1; }
@@ -113,6 +117,7 @@ jobs:
       - name: the examples ship, and the fake lane starts from the tarball
         run: |
           set -e
+          cd "$GITHUB_WORKSPACE"
           TARBALL=$(ls *.tgz | head -1)
           tar -tzf "$TARBALL" | grep -q "package/examples/fake-lane/server.mjs" \
             || { echo "the fake lane is not in the tarball"; exit 1; }

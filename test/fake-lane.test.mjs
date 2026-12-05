@@ -15,6 +15,7 @@
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import { spawn } from "node:child_process"
+import { fileURLToPath } from "node:url"
 
 const PORT = 8891
 const BASE = `http://127.0.0.1:${PORT}`
@@ -33,7 +34,7 @@ const ready = async () => {
 
 beforeAll(async () => {
   child = spawn("node", ["examples/fake-lane/server.mjs"], {
-    cwd: new URL("..", import.meta.url).pathname,
+    cwd: fileURLToPath(new URL("..", import.meta.url)),
     env: { ...process.env, PORT: String(PORT) },
     stdio: "ignore"
   })
