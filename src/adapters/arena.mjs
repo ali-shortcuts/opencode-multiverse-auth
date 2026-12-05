@@ -48,6 +48,7 @@ import { fingerprint } from "../core/cache.mjs"
 import { uuid7, randomId } from "../core/uuid7.mjs"
 import { countNonTextParts } from "./infinall.mjs"
 import { resolveCredential } from "../core/vault.mjs"
+import { classify, asRateLimit } from "../core/quota.mjs"
 
 const RECAPTCHA_TTL_MS = 110_000
 const CONVERSATION_LIMIT = 100
@@ -55,7 +56,7 @@ const CONVERSATION_TTL_MS = 24 * 60 * 60 * 1000
 const DEFAULT_FOLD_BUDGET = 24_000
 const ANON_KEY_MAX = 2000
 
-function hashChain(messages, model) {
+export function hashChain(messages, model) {
   const hashes = []
   let acc = fingerprint(`arena:${model}`)
   for (const message of Array.isArray(messages) ? messages : []) {
@@ -97,29 +98,44 @@ export function foldPrompt(messages, { budget = DEFAULT_FOLD_BUDGET } = {}) {
   const current = convo.length ? convo[convo.length - 1] : ""
   const older = convo.slice(0, -1)
 
+  // Drop the oldest lines until the fold fits. When even one line is too big,
+  // say so instead of quietly returning the whole transcript: the previous
+  // version fell back to older.join() with an empty list, so a tight budget
+  // produced a prompt over the limit (measured 1561 chars for a 100 budget),
+  // and upstream rejected the turn outright.
   let transcript = ""
+  let clipped = 0
   const lines = [...older]
   while (lines.length) {
     const candidate = lines.join("\n\n")
-    if (
-      candidate.length + system.join("\n").length + current.length <=
-      budget
-    ) {
+    if (candidate.length + system.join("\n").length + current.length <= budget) {
       transcript = candidate
       break
     }
     lines.shift()
+    clipped += 1
   }
-  if (!lines.length) transcript = older.join("\n\n")
 
   const parts = []
   if (system.length) parts.push(system.join("\n\n"))
-  if (transcript) parts.push("Earlier conversation:\n\n" + transcript)
+  if (transcript) {
+    parts.push(
+      (clipped > 0 ? `[${clipped} earlier message(s) were too long to include]\n\n` : "") +
+        "Earlier conversation:\n\n" +
+        transcript
+    )
+  } else if (older.length) {
+    // Nothing older fits. The newest user turn is never dropped, because that
+    // is the actual question; everything else is elided with a note.
+    parts.push(
+      `[${older.length} earlier message(s) omitted: they exceed the ${budget}-character history budget]`
+    )
+  }
   if (current) parts.push(current)
   return parts.join("\n\n")
 }
 
-function pickConversation(store, hashes) {
+export function pickConversation(store, hashes) {
   const now = Date.now()
   let best = null
   for (const [key, entry] of store) {
@@ -128,9 +144,21 @@ function pickConversation(store, hashes) {
       continue
     }
     const stored = entry.hashes
-    // The follow-up may append several messages (assistant reply + the new
-    // user turn), so any strict prefix wins — the longest one is best.
-    if (!stored.length || hashes.length <= stored.length) continue
+    if (!stored.length) continue
+
+    // A follow-up is the stored history plus at most one assistant reply and
+    // one new user turn. Anything longer is a history this thread did not
+    // produce.
+    //
+    // Accepting any strict prefix is what produced the cross-account bug: an
+    // account that sat out a turn comes back to a history like
+    //   [q1, a1, q2_from_B, a2_from_B, q3]
+    // whose first messages still match its own old thread [q1], so it would
+    // continue a conversation that has never seen what the other account
+    // said, and silently drop a turn.
+    const added = hashes.length - stored.length
+    if (added < 1 || added > 2) continue
+    if (hashes[hashes.length - 1] === stored[stored.length - 1]) continue
     let match = true
     for (let i = 0; i < stored.length; i += 1) {
       if (stored[i] !== hashes[i]) {
@@ -672,7 +700,9 @@ export const arenaAdapter = {
       ? "/nextjs-api/stream/create-evaluation"
       : `/nextjs-api/stream/post-to-evaluation/${conversationId}`
 
-    const response = await account.raw(path, {
+    // ctx.fetch carries the caller's abort signal, so cancelling the request
+    // stops arena.ai generating instead of leaving it to burn quota.
+    const response = await (ctx.fetch || account.raw)(path, {
       method: "POST",
       headers: this.headers(account, session, {
         "content-type": "text/plain;charset=UTF-8",
@@ -732,6 +762,60 @@ export const arenaAdapter = {
     let failure = ""
     const encoder = new TextEncoder()
 
+    // Same pseudo-200 hazard as the Infinall lane: arena.ai can answer 200 and
+    // put a quota notice in the turn. Read until the text can no longer be a
+    // canned notice before committing the stream, so a refusal becomes a real
+    // 429 instead of being handed to the agent as the model's answer.
+    const pre = []
+    let verdict = null
+    let quotaHit = null
+    let preFailure = ""
+    for await (const line of sseLines(upstream)) {
+      const events = parseArenaLine(line)
+      const list = Array.isArray(events) ? events : [events]
+      for (const event of list) {
+        if (event.kind === "error") {
+          preFailure = event.message
+          break
+        }
+        if (event.kind !== "text") {
+          pre.push(event)
+          continue
+        }
+        pre.push(event)
+        const text = pre.filter((e) => e.kind === "text").map((e) => e.text).join("")
+        const hit = classify(text)
+        if (hit.denial) {
+          quotaHit = hit
+          verdict = "quota"
+          break
+        }
+        if (text.length >= 160) verdict = "prose"
+      }
+      if (verdict || preFailure) break
+    }
+    if (!verdict && !preFailure) {
+      const text = pre.filter((e) => e.kind === "text").map((e) => e.text).join("")
+      const hit = classify(text)
+      if (hit.denial) {
+        quotaHit = hit
+        verdict = "quota"
+      } else verdict = "prose"
+    }
+
+    if (verdict === "quota") {
+      const limit = asRateLimit(quotaHit, { label: "Arena" })
+      return new Response(JSON.stringify(limit.body), {
+        status: limit.status,
+        headers: {
+          "content-type": "application/json",
+          ...(limit.retryAfter ? { "retry-after": String(limit.retryAfter) } : {})
+        }
+      })
+    }
+
+    // What the pre-read consumed, then the rest of the stream.
+    const replay = pre
     const stream = new ReadableStream({
       async start(controller) {
         const chunkId = `chatcmpl-${randomId().replace(/-/g, "").slice(0, 24)}`
@@ -753,24 +837,29 @@ export const arenaAdapter = {
         push({ role: "assistant", content: "" })
         let finish = "stop"
 
+        const emit = (event) => {
+          if (event.kind === "text") push({ content: event.text })
+          else if (event.kind === "reasoning") push({ reasoning_content: event.reasoning })
+          else if (event.kind === "media") {
+            const markdown =
+              typeof event.media === "string"
+                ? event.media
+                : event.media?.url
+                  ? `![media](${event.media.url})`
+                  : ""
+            if (markdown) push({ content: markdown })
+          } else if (event.kind === "error") failure = event.message
+          else if (event.kind === "finish") finish = event.finish || "stop"
+        }
+
+        // Everything the verdict phase already read, in order.
+        for (const event of replay) emit(event)
+        if (preFailure) failure = preFailure
+
         try {
           for await (const line of sseLines(upstream)) {
             const events = parseArenaLine(line)
-            const list = Array.isArray(events) ? events : [events]
-            for (const event of list) {
-              if (event.kind === "text") push({ content: event.text })
-              else if (event.kind === "reasoning") push({ reasoning_content: event.reasoning })
-              else if (event.kind === "media") {
-                const markdown =
-                  typeof event.media === "string"
-                    ? event.media
-                    : event.media?.url
-                      ? `![media](${event.media.url})`
-                      : ""
-                if (markdown) push({ content: markdown })
-              } else if (event.kind === "error") failure = event.message
-              else if (event.kind === "finish") finish = event.finish || "stop"
-            }
+            for (const event of Array.isArray(events) ? events : [events]) emit(event)
           }
         } catch (error) {
           failure = error?.message || "Arena stream failed"

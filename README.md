@@ -243,7 +243,7 @@ restart than keep a second copy of it on disk.
 
 ```bash
 bun install        # dev only; the plugin has no runtime dependencies
-bun test           # 149 tests across 8 files
+bun test           # 227 tests across 15 files
 ```
 
 Parse-check every source file without running any of it:
@@ -276,6 +276,40 @@ magpie provider test infinall
 magpie provider test arena
 ```
 
+### Quota refusals that arrive as HTTP 200
+
+A site can answer `200 OK`, stream a normal-looking turn, and put "you have
+reached your daily message limit" in the text. magpie trusts the status, so it
+would record a healthy account and hand the agent a refusal as if it were the
+model's answer.
+
+The plugin reads far enough into a turn to tell a canned notice from prose
+(160 characters, or the end of the stream, whichever comes first) **before it
+commits any response headers**. A refusal becomes a real `429` with
+`retry-after` and an ISO `reset_at`, so magpie rests the account and moves on;
+the refusal is never emitted as assistant content. A genuine reply starts
+streaming at that same moment, so real answers are not buffered to the end.
+
+Detection is conservative on purpose — a long answer that merely discusses
+limits is passed through untouched.
+
+### Cancellation
+
+Cancelling a request now stops the upstream work, not just the local read. The
+caller's `AbortSignal` is forwarded to every lane call, so stopping a response
+stops the site generating instead of burning quota on an answer nobody sees.
+
+### Self-test
+
+```
+magpie plugin action infinall self-test
+```
+
+Offline checks of the installation (entry-point shapes, `package.json` wiring,
+zero dependencies, parser fixtures, build identity) rather than the service.
+A failure there means the package is wired wrong — a different problem from a
+lane being down, and otherwise very hard to tell apart from a chat log.
+
 ## Known limitations
 
 - **Arena rate limits chat creation hard** — a real `Retry-After` of about
@@ -283,12 +317,23 @@ magpie provider test arena
   over.
 - **Arena tool calls stay a simulation** (see above), and only text
   modality is sent (`modality: "text"`).
-- **Infinall rotation persistence** — the rotated refresh cookie lives in
-  process memory; if the account stops working after a host restart,
-  re-paste the cookie (the site may have invalidated the old one).
-- **Protocols move** — both lanes are private web APIs. When a site ships a
-  change, the failing request is logged (redacted) and the plugin surfaces
-  the upstream status instead of guessing.
+- **No browser sign-in** — both lanes start from a pasted cookie or
+  `email:password`. The PKCE and loopback-callback primitives are built and
+  tested (`src/auth/`), but neither service publishes a sanctioned connect
+  flow, and improvising one would mean asking for a full browser session.
+- **No file or image upload** — neither lane has an upload path, so both
+  report `attachment: false`. Sending one anyway logs how many parts were
+  dropped instead of losing them silently.
+- **Protocols move** — both lanes are private web APIs. A shape change used
+  to produce empty replies with no error; the Infinall parser now accepts the
+  common delta shapes (`text`, `delta`, `chunk`, `token`, `content`, a bare
+  JSON string) so a change degrades instead of emptying the answer.
+- **Cross-account context is dropped, not replayed** — if account A is rested
+  and B answers a turn, A opens a fresh thread when it comes back rather than
+  silently skipping what B said. The earlier alternative was worse: A would
+  continue a conversation that never saw B's reply. Replaying B's turn into
+  A's thread is possible but only with an explicit transcript injection, which
+  is not built.
 
 ## License
 
