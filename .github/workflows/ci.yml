@@ -8,6 +8,7 @@ on:
 
 jobs:
   test:
+    name: test (${{ matrix.os }}, bun ${{ matrix.bun }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -25,15 +26,17 @@ jobs:
         with:
           node-version: 22
 
-      # The plugin is pure ESM and must stay that way.
+      # The plugin is pure ESM with no runtime dependencies; keep it that way.
       - name: no runtime dependencies
-        run: node -e "const p=require('./package.json');const d=Object.keys(p.dependencies||{});if(d.length){console.error('dependencies are not allowed:',d.join(', '));process.exit(1)}console.log('dependencies: 0')"
+        run: |
+          node -e "const p=require('./package.json'); const d=Object.keys(p.dependencies||{}); if (d.length) { console.error('dependencies are not allowed: ' + d.join(', ')); process.exit(1) } console.log('dependencies: none')"
 
-      # Parse every source file without running it. NOTE: `bun --check` is a
-      # type-check-before-run flag and still executes the entry point, so a
-      # syntax gate has to use node --check (parse only).
-      - name: syntax gate (parse only, nothing executes)
-        run: node -e "const{execFileSync}=require('child_process');const files=execFileSync('git',['ls-files','*.mjs'],{encoding:'utf8'}).trim().split('\n');for(const f of files)execFileSync(process.execPath,['--check',f],{stdio:'inherit'});console.log('parsed '+files.length+' files, executed none')"
+      # Parse every source file without running it. `bun --check` is a
+      # type-check-before-run flag: it still executes the entry point, so the
+      # syntax gate uses `node --check`, which only parses.
+      - name: syntax gate (parse only)
+        run: |
+          node -e "const {execFileSync}=require('child_process'); const files=execFileSync('git',['ls-files','*.mjs'],{encoding:'utf8'}).trim().split(/\r?\n/); for (const f of files) execFileSync(process.execPath,['--check',f],{stdio:'inherit'}); console.log('parsed ' + files.length + ' files, executed none')"
 
       - name: test
         run: bun test
