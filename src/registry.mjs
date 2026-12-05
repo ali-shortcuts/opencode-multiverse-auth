@@ -216,12 +216,23 @@ export function defineProvider(adapter) {
           )
         }
 
+        // A cancelled request must stop upstream work, not just the client's
+        // read side. Without forwarding this, magpie or the user cancels and
+        // the lane keeps generating — burning quota for an answer nobody will
+        // see, and holding the account's single-flight slot.
+        const signal = init.signal || (input instanceof Request ? input.signal : undefined)
+
         try {
           return await adapter.chat(account, parsed, {
             opts,
             cfg,
             log,
-            fetch: account.raw
+            signal,
+            // Bound to the signal so every upstream call inherits it.
+            fetch: signal
+              ? (url, options = {}) =>
+                  account.raw(url, { ...options, signal: options.signal || signal })
+              : account.raw
           })
         } catch (error) {
           log.debug(`bridge chat failed: ${error?.message || error}`)
@@ -543,6 +554,30 @@ export function defineProvider(adapter) {
               message:
                 "Push the token via the recaptchaToken plugin option " +
                 "(magpie plugin options), then run refresh-usage."
+            }
+          }
+
+          if (name === "self-test") {
+            // Offline: checks the installation, not the service. A failure
+            // here means the package is wired wrong, which is a different
+            // problem from a lane being down.
+            try {
+              const { run, report } = await import("./core/selftest.mjs")
+              const { parseInfinallEvent, parseArenaLine } = await import("./core/sse.mjs")
+              const v1 = await import("../opencode.mjs")
+              const v2 = await import("../opencode2.mjs")
+              const pkgText = await import("node:fs").then((fs) =>
+                fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")
+              )
+              const result = run({
+                pkg: JSON.parse(pkgText),
+                exports: { v1, v2 },
+                parseInfinall: parseInfinallEvent,
+                parseArena: parseArenaLine
+              })
+              return { ok: result.ok, message: report(result), checks: result.checks }
+            } catch (error) {
+              return { ok: false, message: `Self-test could not run: ${error?.message || error}` }
             }
           }
 

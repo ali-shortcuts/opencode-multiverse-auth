@@ -26,6 +26,7 @@ import {
 import { parseInfinallEvent, sseLines, openAiSseWriter, sseErrorResponse } from "../core/sse.mjs"
 import { renderToolPrompt, parseToolCalls, toolCallPayload } from "../core/tools.mjs"
 import { openVault, resolveCredential, defaultVaultPath } from "../core/vault.mjs"
+import { classify, asRateLimit } from "../core/quota.mjs"
 import { randomId } from "../core/uuid7.mjs"
 
 const ACCESS_EXPIRY_MARGIN_MS = 120_000
@@ -405,6 +406,7 @@ export const infinallAdapter = {
         : "UTC")
 
     const sendChat = async (token) => {
+      // ctx.fetch carries the caller's abort signal.
       const form = new FormData()
       form.append("message", split.message)
       form.append("conversation_id", `conversation-${randomId()}`)
@@ -417,7 +419,7 @@ export const infinallAdapter = {
       form.append("title", split.title)
       form.append("time_zone", timeZone)
 
-      return account.raw("/chat/api/chat", {
+      return (ctx.fetch || account.raw)("/chat/api/chat", {
         method: "POST",
         headers: {
           accept: "application/json",
@@ -460,7 +462,7 @@ export const infinallAdapter = {
       })
     }
 
-    const events = await account.raw(
+    const events = await (ctx.fetch || account.raw)(
       `/chat/api/runs/${encodeURIComponent(runId)}/events?after=0`,
       {
         method: "GET",
@@ -559,22 +561,103 @@ export const infinallAdapter = {
     })
   },
 
-  // Streams the run's text events straight through as OpenAI chunks.
+  // Streams the run's text events through as OpenAI chunks.
+  //
+  // A quota refusal can arrive as a perfectly normal 200 stream, so the turn
+  // is read up to the point where the text can no longer be a canned notice
+  // before any header is committed. A refusal then becomes a real 429 that
+  // magpie can rest the account on; a genuine reply starts streaming at that
+  // same moment, so a real answer is not buffered to the end.
   async streamTurn(upstream, requestedModel) {
     const writer = openAiSseWriter()
     writer.setModel(requestedModel)
     let routed = requestedModel
 
+    // Phase 1: read until the verdict is in.
+    let pending = ""
+    let verdict = null // "prose" | "quota"
+    let failure = ""
+    let upstreamDone = false
+    let iterator = sseLines(upstream)[Symbol.asyncIterator]()
+
+    const readOne = async () => {
+      const step = await iterator.next()
+      if (step.done) {
+        upstreamDone = true
+        return null
+      }
+      return parseInfinallEvent(String(step.value).replace(/^data:\s?/, ""))
+    }
+
+    try {
+      while (!verdict) {
+        const event = await readOne()
+        if (!event) break
+        if (event.kind === "done") break
+        if (event.kind === "error") {
+          failure = event.message
+          break
+        }
+        if (event.kind === "model") {
+          routed = event.model
+          writer.setModel(routed)
+          continue
+        }
+        if (event.kind !== "text") continue
+
+        pending += event.text
+        const hit = classify(pending)
+        if (hit.denial) {
+          verdict = "quota"
+          var quotaHit = hit
+          break
+        }
+        if (pending.length >= 160) verdict = "prose"
+      }
+    } catch (error) {
+      failure = error?.message || "Infinall stream failed"
+    }
+
+    // A short stream that said nothing at all is finished here, not streamed.
+    if (!verdict && !upstreamDone && !failure) {
+      // No verdict and not finished = the stream ended. Empty or short text
+      // that is not a notice is still a real (if tiny) answer.
+      verdict = "prose"
+    }
+    if (!verdict && upstreamDone && !failure) {
+      const hit = classify(pending)
+      if (hit.denial) {
+        verdict = "quota"
+        var quotaHit = hit
+      } else {
+        verdict = "prose"
+      }
+    }
+
+    // Phase 2a: a refusal is a 429 before a single byte of stream goes out.
+    if (verdict === "quota") {
+      const limit = asRateLimit(quotaHit, { label: "Infinall" })
+      return new Response(JSON.stringify(limit.body), {
+        status: limit.status,
+        headers: {
+          "content-type": "application/json",
+          ...(limit.retryAfter ? { "retry-after": String(limit.retryAfter) } : {})
+        }
+      })
+    }
+
+    // Phase 2b: a real answer, streamed from what was already read.
     const stream = new ReadableStream({
       async start(controller) {
         const encoder = new TextEncoder()
         const push = (chunk) => controller.enqueue(encoder.encode(chunk))
         push(writer.chunk({ role: "assistant", content: "" }))
+        if (pending) push(writer.chunk({ content: pending }))
 
-        let failure = ""
         try {
-          for await (const line of sseLines(upstream)) {
-            const event = parseInfinallEvent(line.replace(/^data:\s?/, ""))
+          for (;;) {
+            const event = await readOne()
+            if (!event) break
             if (event.kind === "done") break
             if (event.kind === "text") push(writer.chunk({ content: event.text }))
             else if (event.kind === "model") {

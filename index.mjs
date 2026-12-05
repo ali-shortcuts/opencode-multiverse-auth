@@ -16,6 +16,11 @@ import * as tools from "./src/core/tools.mjs"
 import * as uuid7 from "./src/core/uuid7.mjs"
 import { probeContract } from "./src/core/probe.mjs"
 import { diagnose } from "./src/core/supervisor.mjs"
+import * as quota from "./src/core/quota.mjs"
+import * as selftest from "./src/core/selftest.mjs"
+import { buildInfo, banner } from "./src/core/version.mjs"
+import * as pkce from "./src/auth/pkce.mjs"
+import * as callbackServer from "./src/auth/callback-server.mjs"
 
 export const InfinallAuthPlugin = defineProvider(infinallAdapter)
 
@@ -29,6 +34,12 @@ export const _internal = {
   arenaAdapter,
   probeContract,
   diagnose,
+  buildInfo,
+  banner,
+  selftest,
+  pkce,
+  callbackServer,
+  ...quota,
   ...url,
   ...headers,
   ...http,

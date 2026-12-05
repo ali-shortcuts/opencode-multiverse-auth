@@ -84,7 +84,30 @@ export function parseInfinallEvent(payload) {
         data
       return { kind: "error", message }
     }
+    // The web client streams deltas as a bare JSON string ('"Hello"'), but
+    // the site is not contractually bound to one shape. Reading only that form
+    // meant a change on their side produced empty replies with no error.
+    case "text":
+    case "delta":
+    case "chunk":
+    case "token":
+    case "content":
+      if (typeof obj.text === "string") return { kind: "text", text: obj.text }
+      if (typeof obj.delta === "string") return { kind: "text", text: obj.delta }
+      if (typeof obj.content === "string") return { kind: "text", text: obj.content }
+      return { kind: "ignore" }
+    case "message":
+      if (typeof obj.content === "string") return { kind: "text", text: obj.content }
+      if (typeof obj.text === "string") return { kind: "text", text: obj.text }
+      return { kind: "ignore" }
+    case "done":
+    case "complete":
+    case "end":
+      return { kind: "done" }
     default:
+      // An unrecognised object with a single obvious text field is still a
+      // delta; dropping it would silently truncate the answer.
+      if (typeof obj.text === "string" && obj.text) return { kind: "text", text: obj.text }
       return { kind: "ignore" }
   }
 }
