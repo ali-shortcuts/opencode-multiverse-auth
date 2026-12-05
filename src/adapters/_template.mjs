@@ -15,6 +15,9 @@
 //      converted to the site's own protocol inside the plugin, and the
 //      site's stream is re-emitted as OpenAI SSE. You must implement
 //      credentialOf, chat and (optionally) session/accessToken/refreshAuth.
+//      The shape is commented in at the bottom of this file, because a
+//      skeleton that only demonstrates half of what it documents is a trap:
+//      copy it for a bridge lane and you hit a missing `chat` at runtime.
 export const templateAdapter = {
   id: "template",
   label: "Template",
@@ -92,4 +95,24 @@ export const templateAdapter = {
     }
     return null
   }
+
+  // --- only for bridge: true ------------------------------------------------
+  //
+  // chat(account, body, ctx) -> Response
+  //
+  // For a web-bridge lane this is the whole translation: take the OpenAI
+  // request body, call the site, and return either an OpenAI SSE stream or a
+  // rebuilt error. Nothing here is called while bridge is false, so the
+  // skeleton leaves it out rather than shipping a stub that looks finished.
+  //
+  // async chat(account, body, ctx) {
+  //   const requested = body?.model
+  //   const messages = Array.isArray(body?.messages) ? body.messages : []
+  //   // 1. fold the transcript into whatever the site expects
+  //   // 2. (url, init) => Response, through ctx.fetch so the caller's abort
+  //   //    signal survives
+  //   // 3. re-emit the site's stream as OpenAI chunks with openAiSseWriter
+  //   // 4. on refusal, sseErrorResponse(status, message, upstreamResponse) so
+  //   //    Retry-After and the x-ratelimit-* family reach magpie
+  // }
 }
