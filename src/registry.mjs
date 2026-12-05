@@ -450,6 +450,21 @@ export function defineProvider(adapter) {
         async usage(getAuth) {
           const auth = await getAuth()
           const token = tokenOf(auth)
+
+          // A lane with no usage endpoint can still report what it measured.
+          // This is a real reading from the run stream, so it is preferred
+          // over an empty window list.
+          if (adapter.contextUsage && adapter.bridge) {
+            const credential = adapter.credentialOf(auth)
+            if (!credential) return { error: "Not signed in", windows: [] }
+            try {
+              const measured = adapter.contextUsage(accountFor(credential), {
+                contextLimit: opts.contextLimit
+              })
+              if (measured?.windows?.length) return measured
+            } catch {}
+          }
+
           if (!token) return { error: "Not signed in", windows: [] }
 
           const result = await callMeta(token, runtime.usagePath, { method: "GET" }, {
@@ -696,7 +711,9 @@ export function defineProvider(adapter) {
         const byName = {}
         for (const entry of Object.values(models)) {
           if (!entry?.id) continue
-          for (const key of new Set([entry.name, entry.id].filter(Boolean).map((k) => String(k).toLowerCase()))) {
+          for (const key of new Set(
+            [entry.name, entry.id, entry.alias].filter(Boolean).map((k) => String(k).toLowerCase())
+          )) {
             byName[key] = entry
           }
         }

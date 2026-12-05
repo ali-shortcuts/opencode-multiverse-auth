@@ -1,0 +1,12 @@
+{
+  "infinall": {
+    "debug": false,
+    "vault": true,
+    "webSearch": false
+  },
+  "arena": {
+    "allowMissingRecaptcha": false,
+    "historyFoldBudget": 24000,
+    "vault": true
+  }
+}

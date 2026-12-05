@@ -571,12 +571,19 @@ export const arenaAdapter = {
       const id = String(entry.id || entry.uuid || "").trim()
       const name = String(entry.displayName || entry.publicName || id).trim()
       if (!id || !name) continue
+      // The name a user sees on the site ("claude-opus-5-5") is `publicName`,
+      // which differs from both the display name and the UUID. It is kept as
+      // an alias so a model id copied from the site — or from this plugin's
+      // own fallback list — resolves instead of failing with "not in the
+      // catalogue yet".
+      const alias = String(entry.publicName || "").trim()
       const chatRank = Number(entry.rankByModality?.chat)
       if (Number.isFinite(chatRank) && chatRank > CHAT_SENTINEL) continue
       const caps = entry.capabilities || {}
       models[id] = {
         id,
         name,
+        alias: alias || undefined,
         limit: defaults.limit,
         tool_call: defaults.tool_call,
         // Arena publishes reasoning effort in the display name suffix.
@@ -737,17 +744,15 @@ export const arenaAdapter = {
     if (!response.ok) {
       const detail = (await response.text().catch(() => "")).slice(0, 300)
       const rateLimited = response.status === 429
-      const { status, body: errBody } = sseErrorResponse(
+      const { status, body: errBody, headers: errHeaders } = sseErrorResponse(
         rateLimited ? 429 : 502,
         `Arena chat failed (HTTP ${response.status}): ${detail || "no body"}` +
           (rateLimited
             ? " — arena.ai rate-limits chat creation hard; respect the Retry-After."
-            : "")
+            : ""),
+        response
       )
-      return new Response(errBody, {
-        status,
-        headers: { "content-type": "application/json" }
-      })
+      return new Response(errBody, { status, headers: errHeaders })
     }
 
     // The turn is accepted — record the conversation for append-only reuse.

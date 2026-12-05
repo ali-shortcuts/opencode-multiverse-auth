@@ -51,6 +51,12 @@ buffering the reply.
 magpie plugin add opencode-multiverse-auth   # npm, a local directory, or a git URL
 ```
 
+To check the install before signing in, `examples/smoke.mjs` loads both
+plugins with no account and no network and prints the provider, models,
+sign-in methods and actions each one registers. `examples/plugin-options.json`
+is a starting point for `magpie plugin options`, and
+`examples/options.test.json` lists every option the code reads.
+
 ### 3. Entry points
 
 The package carries two faces, the same split the reference plugin
@@ -243,8 +249,29 @@ restart than keep a second copy of it on disk.
 
 ```bash
 bun install        # dev only; the plugin has no runtime dependencies
-bun test           # 227 tests across 15 files
+bun test           # 323 tests across 22 files
 ```
+
+### Trying it without an account
+
+`examples/fake-lane/server.mjs` speaks both lanes' real wire shapes — the
+multipart chat plus SSE on Infinall, the `a0:`/`ad:` dialect on Arena — with
+switchable faults, so a turn can be driven end to end with no cookie:
+
+```bash
+node examples/fake-lane/server.mjs &
+magpie plugin options infinall '{ "apiBase": "http://127.0.0.1:8790/api/v1" }'
+# then sign in with the literal key: refresh_token=fake
+
+curl 'http://127.0.0.1:8790/__mode?m=rate-limited'   # 429 with Retry-After
+curl 'http://127.0.0.1:8790/__mode?m=quota-200'      # a refusal inside a 200
+curl 'http://127.0.0.1:8790/__mode?m=cut'            # the stream dies mid-reply
+```
+
+`test/fake-lane.test.mjs` drives the real plugins against it. The first run
+found four defects that no unit test had reached, including a dropped
+`Retry-After` and Arena models that could not be selected by the name the
+site shows.
 
 Parse-check every source file without running any of it:
 
@@ -324,6 +351,13 @@ lane being down, and otherwise very hard to tell apart from a chat log.
 - **No file or image upload** — neither lane has an upload path, so both
   report `attachment: false`. Sending one anyway logs how many parts were
   dropped instead of losing them silently.
+- **Usage is a context reading, not a quota** — neither service has a usage
+  endpoint. Every turn the Infinall stream reports
+  `{"type":"context","used":N}`; that number is now kept per account and
+  reported by `auth.usage` as "Context window" (and "Context peak" for the
+  largest turn seen). It is a real measurement of how much of the model's
+  window a turn consumed, not a percentage of a plan's allowance, so it never
+  claims to know when your quota resets.
 - **Protocols move** — both lanes are private web APIs. A shape change used
   to produce empty replies with no error; the Infinall parser now accepts the
   common delta shapes (`text`, `delta`, `chunk`, `token`, `content`, a bare
