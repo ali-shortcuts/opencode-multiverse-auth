@@ -189,8 +189,18 @@ magpie plugin options arena '{ "supabaseAnonKey": "…", "recaptchaToken": "…"
 ```bash
 bun install        # dev only; the plugin has no runtime dependencies
 bun test           # 115 tests across 6 files
-bun --check index.mjs
 ```
+
+Parse-check every source file without running any of it:
+
+```bash
+for f in $(git ls-files '*.mjs'); do node --check "$f"; done
+```
+
+Do not use `bun --check` as a syntax gate: it is a *type-check-before-run*
+flag, so it still executes the entry point. CI (`.github/workflows/ci.yml`)
+runs the suite on three operating systems against both Bun `latest` and
+`canary`.
 
 The suite runs both lanes end-to-end against loopback HTTP servers that
 speak the real site protocols (refresh → multipart → SSE for Infinall,
