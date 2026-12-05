@@ -8,6 +8,7 @@ import { makeLogger } from "./core/log.mjs"
 import { probeContract } from "./core/probe.mjs"
 import { diagnose } from "./core/supervisor.mjs"
 import { parseJsonSafe } from "./core/session.mjs"
+import { openVault, defaultVaultPath } from "./core/vault.mjs"
 
 const PACKAGE_VERSION = "2.1.0"
 
@@ -84,6 +85,16 @@ export function defineProvider(adapter) {
         credential,
         key,
         opts,
+        // Rotated refresh tokens outlive the process; auth.json keeps the
+        // token the user pasted, which the site invalidates on rotation.
+        vault:
+          opts.vault === false
+            ? null
+            : openVault({
+                providerId: adapter.id,
+                path: opts.vaultPath || defaultVaultPath(),
+                log
+              }),
         userAgent: meta.userAgent,
         state: new Map(),
         raw,
