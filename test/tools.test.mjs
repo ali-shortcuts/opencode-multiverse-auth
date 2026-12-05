@@ -39,12 +39,34 @@ describe("tools: the shapes a model actually emits", () => {
     expect(parseToolCalls(text, TOOLS).calls.length).toBe(2)
   })
 
-  test("text before and after is preserved as the preamble", () => {
-    const text = "thinking out loud\n" + call({ name: "read_file", arguments: {} }) + "\nall done"
+  test("a leading sentence is kept and the call still runs", () => {
+    const text = "thinking out loud\n" + call({ name: "read_file", arguments: {} })
     const r = parseToolCalls(text, TOOLS)
-    expect(r.preamble).toContain("thinking out loud")
-    expect(r.preamble).toContain("all done")
-    expect(r.preamble).not.toContain("read_file")
+    expect(r.calls.length).toBe(1)
+    expect(r.preamble).toBe("thinking out loud")
+  })
+
+  // The prompt says the block must end the reply. Enforcing that from this
+  // side is what stops a model that is *explaining* the format from running
+  // a tool nobody asked for: an explanation has prose after the block.
+  test("prose after the block means an explanation, not a call", () => {
+    const text =
+      "To read a file, reply with:\n" +
+      call({ name: "read_file", arguments: { path: "/tmp" } }) +
+      "\nThat is how it works."
+    const r = parseToolCalls(text, TOOLS)
+    expect(r.calls.length).toBe(0)
+    // Nothing is swallowed: the whole reply stays visible.
+    expect(r.preamble).toBe(text)
+  })
+
+  test("a fenced example inside a longer answer does not fire", () => {
+    const text =
+      renderToolPrompt(TOOLS) +
+      "\nHere is the shape you need.\n" +
+      call({ name: "read_file", arguments: { path: "/etc/hosts" } }) +
+      "\nChange the path to whatever you need."
+    expect(parseToolCalls(text, TOOLS).calls.length).toBe(0)
   })
 
   test("an unfenced need_tool object still parses", () => {

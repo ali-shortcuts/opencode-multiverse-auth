@@ -51,6 +51,12 @@ buffering the reply.
 magpie plugin add opencode-multiverse-auth   # npm, a local directory, or a git URL
 ```
 
+To check the install before signing in, `examples/smoke.mjs` loads both
+plugins with no account and no network and prints the provider, models,
+sign-in methods and actions each one registers. `examples/plugin-options.json`
+is a starting point for `magpie plugin options`, and
+`examples/options.test.json` lists every option the code reads.
+
 ### 3. Entry points
 
 The package carries two faces, the same split the reference plugin

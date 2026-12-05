@@ -440,14 +440,12 @@ export const infinallAdapter = {
 
     if (!response.ok) {
       const detail = (await response.text().catch(() => "")).slice(0, 300)
-      const { status, body: payload } = sseErrorResponse(
+      const { status, body: payload, headers: errorHeaders } = sseErrorResponse(
         response.status === 429 ? 429 : 502,
-        `Infinall chat failed (HTTP ${response.status}): ${detail || "no body"}`
+        `Infinall chat failed (HTTP ${response.status}): ${detail || "no body"}`,
+        response
       )
-      return new Response(payload, {
-        status,
-        headers: { "content-type": "application/json" }
-      })
+      return new Response(payload, { status, headers: errorHeaders })
     }
 
     const start = parseJsonSafe(await response.text().catch(() => ""))
@@ -477,14 +475,12 @@ export const infinallAdapter = {
 
     if (!events.ok) {
       const detail = (await events.text().catch(() => "")).slice(0, 300)
-      const { status, body: payload } = sseErrorResponse(
+      const { status, body: payload, headers: errorHeaders } = sseErrorResponse(
         events.status === 429 ? 429 : 502,
-        `Infinall event stream failed (HTTP ${events.status}): ${detail || "no body"}`
+        `Infinall event stream failed (HTTP ${events.status}): ${detail || "no body"}`,
+        events
       )
-      return new Response(payload, {
-        status,
-        headers: { "content-type": "application/json" }
-      })
+      return new Response(payload, { status, headers: errorHeaders })
     }
 
     const wantsTools = Array.isArray(body?.tools) && body.tools.length > 0

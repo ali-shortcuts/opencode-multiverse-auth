@@ -224,7 +224,13 @@ export function openAiSseWriter() {
   }
 }
 
-export function sseErrorResponse(status, message) {
+// Headers an upstream refusal carries that the client must still see.
+// Rebuilding an error response used to drop every one of them, so a real
+// `Retry-After: 1200` from the site became a bare 429 and magpie paced the
+// account against its own defaults instead of the site's instruction.
+const FORWARDED_ERROR_HEADERS = ["retry-after", "x-ratelimit-reset", "x-ratelimit-remaining", "x-ratelimit-limit"]
+
+export function sseErrorResponse(status, message, upstream = null) {
   const body = {
     error: {
       message: String(message || "Upstream request failed"),
@@ -232,8 +238,14 @@ export function sseErrorResponse(status, message) {
       code: status
     }
   }
+  const headers = { "content-type": "application/json" }
+  for (const name of FORWARDED_ERROR_HEADERS) {
+    const value = upstream?.headers?.get?.(name)
+    if (value) headers[name] = value
+  }
   return {
     status,
-    body: JSON.stringify(body)
+    body: JSON.stringify(body),
+    headers
   }
 }

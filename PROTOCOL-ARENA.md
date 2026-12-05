@@ -175,7 +175,7 @@ Conversations expire after 24 h; the store is capped and LRU-evicted.
 | Upstream | To magpie | Notes |
 | --- | --- | --- |
 | Cloudflare HTML challenge | 502 with guidance | needs a human in a browser |
-| 429 on creation | 429 | `Retry-After` untouched |
+| 429 on creation | 429 | `Retry-After` forwarded untouched |
 | quota notice inside a 200 | 429 + `retry-after` | §6 |
 | missing reCAPTCHA | 400 with guidance | `allowMissingRecaptcha` overrides |
 

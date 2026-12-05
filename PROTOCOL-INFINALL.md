@@ -174,7 +174,8 @@ surfaces only through refusals, which §5 turns into a 429.
 | other refresh failures | 502 | body redacted, first 300 chars |
 | events stream non-2xx | 429 if 429, else 502 | `Retry-After` forwarded untouched |
 | `{"type":"error"}` mid-run | error frame in the stream | stream still terminates cleanly |
-| quota notice inside a 200 | 429 + `retry-after` | §5 |
+| quota notice inside a 200 | 429 + `retry-after` derived from the notice | §5 |
+| any refusal with rate-limit headers | forwarded untouched | `Retry-After`, `x-ratelimit-*` |
 
 ## 11. Cancellation
 

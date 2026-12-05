@@ -711,7 +711,9 @@ export function defineProvider(adapter) {
         const byName = {}
         for (const entry of Object.values(models)) {
           if (!entry?.id) continue
-          for (const key of new Set([entry.name, entry.id].filter(Boolean).map((k) => String(k).toLowerCase()))) {
+          for (const key of new Set(
+            [entry.name, entry.id, entry.alias].filter(Boolean).map((k) => String(k).toLowerCase())
+          )) {
             byName[key] = entry
           }
         }

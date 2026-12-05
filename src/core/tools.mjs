@@ -41,8 +41,10 @@ export function renderToolPrompt(tools, toolChoice) {
     "You can run tools for the caller. To run one, reply with a single fenced",
     "```json block and nothing after it, shaped exactly like this:",
     '```json {"status":"need_tool","calls":[{"name":"<tool name>","arguments":{…}}]} ```',
-    "Use one block per turn; list several calls inside it if several tools are",
-    "needed. After the caller appends `[Tool result for <name>]:` messages,",
+    "The block must be the last thing in your reply; anything written after it",
+    "means the reply is explaining the format, not calling a tool. Use one block",
+    "per turn; list several calls inside it if several tools are needed.",
+    "After the caller appends `[Tool result for <name>]:` messages,",
     "continue the task. If no tool is needed, just answer normally.",
     "",
     "Available tools:"
@@ -81,6 +83,7 @@ export function parseToolCalls(text, tools) {
   const calls = []
   const removals = []
   const source = String(text || "")
+  const candidates = []
 
   // Fenced blocks first: remember the whole fence so it can be cut from the
   // preamble afterwards.
@@ -92,21 +95,41 @@ export function parseToolCalls(text, tools) {
     if (parsed.status !== "need_tool" && !Array.isArray(parsed.calls)) continue
     const valid = collectValidCalls(parsed.calls, known)
     if (!valid.length) continue
-    removals.push([match.index, match.index + match[0].length])
-    for (const call of valid) {
-      calls.push({ ...call, raw: match[1].trim() })
-    }
+    candidates.push({ start: match.index, end: match.index + match[0].length, valid, raw: match[1].trim() })
   }
 
   // A bare need_tool object without a fence (models forget the fence).
-  if (!removals.length) {
+  if (!candidates.length) {
     const bare = source.match(/\{\s*"status"\s*:\s*"need_tool"[\s\S]*\}/)
     if (bare) {
       const parsed = parseJsonSafe(bare[0])
       const valid = parsed ? collectValidCalls(parsed.calls, known) : []
       if (valid.length) {
-        removals.push([bare.index, bare.index + bare[0].length])
-        for (const call of valid) calls.push({ ...call, raw: bare[0] })
+        candidates.push({ start: bare.index, end: bare.index + bare[0].length, valid, raw: bare[0] })
+      }
+    }
+  }
+
+  // The prompt tells the model to reply with the block "and nothing after
+  // it". Honour that from this side too: a model explaining the format
+  // writes the same JSON with prose after it, and executing that "call"
+  // runs a tool nobody asked for. So take the run of blocks that starts at
+  // the first candidate and ends where the trailing text begins, and accept
+  // it only when nothing but whitespace follows the last one.
+  if (candidates.length) {
+    const accepted = []
+    let tail = source.slice(candidates[0].end)
+    accepted.push(candidates[0])
+    for (const next of candidates.slice(1)) {
+      const between = source.slice(accepted.at(-1).end, next.start)
+      if (between.trim()) break
+      accepted.push(next)
+      tail = source.slice(next.end)
+    }
+    if (!tail.trim()) {
+      for (const block of accepted) {
+        removals.push([block.start, block.end])
+        for (const call of block.valid) calls.push({ ...call, raw: block.raw })
       }
     }
   }
