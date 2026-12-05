@@ -59,6 +59,23 @@ function flattenContent(content) {
 // system/developer prompts fold into the first user turn, tool results
 // become annotated user turns, and the trailing user message is `message`
 // while everything before it rides in `history`.
+// Counts non-text parts (image, file, audio) a caller sent. Neither lane can
+// deliver them, so chat() warns once per request instead of dropping them in
+// silence.
+export function countNonTextParts(messages) {
+  let n = 0
+  for (const raw of Array.isArray(messages) ? messages : []) {
+    const content = raw?.content
+    if (!Array.isArray(content)) continue
+    for (const part of content) {
+      if (!part || typeof part === "string") continue
+      if (part.type === "text" || part.type === "input_text") continue
+      n++
+    }
+  }
+  return n
+}
+
 export function splitMessages(messages, toolPrompt = "") {
   const systemParts = []
   if (toolPrompt) systemParts.push(toolPrompt)
@@ -198,6 +215,10 @@ export const infinallAdapter = {
       "Chrome/140.0.0.0 Safari/537.36"
   },
 
+  // attachment stays false: sendChat posts multipart text fields only
+  // (message, history, doc_ids "[]") and never uploads a file, so a file or
+  // image part would be dropped silently. Advertising true made hosts offer
+  // an attachment control that quietly lost the user's data.
   modelDefaults: {
     limit: { context: 200_000, output: 32_000 },
     tool_call: true,
@@ -214,7 +235,7 @@ export const infinallAdapter = {
       limit: { context: 200_000, output: 32_000 },
       tool_call: true,
       reasoning: true,
-      attachment: true
+      attachment: false
     }
   },
 
@@ -333,6 +354,13 @@ export const infinallAdapter = {
     const requested = String(body?.model || "").trim() || "claude-opus-5-5"
     const toolPrompt = renderToolPrompt(body?.tools, body?.tool_choice)
     const split = splitMessages(body?.messages, toolPrompt)
+
+    const dropped = countNonTextParts(body?.messages)
+    if (dropped) {
+      ctx.log?.warn?.(
+        `infinall: dropped ${dropped} attachment part(s) — this lane has no upload path`
+      )
+    }
 
     if (!split) {
       const { status, body: payload } = sseErrorResponse(400, "No user message in the request.")

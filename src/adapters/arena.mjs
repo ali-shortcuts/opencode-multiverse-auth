@@ -46,6 +46,7 @@ import { jwtPayload } from "../core/session.mjs"
 import { parseArenaLine, sseLines, sseErrorResponse } from "../core/sse.mjs"
 import { fingerprint } from "../core/cache.mjs"
 import { uuid7, randomId } from "../core/uuid7.mjs"
+import { countNonTextParts } from "./infinall.mjs"
 
 const RECAPTCHA_TTL_MS = 110_000
 const CONVERSATION_LIMIT = 100
@@ -213,11 +214,15 @@ export const arenaAdapter = {
       "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
   },
 
+  // attachment stays false: this lane sends userMessage.experimental_attachments
+  // as an empty array and has no upload path, so a file or image part in the
+  // request would be dropped silently. Advertising true made hosts offer the
+  // user an attachment control that quietly lost the data.
   modelDefaults: {
     limit: { context: 256_000, output: 16_000 },
     tool_call: false,
     reasoning: false,
-    attachment: true
+    attachment: false
   },
 
   // A placeholder that resolves to the account's first chat model at
@@ -229,7 +234,7 @@ export const arenaAdapter = {
       limit: { context: 256_000, output: 16_000 },
       tool_call: false,
       reasoning: false,
-      attachment: true
+      attachment: false
     }
   },
 
@@ -535,7 +540,10 @@ export const arenaAdapter = {
         tool_call: defaults.tool_call,
         // Arena publishes reasoning effort in the display name suffix.
         reasoning: /-(high|medium|low|xhigh)$/i.test(name),
-        attachment: Boolean(caps.inputCapabilities?.image || caps.inputCapabilities?.file)
+        // Upstream advertising image/file input is not enough: this lane has
+        // no upload path, so an attachment would never reach the site. Only
+        // claim it once a real upload workflow exists.
+        attachment: false
       }
     }
     return models
@@ -608,6 +616,15 @@ export const arenaAdapter = {
         status,
         headers: { "content-type": "application/json" }
       })
+    }
+
+    // Neither lane has an upload path, so any image/file part would be
+    // silently discarded by flattenContent. Say so once per request.
+    const dropped = countNonTextParts(messages)
+    if (dropped) {
+      ctx.log?.warn?.(
+        `arena: dropped ${dropped} attachment part(s) — this lane has no upload path`
+      )
     }
 
     const hashes = hashChain(messages, requested)

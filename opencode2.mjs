@@ -1,0 +1,405 @@
+// opencode2.mjs
+//
+// The OpenCode 2.x face of this package.
+//
+// OpenCode 2.x loads `exports["."]` and wants its default export to be
+// { id, setup(ctx) }. Our plugins are written for OpenCode 1.x / magpie's
+// plugin host (named function exports), which 2.x does not look for — so
+// before this file existed, `main` pointed at index.mjs and 2.x loaded the
+// package and registered nothing at all.
+//
+// What 1.x hooks carry over to 2.x:
+//
+//   auth.methods     → the integration's sign-in methods
+//   config()         → the provider, its package, base URL and models
+//   provider.models  → the signed-in account's own model list
+//   auth.loader      → each request's base URL, key, headers and fetch
+//
+// What 2.x has no place for is left out, exactly as the reference package
+// (httpdone/magpie-aws-quick) does: chat.headers / chat.params (2.x's sdk
+// hook doesn't carry the session), magpie's usage, checkin, tools and
+// events, and provider actions. Those keep working on OpenCode 1.x and
+// magpie; this file only makes 2.x load the package instead of ignoring it.
+
+import { readFileSync } from "node:fs"
+import * as v1 from "./index.mjs"
+
+const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"))
+
+// A key the SDK is built with. The account's real one is swapped in per
+// request by wrapFetch, so a key read when the SDK was made can never go
+// out after the account changed.
+const PLACEHOLDER = "opencode2-v1-key"
+
+const record = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {})
+const int = (n, fallback = 0) => {
+  const v = Math.trunc(Number(n))
+  return Number.isFinite(v) && v >= 0 ? v : fallback
+}
+const strings = (v) =>
+  Object.fromEntries(Object.entries(record(v)).filter(([, s]) => typeof s === "string"))
+const json = (v) => {
+  try {
+    return JSON.parse(JSON.stringify(v ?? null))
+  } catch {
+    return null
+  }
+}
+const nonEmpty = (o) => (Object.keys(o).length ? o : undefined)
+
+// The plugins this package exports, read the way magpie's host and OpenCode
+// 1.x read them: a default {server} is the plugin, else every function
+// export and every {server} object. `_internal` is an object, not a
+// function, so it is skipped here — which is why it must never be exported
+// as a function from index.mjs.
+export function pluginsOf(mod) {
+  const d = mod?.default
+  if (d && typeof d === "object" && ("server" in d || "id" in d || "tui" in d))
+    return typeof d.server === "function" ? [d.server] : []
+  const out = []
+  for (const value of Object.values(mod ?? {})) {
+    const fn =
+      typeof value === "function"
+        ? value
+        : value && typeof value === "object" && typeof value.server === "function"
+          ? value.server
+          : null
+    if (fn && !out.includes(fn)) out.push(fn)
+  }
+  return out
+}
+
+const urlOf = (input) =>
+  typeof input === "string" ? input : input instanceof URL ? input.href : (input?.url ?? String(input))
+
+// wrapFetch sends a request built from the provider's settings the way 1.x
+// would have sent it: the loader's base URL in place of the configured one,
+// the account's own key in place of the placeholder, the loader's headers
+// added, through the loader's fetch.
+export function wrapFetch(next, base, options) {
+  return async (input, init = {}) => {
+    const o = await options()
+    let url = urlOf(input)
+    const from = String(base ?? "").replace(/\/+$/, "")
+    const to = o.baseURL ? String(o.baseURL).replace(/\/+$/, "") : ""
+    if (from && to && from !== to && url.startsWith(from)) url = to + url.slice(from.length)
+    const req = input instanceof Request ? input : null
+    const headers = new Headers(init.headers ?? req?.headers ?? undefined)
+    for (const [k, v] of [...headers.entries()]) {
+      if (!v.includes(PLACEHOLDER)) continue
+      if (o.key) headers.set(k, v.replaceAll(PLACEHOLDER, o.key))
+      else headers.delete(k)
+    }
+    for (const [k, v] of Object.entries(strings(o.headers))) headers.set(k, v)
+    const send = typeof o.fetch === "function" ? o.fetch : (next ?? fetch)
+    if (req && init.body === undefined) {
+      const body = req.method === "GET" || req.method === "HEAD" ? undefined : await req.text()
+      return send(url, { method: req.method, headers, body, signal: init.signal ?? req.signal })
+    }
+    return send(url, { ...init, headers })
+  }
+}
+
+// ---- one plugin ---------------------------------------------------------
+
+async function setupPlugin(ctx, fn, live, options) {
+  const directory = ctx?.location?.directory ?? process.cwd()
+
+  const hooks =
+    (await fn(
+      { client: undefined, directory, worktree: directory, project: {}, serverUrl: undefined, $: undefined },
+      options
+    )) ?? {}
+
+  // The plugin registers its provider through config(); 2.x hands that
+  // config back so the provider can be transformed.
+  const cfg = { provider: {} }
+  try {
+    await hooks.config?.(cfg)
+  } catch {}
+
+  const auth = hooks.auth
+  const authID = auth?.provider ? String(auth.provider) : undefined
+  const providers = record(cfg.provider)
+  const provider = record(providers[authID ?? ""])
+  const npm = provider.npm ?? "@ai-sdk/openai-compatible"
+  const baseURL = provider.api ?? provider.options?.baseURL ?? hooks.provider?.baseURL
+
+  // ---- sign-in methods --------------------------------------------------
+
+  if (authID && Array.isArray(auth.methods) && auth.methods.length) {
+    const signingIn = new Map()
+    const begin = () => signingIn.set(authID, (signingIn.get(authID) ?? 0) + 1)
+    const end = () => signingIn.set(authID, Math.max(0, (signingIn.get(authID) ?? 1) - 1))
+
+    await ctx.integration?.transform?.((editor) => {
+      let keyed = false
+      auth.methods.forEach((m, i) => {
+        if (!m) return
+        const label = String(m.label ?? authID)
+        // A paste-style method needs no authorize(): 2.x registers it as a
+        // plain key the user pastes in.
+        if (m.type === "api" && typeof m.authorize !== "function") {
+          if (keyed) return
+          keyed = true
+          editor.method?.update?.({
+            integrationID: authID,
+            method: { type: "key", label, ...(m.placeholder ? { placeholder: String(m.placeholder) } : {}) }
+          })
+          return
+        }
+        if (typeof m.authorize !== "function") return
+        editor.method?.update?.({
+          integrationID: authID,
+          method: { id: `v1-${i}`, type: "oauth", label },
+          async authorize(answer) {
+            begin()
+            let ended = false
+            const done = () => {
+              if (!ended) end()
+              ended = true
+            }
+            try {
+              const inputs = Object.fromEntries(
+                Object.entries(record(answer)).map(([k, v]) => [k, String(v)])
+              )
+              const r = await m.authorize(inputs)
+              if (m.type === "api") {
+                done()
+                return {
+                  url: "",
+                  instructions: "",
+                  mode: "auto",
+                  callback: Promise.resolve().then(() => credentialOf(`v1-${i}`, r))
+                }
+              }
+              if (r?.method === "code")
+                return {
+                  url: String(r.url ?? ""),
+                  instructions: String(r.instructions ?? ""),
+                  mode: "code",
+                  callback: async (code) => {
+                    try {
+                      return credentialOf(`v1-${i}`, await r.callback(code))
+                    } finally {
+                      done()
+                    }
+                  }
+                }
+              const callback = Promise.resolve()
+                .then(() => r.callback())
+                .then((res) => credentialOf(`v1-${i}`, res))
+                .finally(done)
+              callback.catch(() => {})
+              return {
+                url: String(r?.url ?? ""),
+                instructions: String(r?.instructions ?? ""),
+                mode: "auto",
+                callback
+              }
+            } catch (e) {
+              done()
+              throw e
+            }
+          }
+        })
+      })
+    })
+  }
+
+  // ---- the provider -----------------------------------------------------
+
+  const modelsFrom = (list) =>
+    Object.entries(record(list)).map(([key, m]) => {
+      const entry = record(m)
+      return {
+        id: String(entry.id ?? key),
+        modelID: String(entry.id ?? key),
+        providerID: authID,
+        name: String(entry.name ?? key),
+        capabilities: {
+          tools: entry.tool_call ?? false,
+          input: ["text"],
+          output: ["text"]
+        },
+        variants: [],
+        time: { released: 0 },
+        cost: [{ input: 0, output: 0 }],
+        status: "active",
+        enabled: true,
+        limit: {
+          context: int(entry.limit?.context, 128000) || 128000,
+          output: int(entry.limit?.output, 8192) || 8192
+        }
+      }
+    })
+
+  let listed = []
+  if (authID) {
+    const info = {
+      id: authID,
+      integrationID: authID,
+      name: String(provider.name ?? authID),
+      activation: "auto",
+      package: npm,
+      ...(baseURL ? { settings: { baseURL: String(baseURL) } } : {})
+    }
+    listed = modelsFrom(provider.models ?? hooks.provider?.models ?? {})
+    await ctx.provider?.transform?.((editor) => {
+      editor.add?.({ info, models: listed })
+    })
+  }
+
+  // ---- requests ---------------------------------------------------------
+
+  // The loader's options for the account signed in now, read again when the
+  // account changes.
+  let loaded = null
+  const getAuth = async () => {
+    const c = await ctx.integration?.connection?.active(authID).catch?.(() => undefined)
+    if (!c) return undefined
+    if (c.type === "key") return { type: "api", key: c.key }
+    const meta = record(c.metadata).v1
+    if (meta && typeof meta === "object") return meta
+    return {
+      type: "oauth",
+      access: c.access,
+      refresh: c.refresh,
+      expires: c.expires
+    }
+  }
+
+  const loaderOptions = async () => {
+    const a = await getAuth()
+    if (!a) return {}
+    const fp = JSON.stringify([a.type, a.access ?? a.key ?? "", a.refresh ?? ""])
+    if (loaded?.fp !== fp) {
+      const p = Promise.resolve()
+        .then(() => auth.loader(getAuth, { id: authID, name: authID, models: provider.models ?? {} }))
+        .then((o) => record(o))
+      loaded = { fp, p }
+      p.catch(() => {
+        if (loaded?.fp === fp) loaded = null
+      })
+    }
+    return loaded.p
+  }
+
+  if (authID && typeof ctx.aisdk?.hook === "function") {
+    await ctx.aisdk.hook(
+      "sdk",
+      async (evt) => {
+        const opts = evt?.options
+        if (!opts || opts.__opencode2) return
+        opts.__opencode2 = true
+        opts.apiKey = PLACEHOLDER
+        opts.fetch = wrapFetch(opts.fetch, opts.baseURL ?? baseURL, loaderOptions)
+      },
+      { providerID: authID }
+    )
+  }
+
+  // The account's own model list, read once the sign-in settles. 2.x has no
+  // provider.models hook, so this runs here and reloads on account change.
+  let refreshing = null
+  const refresh = () => {
+    if (refreshing) return refreshing
+    refreshing = (async () => {
+      try {
+        if (!authID || typeof hooks.provider?.models !== "function") return
+        const a = await getAuth()
+        if (!a) return
+        const got = await Promise.resolve()
+          .then(() => hooks.provider.models({ id: authID, models: provider.models ?? {} }, { auth: a }))
+          .catch(() => null)
+        if (!got || typeof got !== "object") return
+        const models = modelsFrom(got)
+        if (!models.length) return
+        await ctx.provider?.transform?.((editor) => {
+          editor.add?.({
+            info: {
+              id: authID,
+              integrationID: authID,
+              name: String(provider.name ?? authID),
+              activation: "auto",
+              package: npm,
+              ...(baseURL ? { settings: { baseURL: String(baseURL) } } : {})
+            },
+            models
+          })
+        })
+        await ctx.provider?.reload?.()
+        await ctx.model?.reload?.()
+      } finally {
+        refreshing = null
+      }
+    })()
+    return refreshing
+  }
+  void refresh().catch(() => {})
+
+  if (authID && ctx.event?.subscribe) {
+    void (async () => {
+      try {
+        for await (const event of ctx.event.subscribe({
+          types: ["credential.switched", "credential.updated"]
+        })) {
+          if (!live.on) return
+          if (event?.type === "credential.switched" && event?.data?.integrationID === authID) {
+            loaded = null
+            await refresh()
+          } else if (event?.type === "credential.updated") {
+            loaded = null
+            await refresh()
+          }
+        }
+      } catch {}
+    })()
+  }
+
+  return directory
+}
+
+// A 1.x sign-in result as a 2.x credential: OAuth for both kinds, the 1.x
+// auth kept whole in its metadata. No refresh is registered, so 2.x hands
+// the credential over as it is and the plugin's own loader renews it.
+export function credentialOf(methodID, r) {
+  if (!r || r.type !== "success")
+    throw new Error(r?.error || r?.message || "the sign-in failed")
+  const { type: _t, provider: _p, ...rest } = r
+  const saved = json("key" in r ? { type: "api", ...rest } : { type: "oauth", ...rest })
+  if (saved.type === "api")
+    return {
+      type: "oauth",
+      methodID,
+      access: String(saved.key ?? ""),
+      refresh: "",
+      expires: 0,
+      metadata: { v1: saved }
+    }
+  return {
+    type: "oauth",
+    methodID,
+    access: String(saved.access ?? ""),
+    refresh: String(saved.refresh ?? ""),
+    expires: int(saved.expires),
+    metadata: { v1: saved }
+  }
+}
+
+export async function setup(ctx, mod = v1) {
+  const live = { on: true }
+  for (const fn of pluginsOf(mod)) {
+    try {
+      await setupPlugin(ctx, fn, live, {})
+    } catch (e) {
+      // one plugin failing to start leaves the package's others working
+      console.error(`${pkg.name}: ${e?.message ?? e}`)
+    }
+  }
+  return () => {
+    live.on = false
+  }
+}
+
+export default { id: pkg.name, setup: (ctx) => setup(ctx) }
