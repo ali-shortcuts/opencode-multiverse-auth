@@ -15,6 +15,7 @@
     "opencode2.mjs",
     "index.mjs",
     "src",
+    "examples",
     "README.md",
     "LICENSE",
     "SECURITY.md",

@@ -40,3 +40,90 @@ jobs:
 
       - name: test
         run: bun test
+
+  # Publishing once shipped a tarball missing an entry point (PR #4), and the
+  # unit tests could not see it because they import from the checkout. This
+  # job packs the package, installs the tarball somewhere else, and loads it
+  # the way a consumer would.
+  package:
+    name: package (published tarball)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: every declared file exists
+        run: |
+          node -e "
+          const {existsSync}=require('fs');
+          const p=require('./package.json');
+          const missing=(p.files||[]).filter(f=>!existsSync(f));
+          if (missing.length) { console.error('declared but missing: '+missing.join(', ')); process.exit(1) }
+          console.log('declared files present: '+(p.files||[]).length);
+          "
+
+      - name: pack, install, and load the tarball
+        run: |
+          set -e
+          TARBALL=$(npm pack --silent)
+          echo "packed $TARBALL"
+          mkdir -p /tmp/consumer && cd /tmp/consumer
+          npm init -y > /dev/null
+          npm install "/github/workspace/$TARBALL" --silent
+          node -e "
+          const assert = require('assert');
+          (async () => {
+            // 1.x entry. It is the package `main`, reachable through the
+            // "opencode-multiverse-auth/server" export (the same alias the
+            // reference plugin uses); it carries plugins only, no _internal.
+            const v1 = await import('opencode-multiverse-auth/server');
+            assert.ok(v1.InfinallAuthPlugin, 'InfinallAuthPlugin missing from opencode.mjs');
+            assert.ok(v1.ArenaAuthPlugin, 'ArenaAuthPlugin missing from opencode.mjs');
+            assert.strictEqual(v1._internal, undefined, '_internal must not be on the 1.x entry');
+
+            // 2.x entry: exports["."], a default { id, setup }. OpenCode 2.x
+            // reads this through the package root, which is the only path
+            // the exports map publishes for it.
+            const dflt = await import('opencode-multiverse-auth');
+            assert.ok(dflt.default && typeof dflt.default.setup === 'function', 'exports["."] is not a {setup} plugin');
+            assert.ok(dflt.default.id, 'the 2.x plugin default has no id');
+
+            // The test/tooling surface.
+            const full = await import('opencode-multiverse-auth/index.mjs');
+            assert.ok(full._internal, 'index.mjs did not expose _internal');
+
+            // A plugin actually instantiates from the installed copy.
+            const live = await v1.InfinallAuthPlugin({});
+            assert.ok(live.hooks || live.auth, 'plugin produced no hooks');
+            console.log('published tarball loads and instantiates');
+          })().catch((e) => { console.error(e); process.exit(1) });
+          "
+
+      - name: the protocol notes ship with it
+        run: |
+          TARBALL=$(ls *.tgz | head -1)
+          for doc in SECURITY.md PROTOCOL-INFINALL.md PROTOCOL-ARENA.md README.md; do
+            tar -tzf "$TARBALL" | grep -q "package/$doc" || { echo "missing from tarball: $doc"; exit 1; }
+          done
+          echo "protocol and security notes are in the tarball"
+
+      - name: the examples ship, and the fake lane starts from the tarball
+        run: |
+          set -e
+          TARBALL=$(ls *.tgz | head -1)
+          tar -tzf "$TARBALL" | grep -q "package/examples/fake-lane/server.mjs" \
+            || { echo "the fake lane is not in the tarball"; exit 1; }
+          cd /tmp/consumer
+          node node_modules/opencode-multiverse-auth/examples/fake-lane/server.mjs &
+          SERVER=$!
+          for i in $(seq 1 50); do
+            if curl -sf http://127.0.0.1:8790/__health > /dev/null; then break; fi
+            sleep 0.2
+          done
+          curl -sf http://127.0.0.1:8790/__health
+          kill $SERVER
+          echo
+          echo "the fake lane from the published tarball answers"

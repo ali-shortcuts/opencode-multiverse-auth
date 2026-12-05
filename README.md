@@ -249,8 +249,29 @@ restart than keep a second copy of it on disk.
 
 ```bash
 bun install        # dev only; the plugin has no runtime dependencies
-bun test           # 296 tests across 19 files
+bun test           # 323 tests across 22 files
 ```
+
+### Trying it without an account
+
+`examples/fake-lane/server.mjs` speaks both lanes' real wire shapes — the
+multipart chat plus SSE on Infinall, the `a0:`/`ad:` dialect on Arena — with
+switchable faults, so a turn can be driven end to end with no cookie:
+
+```bash
+node examples/fake-lane/server.mjs &
+magpie plugin options infinall '{ "apiBase": "http://127.0.0.1:8790/api/v1" }'
+# then sign in with the literal key: refresh_token=fake
+
+curl 'http://127.0.0.1:8790/__mode?m=rate-limited'   # 429 with Retry-After
+curl 'http://127.0.0.1:8790/__mode?m=quota-200'      # a refusal inside a 200
+curl 'http://127.0.0.1:8790/__mode?m=cut'            # the stream dies mid-reply
+```
+
+`test/fake-lane.test.mjs` drives the real plugins against it. The first run
+found four defects that no unit test had reached, including a dropped
+`Retry-After` and Arena models that could not be selected by the name the
+site shows.
 
 Parse-check every source file without running any of it:
 
