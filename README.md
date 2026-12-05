@@ -186,6 +186,8 @@ magpie plugin options arena '{ "supabaseAnonKey": "…", "recaptchaToken": "…"
 | `debug` | `false` | verbose logging (always redacted) |
 | `timeoutMs` | `120000` / `180000` | chat request header timeout |
 | `maxRetries` | `1` | network-level retries only; HTTP statuses reach magpie untouched |
+| `vault` | `true` | keep rotated refresh tokens across restarts (see below) |
+| `vaultPath` | per-user data dir | where that store lives; also `MAGPIE_MULTIVERSE_VAULT` |
 
 | Option (Infinall) | Default | Meaning |
 | --- | --- | --- |
@@ -214,11 +216,34 @@ magpie plugin options arena '{ "supabaseAnonKey": "…", "recaptchaToken": "…"
 - magpie already owns 429/5xx semantics; the plugin never retries those and
   forwards `Retry-After` untouched.
 
+### Rotated refresh tokens
+
+Both lanes rotate their refresh token: Infinall on `/auth/refresh`, Supabase
+on the grant. The new token invalidates the old one immediately. `auth.json`
+keeps whatever you pasted, so after a restart the plugin would present a dead
+token and ask you to sign in again for no reason.
+
+The rotated value is kept in a small store, keyed by a hash of the pasted
+credential (never the credential itself):
+
+| | |
+| --- | --- |
+| Unix | `~/.config/opencode-multiverse-auth/rotated.json` |
+| macOS | `~/Library/Application Support/opencode-multiverse-auth/rotated.json` |
+| Windows | `%APPDATA%\opencode-multiverse-auth\rotated.json` |
+
+It is `0600` in a `0700` directory, written atomically (temp file then
+rename), capped at 64 accounts, and never written to a log. A corrupt or
+unwritable store degrades to "sign in again" rather than breaking a chat.
+
+Opt out with `vault: false` if you would rather re-paste a cookie after a
+restart than keep a second copy of it on disk.
+
 ## Testing (no account needed)
 
 ```bash
 bun install        # dev only; the plugin has no runtime dependencies
-bun test           # 130 tests across 7 files
+bun test           # 149 tests across 8 files
 ```
 
 Parse-check every source file without running any of it:

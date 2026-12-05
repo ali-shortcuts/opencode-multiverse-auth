@@ -47,6 +47,7 @@ import { parseArenaLine, sseLines, sseErrorResponse } from "../core/sse.mjs"
 import { fingerprint } from "../core/cache.mjs"
 import { uuid7, randomId } from "../core/uuid7.mjs"
 import { countNonTextParts } from "./infinall.mjs"
+import { resolveCredential } from "../core/vault.mjs"
 
 const RECAPTCHA_TTL_MS = 110_000
 const CONVERSATION_LIMIT = 100
@@ -413,7 +414,12 @@ export const arenaAdapter = {
   //   1. Supabase refresh_token grant (needs the anon key)
   //   2. the origin's own Set-Cookie rotation on GET /
   async refreshSession(account, sessionValue) {
-    const refreshToken = arenaRefreshTokenOf(sessionValue)
+    const pasted = arenaRefreshTokenOf(sessionValue)
+    // Supabase rotates the refresh token on every grant, so the one inside
+    // the pasted cookie stops working after the first refresh. The live one
+    // is kept in memory for this process and in the vault across restarts.
+    const rotated = pasted ? resolveCredential(account.vault, pasted) : ""
+    const refreshToken = account.state.get("supabaseRefresh") || rotated || pasted
 
     const anonKey = refreshToken ? await this.anonKey(account) : ""
     if (refreshToken && anonKey) {
@@ -445,6 +451,13 @@ export const arenaAdapter = {
             })
             account.state.set("cookie", cookie)
             account.state.delete("chunks")
+            const next = String(session.refresh_token || "")
+            if (next && next !== refreshToken) {
+              account.state.set("supabaseRefresh", next)
+              // Filed under the pasted token: the cookie in auth.json is
+              // rewritten on each refresh, the pasted value is stable.
+              if (pasted) account.vault?.set(pasted, next)
+            }
             return cookie
           }
         }

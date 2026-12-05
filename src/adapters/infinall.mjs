@@ -25,6 +25,7 @@ import {
 } from "../core/session.mjs"
 import { parseInfinallEvent, sseLines, openAiSseWriter, sseErrorResponse } from "../core/sse.mjs"
 import { renderToolPrompt, parseToolCalls, toolCallPayload } from "../core/tools.mjs"
+import { openVault, resolveCredential, defaultVaultPath } from "../core/vault.mjs"
 import { randomId } from "../core/uuid7.mjs"
 
 const ACCESS_EXPIRY_MARGIN_MS = 120_000
@@ -300,12 +301,16 @@ export const infinallAdapter = {
         return credential.value
       }
 
+      // The token in auth.json is the one the user pasted. Once the site
+      // rotates it, that one is dead — the live one is in the vault (and in
+      // memory for this process). Try the freshest value we have.
+      const refreshValue = state.get("refreshToken") || credential.value
       const response = await account.raw("/auth/refresh", {
         method: "POST",
         headers: {
           accept: "application/json",
           "user-agent": account.userAgent,
-          cookie: `refresh_token=${credential.value}`
+          cookie: `refresh_token=${refreshValue}`
         }
       })
 
@@ -333,8 +338,11 @@ export const infinallAdapter = {
         .map((pair) => pair.split("=", 2))
         .find(([name]) => name.trim() === "refresh_token")?.[1]
 
-      if (rotated && rotated !== credential.value) {
+      if (rotated && rotated !== refreshValue) {
         state.set("refreshToken", rotated)
+        // Persist against the *original* credential: it is what auth.json
+        // holds, so the rotated value can be found again after a restart.
+        account.vault?.set(credential.value, rotated)
         account.onRotate?.(rotated)
       }
 
@@ -604,7 +612,10 @@ export const infinallAdapter = {
 
   async refreshAuth(auth, account) {
     if (account?.credential?.kind !== "refresh") return auth
-    const rotated = account.state.get("refreshToken")
+    // Prefer this process's rotation, then the vault's, then nothing.
+    const rotated =
+      account.state.get("refreshToken") ||
+      resolveCredential(account.vault, account.credential.value)
     if (!rotated || rotated === account.credential.value) return auth
     return { ...auth, key: rotated, type: auth.type || "api" }
   }
