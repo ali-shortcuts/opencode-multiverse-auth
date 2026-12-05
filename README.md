@@ -243,7 +243,7 @@ restart than keep a second copy of it on disk.
 
 ```bash
 bun install        # dev only; the plugin has no runtime dependencies
-bun test           # 227 tests across 15 files
+bun test           # 296 tests across 19 files
 ```
 
 Parse-check every source file without running any of it:
@@ -324,6 +324,13 @@ lane being down, and otherwise very hard to tell apart from a chat log.
 - **No file or image upload** — neither lane has an upload path, so both
   report `attachment: false`. Sending one anyway logs how many parts were
   dropped instead of losing them silently.
+- **Usage is a context reading, not a quota** — neither service has a usage
+  endpoint. Every turn the Infinall stream reports
+  `{"type":"context","used":N}`; that number is now kept per account and
+  reported by `auth.usage` as "Context window" (and "Context peak" for the
+  largest turn seen). It is a real measurement of how much of the model's
+  window a turn consumed, not a percentage of a plan's allowance, so it never
+  claims to know when your quota resets.
 - **Protocols move** — both lanes are private web APIs. A shape change used
   to produce empty replies with no error; the Infinall parser now accepts the
   common delta shapes (`text`, `delta`, `chunk`, `token`, `content`, a bare

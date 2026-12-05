@@ -1,0 +1,189 @@
+# PROTOCOL-ARENA
+
+Everything this plugin knows about arena.ai's direct-chat wire protocol.
+
+> **Status: private web API, single account.** Arena's terms allow one account
+> per user; the plugin refuses a second and warns when one shows up in the same
+> host. Nothing below is published by the vendor. Claims are pinned by
+> `test/arena.test.mjs` and `test/integration.test.mjs`.
+
+| | |
+| --- | --- |
+| Transport | HTTP/1.1 + a Vercel AI data stream (`text/event-stream`) |
+| Host | `arena.ai` (overridable via `apiBase`) |
+| Auth | signed session cookie, refreshed through Supabase |
+| Thread model | **Server-side** — a `conversationId`, unlike Infinall |
+| Protocol version | unversioned; the stream dialect is the contract |
+| Last verified | 2026-12-05 |
+
+---
+
+## 1. Session material
+
+The credential is the `arena-auth-prod-v1` cookie, which holds a chunked,
+base64 session. The plugin accepts:
+
+| Input | Notes |
+| --- | --- |
+| `arena-auth-prod-v1=…` | the raw cookie, chunked as `.0`, `.1`, `.2` for long sessions |
+| cookie-export JSON | `[{ "name": "arena-auth-prod-v1", … }]` |
+| `email:password` | signs in and mints a session instead |
+
+The decoded session is `{ access_token, refresh_token, expires_at }`. The
+embedded JWT's `iss` claim names the Supabase host used for refresh, so no host
+is hard-coded.
+
+## 2. Email sign-in
+
+```
+POST /nextjs-api/sign-in/email
+Content-Type: application/json
+{ "email": …, "password": … }
+```
+
+Returns `Set-Cookie: arena-auth-prod-v1…`. A Cloudflare HTML challenge is
+detected and reported as such, because the fix is human (open a browser), not
+retryable.
+
+## 3. Refresh
+
+Two paths, most reliable first:
+
+```
+POST {supabase-iss}/token?grant_type=refresh_token
+apikey: <anon key>
+Authorization: Bearer <anon key>
+{ "refresh_token": … }
+```
+
+The anon key is discovered from the site's public config
+(`/nextjs-api/…` bundles) and cached per account; `supabaseAnonKey` overrides it.
+The Supabase host is a different origin from `apiBase`, so this single call goes
+through a plain `fetch` rather than the same-origin-guarded transport.
+
+**Fallback:** `GET /` with the current cookie, taking the rotated
+`Set-Cookie`. Cloudflare may challenge a bare fetch, which is why it is second.
+
+**Rotation.** The grant returns a new `refresh_token` on every call and the old
+one stops working. It is cached in memory and written to the vault, keyed by the
+pasted token (the cookie in `auth.json` is rewritten on every refresh, so it is
+not a stable key).
+
+## 4. Model catalogue
+
+```
+GET /nextjs-api/model-catalog
+```
+
+Entries carry a UUID `id`, a display `name`, and `capabilities`. The plugin:
+
+- accepts **UUID ids** and **display names** as `model` values,
+- excludes image/video/search specialists (chat-rank sentinel) from chat,
+- reports `tool_call: false` (see §7) and **`attachment: false`** even when the
+  catalogue advertises image input, because there is no upload path (§8),
+- treats `arena-direct` as a placeholder resolving to the account's first
+  chat-capable model at request time.
+
+## 5. Chat
+
+```
+POST /nextjs-api/stream/create-evaluation          (new conversation)
+POST /nextjs-api/stream/post-to-evaluation/{id}    (follow-up)
+Content-Type: text/plain;charset=UTF-8
+```
+
+The body is JSON despite the `text/plain` content type:
+
+| Field | Value |
+| --- | --- |
+| `id` | conversation UUID (uuid7) |
+| `mode` | `"direct-battle"` — **new conversations only** |
+| `modelAId` | the resolved model UUID |
+| `userMessageId` / `modelAMessageId` | fresh uuid7 each |
+| `userMessage.content` | folded prompt (new) or just the new turn (follow-up) |
+| `userMessage.experimental_attachments` | always `[]` |
+| `modality` | `"text"` |
+| `recaptchaV3Token` | required unless `allowMissingRecaptcha` |
+
+## 6. The stream dialect
+
+Lines are one of:
+
+| Prefix | Meaning | Plugin mapping |
+| --- | --- | --- |
+| `a0:` | a text delta (JSON string) | `content` |
+| `ag:` | a reasoning delta | `reasoning_content` |
+| `a3:` | upstream error | error frame, stream still closes cleanly |
+| `ad:{"finishReason":…}` | finished | `finish_reason` |
+| `data: …` | SSE wrapper, stripped before the above | — |
+
+Some deployments proxy an OpenAI-style JSON chunk instead; those are accepted
+too. Output ends with `finish_reason` and `data: [DONE]`.
+
+**Quota refusals** can arrive inside a 200 the same way as Infinall; the lane
+classifies before committing headers and returns a real 429. See
+`src/core/quota.mjs`.
+
+## 7. Tools
+
+**Not supported.** `tool_call` is `false` on every model. Arena's direct-chat
+stream has no client-tool channel, and faking one through the text convention
+would interleave with the `a0`/`ag` dialect in a way that cannot be verified.
+A `role: "tool"` turn is folded into the prompt as `[Tool result]: …` so a
+transcript containing one does not break the request.
+
+## 8. Attachments
+
+**Not supported.** `experimental_attachments` is always `[]` and there is no
+upload call. `attachment: false` is reported for every model regardless of what
+the catalogue claims, and a file/image part in a request is counted and logged
+as dropped.
+
+## 9. Usage
+
+No usage endpoint (`usagePath` is empty). `usage` reports
+`{ plan, windows: [] }`. Arena rate-limits conversation *creation* hard
+(`Retry-After` around 20 minutes when hammered), which is why the plugin creates
+a conversation only when the hash chain does not match (§10) and forwards the
+upstream 429 untouched.
+
+## 10. Thread reuse — the one stateful part
+
+Because Arena has a real server-side conversation, the plugin must decide
+"continue or create". It hashes the transcript:
+
+```
+h0 = H(model, m0)
+hn = H(h(n-1), m n)     // role + JSON content of each message
+```
+
+A stored conversation is reused only when the incoming chain extends it by **at
+most one assistant reply and one new user turn**, and the last message is new.
+Anything else starts a fresh conversation:
+
+- a **branch** (an earlier turn was edited) changes an old hash → no match;
+- a **model switch** changes `h0` → no match;
+- **another account's turn** in between makes the history two turns longer than
+  this thread ever produced → no match. This is the reference project's issue
+  #16: without the bound, the account would resume its old thread and silently
+  drop the turn the other account answered.
+
+Conversations expire after 24 h; the store is capped and LRU-evicted.
+
+## 11. Error mapping
+
+| Upstream | To magpie | Notes |
+| --- | --- | --- |
+| Cloudflare HTML challenge | 502 with guidance | needs a human in a browser |
+| 429 on creation | 429 | `Retry-After` untouched |
+| quota notice inside a 200 | 429 + `retry-after` | §6 |
+| missing reCAPTCHA | 400 with guidance | `allowMissingRecaptcha` overrides |
+
+## 12. What would break this
+
+- A server-issued `conversationId` on creation that differs from the `id` sent.
+- `a0:`/`ag:` changing prefix or becoming JSON objects.
+- reCAPTCHA moving from a body field to a header.
+- A native tool-call channel appearing (would make §7 wrong, in a good way).
+
+Each fails as a visible 4xx/5xx with the upstream status, not silent corruption.

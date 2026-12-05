@@ -27,6 +27,7 @@ import { parseInfinallEvent, sseLines, openAiSseWriter, sseErrorResponse } from 
 import { renderToolPrompt, parseToolCalls, toolCallPayload } from "../core/tools.mjs"
 import { openVault, resolveCredential, defaultVaultPath } from "../core/vault.mjs"
 import { classify, asRateLimit } from "../core/quota.mjs"
+import { recordContext, contextUsage } from "../core/usage.mjs"
 import { randomId } from "../core/uuid7.mjs"
 
 const ACCESS_EXPIRY_MARGIN_MS = 120_000
@@ -488,14 +489,14 @@ export const infinallAdapter = {
 
     const wantsTools = Array.isArray(body?.tools) && body.tools.length > 0
     if (wantsTools) {
-      return this.toolTurn(events.body, requested, body.tools)
+      return this.toolTurn(events.body, requested, body.tools, account)
     }
-    return this.streamTurn(events.body, requested)
+    return this.streamTurn(events.body, requested, account)
   },
 
   // Full transcript collected, parsed for the need_tool convention, and
   // either emitted as tool_calls or as a plain reply.
-  async toolTurn(upstream, requestedModel, tools) {
+  async toolTurn(upstream, requestedModel, tools, accountRef = null) {
     let text = ""
     let routed = requestedModel
     let failure = ""
@@ -505,6 +506,7 @@ export const infinallAdapter = {
       if (event.kind === "done") break
       if (event.kind === "text") text += event.text
       else if (event.kind === "model") routed = event.model
+      else if (event.kind === "context") recordContext(accountRef, event.context)
       else if (event.kind === "error") failure = event.message
     }
 
@@ -568,7 +570,7 @@ export const infinallAdapter = {
   // before any header is committed. A refusal then becomes a real 429 that
   // magpie can rest the account on; a genuine reply starts streaming at that
   // same moment, so a real answer is not buffered to the end.
-  async streamTurn(upstream, requestedModel) {
+  async streamTurn(upstream, requestedModel, accountRef = null) {
     const writer = openAiSseWriter()
     writer.setModel(requestedModel)
     let routed = requestedModel
@@ -601,6 +603,11 @@ export const infinallAdapter = {
         if (event.kind === "model") {
           routed = event.model
           writer.setModel(routed)
+          continue
+        }
+        if (event.kind === "context") {
+          // Real usage the site reports; keep it instead of dropping it.
+          recordContext(accountRef, event.context)
           continue
         }
         if (event.kind !== "text") continue
@@ -689,6 +696,21 @@ export const infinallAdapter = {
         connection: "keep-alive"
       }
     })
+  },
+
+  // --- usage -------------------------------------------------------------
+
+  // Called by the registry with whatever the usage endpoint returned. This
+  // lane has no usage endpoint, so it reports the context reading instead —
+  // a real number the run stream gave us, not an invented quota percentage.
+  mapUsage(_raw, plan) {
+    return { plan, windows: [] }
+  },
+
+  // The registry's usage() prefers this when present: per-account, from the
+  // run stream rather than an endpoint.
+  contextUsage(account, { contextLimit } = {}) {
+    return contextUsage(account, { plan: "Infinall", contextLimit })
   },
 
   // --- auth.refresh hook -------------------------------------------------

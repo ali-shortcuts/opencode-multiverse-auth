@@ -10,7 +10,16 @@ const SECRET = new RegExp(
     "\\bsk-[A-Za-z0-9_-]{8,}",
     "Bearer\\s+[A-Za-z0-9._-]{8,}",
     "\\bbase64-[A-Za-z0-9+/=_-]{10,}", // arena session cookies
-    "\\beyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+" // JWTs
+    "\\beyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+", // JWTs
+    // The Arena session cookie by name. It holds a base64 chunk that the
+    // base64- rule above does not always catch, and it is the single most
+    // sensitive value the plugin handles: a full browser session.
+    // Stop at cookie separators and at JSON quoting, or the match eats the
+    // closing quote and breaks the log line it was protecting.
+    "\\barena-auth-prod-v1(?:\\.\\d+)?=[^;\\s\"'}]+",
+    // Any cookie pair whose name looks like a session carrier.
+    "\\b(?:session|sid|sessionid|auth|token)="
+      + "[A-Za-z0-9._+/=%-]{12,}"
   ].join("|"),
   "g"
 )
@@ -27,7 +36,16 @@ export function makeLogger(scope, enabled = false) {
   const emit = (level, parts) => {
     if (!enabled && level === "debug") return
     const line = parts
-      .map((p) => (typeof p === "string" ? redact(p) : JSON.stringify(p)))
+      // Redact *after* stringifying: a credential inside an object was
+      // reaching the log intact because JSON.stringify ran second.
+      .map((p) => {
+        if (typeof p === "string") return redact(p)
+        try {
+          return redact(JSON.stringify(p))
+        } catch {
+          return "[unserialisable]"
+        }
+      })
       .join(" ")
     console.error(`${prefix} ${line}`)
   }

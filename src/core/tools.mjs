@@ -126,17 +126,27 @@ function collectValidCalls(entries, known) {
   const list = Array.isArray(entries) ? entries : []
   const out = []
   for (const call of list) {
-    if (
-      !call ||
-      typeof call !== "object" ||
-      !known.has(canonicalName(call.name)) ||
-      (call.arguments != null && typeof call.arguments !== "object")
-    ) {
-      continue
+    if (!call || typeof call !== "object" || !known.has(canonicalName(call.name))) continue
+
+    // Arguments arrive either as an object or as a JSON string of one — the
+    // OpenAI wire format uses the string, so some models emit that even when
+    // asked for an object. Dropping the string silently turned a valid tool
+    // call into no call at all.
+    let args = call.arguments
+    if (typeof args === "string") {
+      const trimmed = args.trim()
+      if (!trimmed) args = {}
+      else {
+        const parsed = parseJsonSafe(trimmed)
+        if (!parsed || typeof parsed !== "object") continue
+        args = parsed
+      }
     }
+    if (args != null && typeof args !== "object") continue
+
     out.push({
       name: known.get(canonicalName(call.name)),
-      arguments: call.arguments && Object.keys(call.arguments).length ? call.arguments : {}
+      arguments: args && Object.keys(args).length ? args : {}
     })
   }
   return out
