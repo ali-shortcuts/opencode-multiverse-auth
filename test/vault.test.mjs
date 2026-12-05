@@ -15,7 +15,7 @@
 import { describe, expect, test } from "bun:test"
 import { mkdtempSync, readFileSync, statSync, writeFileSync, existsSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 
 import { openVault, keyFor, defaultVaultPath, resolveCredential } from "../src/core/vault.mjs"
 
@@ -114,7 +114,13 @@ describe("vault: on-disk hygiene", () => {
   })
 
   test("an unwritable location fails without taking the session down", () => {
-    const vault = openVault({ path: "/proc/nope/rotated.json", providerId: "infinall" })
+    // A path under a *file* cannot be created as a directory on any platform.
+    // "/proc/nope" was a Linux assumption: Windows happily creates it.
+    const dir = mkdtempSync(join(tmpdir(), "vault-test-"))
+    const blocker = join(dir, "not-a-dir")
+    writeFileSync(blocker, "x")
+    const vault = openVault({ path: join(blocker, "rotated.json"), providerId: "infinall" })
+
     expect(() => vault.set("a", "b")).not.toThrow()
     expect(vault.set("a", "b")).toBe(false)
     expect(vault.get("a")).toBe("")
@@ -228,15 +234,24 @@ describe("vault: test isolation", () => {
     // The runner sets NODE_ENV=test. A suite that forgets to pass a path must
     // still not read or write the user's actual credential store.
     // Explicit env: the function reads the object it is given, not the
-    // process's own, so this pins the rule rather than the runner.
-    const p = defaultVaultPath({ HOME: "/home/realuser", NODE_ENV: "test" })
-    expect(p.startsWith("/home/realuser")).toBe(false)
-    expect(p.startsWith(tmpdir())).toBe(true)
+    // process's own, so this pins the rule rather than the runner. Compare
+    // through resolve(), because join() uses backslashes on Windows.
+    const home = resolve(tmpdir(), "fake-home")
+    const p = defaultVaultPath({ HOME: home, USERPROFILE: home, NODE_ENV: "test" })
+    expect(p.startsWith(home)).toBe(false)
+    expect(p.startsWith(resolve(tmpdir()))).toBe(true)
   })
 
   test("outside a test run the default path is under the user's home", () => {
-    const p = defaultVaultPath({ HOME: "/home/realuser", NODE_ENV: "production" })
-    expect(p.startsWith("/home/realuser")).toBe(true)
+    const home = resolve(tmpdir(), "fake-home")
+    // Windows reads APPDATA before HOME; give it a matching value.
+    const p = defaultVaultPath({
+      HOME: home,
+      USERPROFILE: home,
+      APPDATA: resolve(home, "AppData", "Roaming"),
+      NODE_ENV: "production"
+    })
+    expect(p.startsWith(home)).toBe(true)
   })
 
   test("the vaultPath option wins over everything", async () => {
