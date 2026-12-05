@@ -351,6 +351,33 @@ describe("conformance: hostile fake provider", () => {
     expect(joined).toContain("redacted")
   })
 
+  test("matrix 16: attachments are never claimed without an upload path", async () => {
+    const { infinallAdapter } = await import("../src/adapters/infinall.mjs")
+    const { arenaAdapter } = await import("../src/adapters/arena.mjs")
+
+    // Neither lane uploads anything: infinall posts multipart text fields
+    // only, arena sends experimental_attachments as an empty array. Claiming
+    // attachment: true made hosts offer a control that silently lost data.
+    for (const adapter of [infinallAdapter, arenaAdapter]) {
+      expect(adapter.modelDefaults.attachment).toBe(false)
+      for (const [id, model] of Object.entries(adapter.fallbackModels)) {
+        expect({ id, attachment: model.attachment }).toEqual({ id, attachment: false })
+      }
+    }
+  })
+
+  test("matrix 17: dropped attachment parts are counted, not ignored", async () => {
+    const { countNonTextParts } = await import("../src/adapters/infinall.mjs")
+
+    const messages = [
+      { role: "user", content: [{ type: "text", text: "what is this?" }, { type: "image_url", image_url: { url: "data:x" } }] }
+    ]
+    expect(countNonTextParts(messages)).toBe(1)
+    expect(countNonTextParts([{ role: "user", content: "plain" }])).toBe(0)
+    expect(countNonTextParts([{ role: "user", content: [{ type: "file", file: {} }, { type: "image_url" }] }])).toBe(2)
+    expect(countNonTextParts(undefined)).toBe(0)
+  })
+
   test("matrix 15: exports nothing magpie would mistake for a plugin", async () => {
     const module = await import("../index.mjs")
     for (const [name, value] of Object.entries(module)) {

@@ -51,6 +51,28 @@ buffering the reply.
 magpie plugin add opencode-multiverse-auth   # npm, a local directory, or a git URL
 ```
 
+### 3. Entry points
+
+The package carries two faces, the same split the reference plugin
+(`httpdone/magpie-aws-quick`) uses:
+
+| File | Loaded by | Exports |
+| --- | --- | --- |
+| `opencode.mjs` | OpenCode 1.x and magpie (`main`) | `InfinallAuthPlugin`, `ArenaAuthPlugin` only |
+| `opencode2.mjs` | OpenCode 2.x (`exports["."]`) | default `{ id, setup }` |
+| `index.mjs` | tests and tooling | the two plugins plus `_internal` |
+
+OpenCode 1.x refuses a package whose exports include anything but plugins,
+so `_internal` never appears on `opencode.mjs`. OpenCode 2.x looks only for a
+default `{id, setup}`, so without `opencode2.mjs` it would load the package
+and register nothing.
+
+On 2.x, sign-in methods, the provider, its model list and per-request
+base URL/key/headers/fetch carry over. magpie-only surfaces — usage,
+check-in, tools, events, provider actions, and the `chat.headers` /
+`chat.params` hooks — stay on 1.x, because 2.x's SDK hook has no session to
+carry them.
+
 ## Sign-in
 
 ### Infinall (multi-account)
@@ -138,10 +160,18 @@ and fails with actionable guidance when it has none.
 - **Infinall** — `claude-opus-5-5` ships as the verified fallback; any
   model id the site serves is accepted verbatim (the site routes it).
 - **Arena** — the live catalogue (`GET /nextjs-api/model-catalog`) is
-  fetched once per account: UUID ids, display names, image-capable flags.
-  Image/video/search-only entries (chat-rank sentinel) are excluded from
-  chat. The `arena-direct` placeholder always resolves to the account's
-  first chat-capable model, and display names are accepted as model ids.
+  fetched once per account: UUID ids and display names. Image/video/search-only
+  entries (chat-rank sentinel) are excluded from chat. The `arena-direct`
+  placeholder always resolves to the account's first chat-capable model, and
+  display names are accepted as model ids.
+
+### Attachments
+
+Neither lane accepts file or image input: Infinall posts multipart text fields
+only, and Arena sends `experimental_attachments` as an empty array. Both
+report `attachment: false` so no host offers a control whose data would be
+discarded. If a client sends an image or file part anyway, the request still
+goes through and the plugin logs how many parts were dropped.
 
 ## Options
 
@@ -188,7 +218,7 @@ magpie plugin options arena '{ "supabaseAnonKey": "…", "recaptchaToken": "…"
 
 ```bash
 bun install        # dev only; the plugin has no runtime dependencies
-bun test           # 115 tests across 6 files
+bun test           # 130 tests across 7 files
 ```
 
 Parse-check every source file without running any of it:

@@ -3,10 +3,12 @@
   "version": "2.1.0",
   "description": "Magpie / OpenCode provider plugin that bridges your own Infinall and arena.ai (LMArena) web-chat accounts into OpenAI-compatible models for CLI coding agents",
   "type": "module",
-  "main": "./index.mjs",
+  "main": "./opencode.mjs",
   "exports": {
-    "./server": "./index.mjs",
-    ".": "./index.mjs"
+    ".": "./opencode2.mjs",
+    "./server": "./opencode.mjs",
+    "./index.mjs": "./index.mjs",
+    "./package.json": "./package.json"
   },
   "files": [
     "index.mjs",
