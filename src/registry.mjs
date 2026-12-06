@@ -138,6 +138,26 @@ export function defineProvider(adapter) {
       return account
     }
 
+    // The most recent credential a browser sign-in captured into the
+    // vault, for the loader fallback when the host provides none. The
+    // vault is the safety net, not the primary store: the host normally
+    // persists the credential it was given (auth.json).
+    function capturedCredential() {
+      if (opts.vault === false) return null
+      try {
+        const vault = openVault({
+          providerId: adapter.id,
+          path: opts.vaultPath || defaultVaultPath(),
+          log
+        })
+        const captured = vault.captured()
+        if (!captured || typeof captured.value !== "string" || !captured.value) return null
+        return { kind: captured.kind || "access", value: captured.value }
+      } catch {
+        return null
+      }
+    }
+
     // Guard against a credential with no account context (still needed for
     // the meta endpoints used by non-bridge tooling).
     function tokenOf(auth) {
@@ -423,7 +443,11 @@ export function defineProvider(adapter) {
           const auth = await getAuth()
 
           if (adapter.bridge) {
-            const credential = adapter.credentialOf(auth)
+            // The host normally persists the credential it was given
+            // (auth.json). When it provides none — a host that does not
+            // persist the authorize result — fall back to the credential
+            // a browser sign-in captured into the vault.
+            const credential = adapter.credentialOf(auth) || capturedCredential()
             if (!credential) {
               throw new Error(
                 `No usable ${cfg.label} credential. ${adapter.methods(opts)[0]?.label || ""}`
@@ -698,7 +722,13 @@ export function defineProvider(adapter) {
 
           if (adapter.action) {
             try {
-              return await adapter.action(name, { token, cfg, log })
+              return await adapter.action(name, {
+                token,
+                cfg,
+                log,
+                vaultPath: opts.vaultPath,
+                vaultEnabled: opts.vault !== false
+              })
             } catch (error) {
               return { ok: false, message: safeErrorMessage(error?.message || "Action failed") }
             }

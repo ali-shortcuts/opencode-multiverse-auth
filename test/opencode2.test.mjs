@@ -107,9 +107,14 @@ describe("opencode 2.x surface", () => {
     // the account's own list when it settles); 2.x replaces by id.
     const ids = [...new Set(seen.providers.map((p) => p.id))].sort()
     expect(ids).toEqual(["arena", "infinall"])
-    expect(seen.methods.map((m) => m.integrationID).sort()).toEqual(["arena", "infinall"])
-    // A paste-style credential needs no authorize(), so 2.x gets a key field.
-    for (const m of seen.methods) expect(m.type).toBe("key")
+    // Each lane registers two methods: the browser sign-in (oauth, first)
+    // and the paste method (a key field, second).
+    const byLane = {}
+    for (const m of seen.methods) (byLane[m.integrationID] ??= []).push(m.type)
+    expect(Object.keys(byLane).sort()).toEqual(["arena", "infinall"])
+    for (const lane of ["arena", "infinall"]) {
+      expect(byLane[lane].sort()).toEqual(["key", "oauth"])
+    }
     expect(typeof stop).toBe("function")
     stop()
   })

@@ -21,6 +21,9 @@ import * as selftest from "./src/core/selftest.mjs"
 import { buildInfo, banner } from "./src/core/version.mjs"
 import * as pkce from "./src/auth/pkce.mjs"
 import * as callbackServer from "./src/auth/callback-server.mjs"
+import * as auth from "./src/auth/index.mjs"
+import * as authHost from "./src/auth/host.mjs"
+import * as authOrchestrator from "./src/auth/orchestrator.mjs"
 
 export const InfinallAuthPlugin = defineProvider(infinallAdapter)
 
@@ -39,6 +42,9 @@ export const _internal = {
   selftest,
   pkce,
   callbackServer,
+  auth,
+  authHost,
+  authOrchestrator,
   ...quota,
   ...url,
   ...headers,

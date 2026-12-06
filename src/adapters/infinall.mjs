@@ -29,6 +29,9 @@ import { openVault, resolveCredential, defaultVaultPath } from "../core/vault.mj
 import { classify, asRateLimit } from "../core/quota.mjs"
 import { recordContext, contextUsage } from "../core/usage.mjs"
 import { randomId } from "../core/uuid7.mjs"
+import { fetchWithRedirects } from "../core/http.mjs"
+import { isLoginOrChallengePage } from "../auth/validate.mjs"
+import { browserAuthorize, handleAuthAction } from "../auth/host.mjs"
 
 const ACCESS_EXPIRY_MARGIN_MS = 120_000
 const TITLE_MAX_RUNES = 60
@@ -195,8 +198,16 @@ export const infinallAdapter = {
   actions: [
     { id: "diagnose", label: "Run a self-test" },
     { id: "refresh-usage", label: "Read usage again" },
-    { id: "refresh-session", label: "Exchange the refresh token now" }
+    { id: "refresh-session", label: "Exchange the refresh token now" },
+    { id: "browser-sign-in", label: "Sign in in your browser" },
+    { id: "sign-in-status", label: "Show sign-in status" }
   ],
+
+  // Provider actions the registry does not handle itself (browser
+  // sign-in, sign-in status) are answered by the shared auth host.
+  async action(name, ctx) {
+    return handleAuthAction(name, { adapter: infinallAdapter, ...ctx })
+  },
 
   defaults: {
     apiBase: "https://api.infinall.ai/api/v1",
@@ -242,8 +253,51 @@ export const infinallAdapter = {
     }
   },
 
-  methods() {
+  // --- two-mode sign-in ---------------------------------------------------
+  //
+  // What the orchestrator may try, in order. Infinall has no sanctioned
+  // OAuth (no authorize/token endpoint), but it does have a browser-
+  // reachable mint endpoint: the site's own web client calls POST
+  // /auth/refresh from app.infinall.ai and reads { data: { accessToken } }
+  // back as JSON. A bookmarklet running on the provider page can make the
+  // same call with the browser's own session and post the minted token to
+  // the loopback server. The refresh_token cookie itself is httpOnly and
+  // is never read by JavaScript — the mint endpoint is the only thing a
+  // browser page can reach.
+  //
+  // Which origin the web client actually calls the mint on is NOT verified
+  // from this machine: the bookmarklet tries the relative path first
+  // (same origin, the web client's own call) and then the absolute API
+  // base. If neither answers, the sign-in falls back to manual paste.
+  auth: {
+    strategies: ["browser-capture", "manual-paste", "env-file"],
+    loginUrl: "https://app.infinall.ai/auth/login",
+    tokenMintUrl: "https://api.infinall.ai/api/v1/auth/refresh",
+    tokenMintPath: "/auth/refresh",
+    tokenMintMethod: "POST",
+    tokenPath: "data.accessToken",
+    probeUrl: "https://api.infinall.ai/api/v1/auth/refresh",
+    cookieNames: ["refresh_token"],
+    headerNames: ["refresh_token"],
+    successMatcher: "data.accessToken",
+    challengeMatcher: "just a moment|cloudflare|captcha|verify you are human"
+  },
+
+  methods(opts) {
     return [
+      {
+        // The browser method is first: the host offers it as the default
+        // and keeps the paste method as the fallback.
+        type: "oauth",
+        label:
+          "Sign in in your browser — the plugin opens the login page and " +
+          "receives the session automatically (no copy-paste)",
+        authorize: () =>
+          browserAuthorize(infinallAdapter, {
+            vaultPath: opts?.vaultPath,
+            vaultEnabled: opts?.vault !== false
+          })
+      },
       {
         type: "api",
         label:
@@ -270,6 +324,67 @@ export const infinallAdapter = {
     const refresh = normaliseInfinallRefresh(text)
     if (refresh) return { kind: "refresh", value: refresh }
     return null
+  },
+
+  /**
+   * probeCredential(credential, { fetch }) -> { ok, credential? } |
+   *   { ok: false, kind: "auth" | "challenge" | "error" }
+   *
+   * One lightweight request that proves the credential authenticates.
+   * A refresh credential is proven by exchanging it at /auth/refresh —
+   * the same call the adapter makes on first use. That endpoint rotates
+   * the cookie on every call, so the probe returns the ROTATED value when
+   * one is set (the pasted value stops working the moment it is used);
+   * the orchestrator persists the rotated value, not the pasted one.
+   * A bare-JWT access credential has no cheap probe — the adapter uses
+   * it as-is and the first chat is the verification — so it is accepted
+   * here and the docs say so.
+   *
+   * @param {{ kind: string, value: string }} credential
+   * @param {{ fetch?: function(string, object): Promise<unknown> }} [deps]
+   */
+  async probeCredential(credential, { fetch: fetchFn = globalThis.fetch } = {}) {
+    if (!credential || typeof credential.value !== "string" || !credential.value) {
+      return { ok: false, kind: "auth" }
+    }
+    if (credential.kind === "access") return { ok: true, credential }
+    if (credential.kind !== "refresh") return { ok: false, kind: "auth" }
+    let response
+    try {
+      response = await fetchWithRedirects(fetchFn, this.auth.probeUrl, {
+        method: "POST",
+        headers: {
+          accept: "application/json",
+          cookie: `refresh_token=${credential.value}`
+        }
+      })
+    } catch {
+      return { ok: false, kind: "error" }
+    }
+    const bodyText = await response.text().catch(() => "")
+    const { html, challenge } = isLoginOrChallengePage({
+      status: response.status,
+      contentType: response.headers.get("content-type") || "",
+      body: bodyText
+    })
+    if (html && challenge) return { ok: false, kind: "challenge" }
+    if (response.status === 401 || response.status === 403) return { ok: false, kind: "auth" }
+    if (!response.ok) return { ok: false, kind: "error" }
+    const payload = parseJsonSafe(bodyText)
+    if (!payload?.data?.accessToken) return { ok: false, kind: "auth" }
+    const rotated = (response.headers.get("set-cookie") || "")
+      .split(/,(?=[^;]+?=)/)
+      .map((part) => part.trim())
+      .map((part) => part.split(";", 1)[0])
+      .map((pair) => pair.split("=", 2))
+      .find(([name]) => name.trim() === "refresh_token")?.[1]
+    return {
+      ok: true,
+      credential:
+        rotated && rotated !== credential.value
+          ? { kind: "refresh", value: rotated }
+          : credential
+    }
   },
 
   // --- access token lifecycle -------------------------------------------

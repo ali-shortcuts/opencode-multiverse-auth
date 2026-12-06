@@ -50,6 +50,8 @@ import { countNonTextParts } from "./infinall.mjs"
 import { resolveCredential } from "../core/vault.mjs"
 import { classify, asRateLimit } from "../core/quota.mjs"
 import { fetchWithRedirects } from "../core/http.mjs"
+import { isLoginOrChallengePage } from "../auth/validate.mjs"
+import { browserAuthorize, handleAuthAction } from "../auth/host.mjs"
 
 const RECAPTCHA_TTL_MS = 110_000
 const CONVERSATION_LIMIT = 100
@@ -190,6 +192,33 @@ function rememberConversation(store, hashes, conversationId) {
   }
 }
 
+// Joins the arena-auth-prod-v1 session out of a Set-Cookie header: the
+// plain cookie, or the chunked .0/.1/.2 values in index order. Used only
+// by the sign-in probe, which reads the session the email sign-in sets.
+function sessionFromSetCookie(header) {
+  const chunks = new Map()
+  let plain = ""
+  for (const part of String(header || "").split(/,(?=[^;]+?=)/)) {
+    const pair = part.trim().split(";", 1)[0]
+    const eq = pair.indexOf("=")
+    if (eq < 0) continue
+    const name = pair.slice(0, eq).trim()
+    const value = pair.slice(eq + 1).trim()
+    if (name === ARENA_COOKIE) plain = value
+    else if (name.startsWith(`${ARENA_COOKIE}.`)) {
+      const index = Number(name.slice(ARENA_COOKIE.length + 1))
+      if (Number.isInteger(index)) chunks.set(index, value)
+    }
+  }
+  if (chunks.size) {
+    return [...chunks.keys()]
+      .sort((a, b) => a - b)
+      .map((index) => chunks.get(index))
+      .join("")
+  }
+  return plain
+}
+
 export const arenaAdapter = {
   id: "arena",
   label: "Arena",
@@ -216,8 +245,16 @@ export const arenaAdapter = {
       id: "set-recaptcha-token",
       label: "Push a fresh reCAPTCHA token from your browser"
     },
-    { id: "refresh-session", label: "Refresh the Arena session now" }
+    { id: "refresh-session", label: "Refresh the Arena session now" },
+    { id: "browser-sign-in", label: "Sign in in your browser" },
+    { id: "sign-in-status", label: "Show sign-in status" }
   ],
+
+  // Provider actions the registry does not handle itself (browser
+  // sign-in, sign-in status) are answered by the shared auth host.
+  async action(name, ctx) {
+    return handleAuthAction(name, { adapter: arenaAdapter, ...ctx })
+  },
 
   defaults: {
     apiBase: "https://arena.ai",
@@ -268,8 +305,45 @@ export const arenaAdapter = {
     }
   },
 
-  methods() {
+  // --- two-mode sign-in ---------------------------------------------------
+  //
+  // What the orchestrator may try, in order. Arena has no sanctioned
+  // OAuth (no authorize/token endpoint) and no browser-readable mint
+  // endpoint: the session lives in the arena-auth-prod-v1 cookie, which
+  // is httpOnly, so browser JavaScript cannot read it — and there is no
+  // endpoint the site's own client calls that returns the session as
+  // JSON. A browser sign-in therefore cannot capture the credential, and
+  // this adapter declares only the manual paths. The orchestrator falls
+  // back to manual paste with a precise explanation; it never pretends a
+  // capture will arrive. Email:password is the one browser-free
+  // alternative: it signs in over the API and mints a session.
+  auth: {
+    strategies: ["manual-paste", "env-file"],
+    loginUrl: "https://arena.ai/",
+    probeUrl: "https://arena.ai/nextjs-api/model-catalog",
+    cookieNames: ["arena-auth-prod-v1", "arena-auth-prod-v1.0", "arena-auth-prod-v1.1"],
+    headerNames: ["arena-auth-prod-v1"],
+    successMatcher: "models",
+    challengeMatcher: "just a moment|cloudflare|captcha|verify you are human"
+  },
+
+  methods(opts) {
     return [
+      {
+        // The browser method is first: the host offers it as the default
+        // and keeps the paste method as the fallback. For Arena the
+        // browser method fails fast with the httpOnly explanation (the
+        // session cannot be captured), so the user is routed to paste.
+        type: "oauth",
+        label:
+          "Sign in in your browser — the plugin opens the login page and " +
+          "receives the session automatically (no copy-paste)",
+        authorize: () =>
+          browserAuthorize(arenaAdapter, {
+            vaultPath: opts?.vaultPath,
+            vaultEnabled: opts?.vault !== false
+          })
+      },
       {
         type: "api",
         label:
@@ -296,6 +370,90 @@ export const arenaAdapter = {
     const cookie = normaliseArenaAuthInput(text)
     if (cookie) return { kind: "cookie", value: cookie }
     return null
+  },
+
+  /**
+   * probeCredential(credential, { fetch }) -> { ok, credential? } |
+   *   { ok: false, kind: "auth" | "challenge" | "error" }
+   *
+   * One lightweight request that proves the credential authenticates.
+   * A cookie credential is proven by GET /nextjs-api/model-catalog with
+   * the session cookie — the catalogue requires a session. An email
+   * credential is proven by signing in at /nextjs-api/sign-in/email and
+   * reading the session cookie the response sets (chunked .0/.1/.2 are
+   * joined in order); the probe returns the minted session, so the
+   * orchestrator persists the cookie, not the password.
+   *
+   * @param {{ kind: string, value: string, email?: string, password?: string }} credential
+   * @param {{ fetch?: function(string, object): Promise<unknown> }} [deps]
+   */
+  async probeCredential(credential, { fetch: fetchFn = globalThis.fetch } = {}) {
+    if (!credential || typeof credential.value !== "string" || !credential.value) {
+      return { ok: false, kind: "auth" }
+    }
+    const userAgent =
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+      "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    if (credential.kind === "email") {
+      if (!credential.email || !credential.password) return { ok: false, kind: "auth" }
+      let response
+      try {
+        response = await fetchWithRedirects(fetchFn, "https://arena.ai/nextjs-api/sign-in/email", {
+          method: "POST",
+          headers: {
+            accept: "*/*",
+            "content-type": "application/json",
+            "user-agent": userAgent,
+            origin: "https://arena.ai",
+            referer: "https://arena.ai/"
+          },
+          body: JSON.stringify({ email: credential.email, password: credential.password, shouldLinkHistory: true })
+        })
+      } catch {
+        return { ok: false, kind: "error" }
+      }
+      const bodyText = await response.text().catch(() => "")
+      const { html, challenge } = isLoginOrChallengePage({
+        status: response.status,
+        contentType: response.headers.get("content-type") || "",
+        body: bodyText
+      })
+      if (html && challenge) return { ok: false, kind: "challenge" }
+      const payload = parseJsonSafe(bodyText)
+      if (!response.ok || !payload?.success) {
+        if (payload?.requiresVerification) return { ok: false, kind: "challenge" }
+        return { ok: false, kind: "auth" }
+      }
+      const session = sessionFromSetCookie(response.headers.get("set-cookie") || "")
+      if (!session) return { ok: false, kind: "error" }
+      return { ok: true, credential: { kind: "cookie", value: session } }
+    }
+    if (credential.kind !== "cookie") return { ok: false, kind: "auth" }
+    let response
+    try {
+      response = await fetchWithRedirects(fetchFn, this.auth.probeUrl, {
+        method: "GET",
+        headers: {
+          accept: "application/json",
+          "user-agent": userAgent,
+          origin: "https://arena.ai",
+          referer: "https://arena.ai/?mode=direct",
+          cookie: buildArenaCookieHeader({ arenaAuth: credential.value })
+        }
+      })
+    } catch {
+      return { ok: false, kind: "error" }
+    }
+    const bodyText = await response.text().catch(() => "")
+    const { html, challenge } = isLoginOrChallengePage({
+      status: response.status,
+      contentType: response.headers.get("content-type") || "",
+      body: bodyText
+    })
+    if (html && challenge) return { ok: false, kind: "challenge" }
+    if (response.status === 401 || response.status === 403) return { ok: false, kind: "auth" }
+    if (!response.ok) return { ok: false, kind: "error" }
+    return { ok: true, credential }
   },
 
   // --- session lifecycle --------------------------------------------------

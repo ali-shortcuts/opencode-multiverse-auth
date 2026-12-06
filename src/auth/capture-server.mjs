@@ -58,16 +58,19 @@ const PAGE = (title, detail) => `<!doctype html>
  * the bookmarklet instructions instead of pretending the fetch worked.
  * The page never displays the token it fetched.
  *
- * @param {{ state: string, mintUrl: string, mintMethod: string, tokenPath: string, captureUrl: string, providerLabel: string }} options
+ * @param {{ state: string, mintUrl: string, mintMethod: string, tokenPath: string, captureUrl: string, providerLabel: string, bookmarklet?: string }} options
  * @returns {string}
  */
-export function buildHelperPage({ state, mintUrl, mintMethod, tokenPath, captureUrl, providerLabel }) {
+export function buildHelperPage({ state, mintUrl, mintMethod, tokenPath, captureUrl, providerLabel, bookmarklet }) {
   const safe = (value) => String(value ?? "").replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/</g, "\\u003c")
+  const bookmarkletLink = bookmarklet
+    ? `<p>Drag this link to your bookmarks bar, then click it on the ${providerLabel} tab after you have signed in:<br><a href="${bookmarklet.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")}">Capture ${providerLabel} token</a></p>`
+    : ""
   return `<!doctype html>
 <meta charset="utf-8">
 <title>Sign in — ${providerLabel}</title>
 <style>body{font:16px/1.5 system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh;background:#0f1115;color:#e6e8ee}.card{max-width:36rem;padding:2.5rem;border-radius:14px;background:#171a21}h1{font-size:1.15rem;margin:0 0 .75rem}p{margin:0 0 .75rem;color:#9aa3b2;font-size:.95rem}code{color:#e6e8ee}</style>
-<div class="card"><h1>Signing in to ${providerLabel}</h1><p id="status">Trying to read the session from your logged-in tab…</p><p id="hint" hidden>Automatic capture did not work from this page. Use the bookmarklet on the ${providerLabel} tab instead, or paste the credential manually — the plugin never reads your browser's cookie store.</p></div>
+<div class="card"><h1>Signing in to ${providerLabel}</h1><p id="status">Trying to read the session from your logged-in tab…</p><p id="hint" hidden>Automatic capture did not work from this page. Use the bookmarklet on the ${providerLabel} tab instead, or paste the credential manually — the plugin never reads your browser's cookie store.</p>${bookmarkletLink}</div>
 <script>
 (function () {
   var status = document.getElementById("status")
@@ -234,7 +237,18 @@ export async function startCaptureServer({
           mintMethod: helper.mintMethod || "POST",
           tokenPath: helper.tokenPath || "data.accessToken",
           captureUrl: `http://127.0.0.1:${server.address()?.port || port}/capture`,
-          providerLabel: helper.providerLabel || "the provider"
+          providerLabel: helper.providerLabel || "the provider",
+          // The bookmarklet runs on the provider's own page, so it uses
+          // the relative mint path (same origin) when one is declared.
+          bookmarklet: helper.mintPath || helper.mintUrl
+            ? buildBookmarklet({
+                captureUrl: `http://127.0.0.1:${server.address()?.port || port}/capture`,
+                state,
+                mintUrl: helper.mintPath || helper.mintUrl,
+                mintMethod: helper.mintMethod || "POST",
+                tokenPath: helper.tokenPath || "data.accessToken"
+              })
+            : ""
         })
       )
       return
