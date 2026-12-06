@@ -33,10 +33,38 @@ All notable changes to this project are documented here, following
 
 ### Added
 
-- `npx opencode-multiverse-auth doctor` — a safe pre-flight check
-  (versions, entry points, vault permissions, DNS/TLS reachability,
-  stream parsers, fallback models) with `--json`, `--vault`, `--verbose`
-  and `--auth`. It never prints, reads or rotates a credential.
+- Two-mode sign-in (2.4.0). **Mode A — browser sign-in (default):** the
+  plugin starts a loopback capture server on `127.0.0.1` (random port,
+  single-use state), opens the system browser to the provider's own login
+  page, and receives the credential through the local loopback — no
+  copy-paste, no browser automation, no scraping, no CAPTCHA solving.
+  **Mode B — manual paste (fallback):** the existing form (bare cookie,
+  `Cookie:` header, `credential.json`) keeps working, and now also works
+  non-interactively from `MAGPIE_MULTIVERSE_<PROVIDER>_CREDENTIAL` or
+  `..._CREDENTIAL_FILE` for headless/CI use. The strategy chain is
+  browser-oauth (PKCE, feature-detected only) → browser-capture → manual
+  paste, declared per adapter; the orchestrator (`src/auth/orchestrator.mjs`)
+  is a finite state machine (idle → selecting → launching →
+  awaiting-capture → validating → persisting → ready, plus fallback /
+  challenge / timeout / cancelled / error), idempotent and cancellable via
+  `AbortSignal`. All input shapes go through one normalizer and one
+  validation probe; a challenge page always fails closed.
+- Browser sign-in is honestly limited, and the code enforces it: Infinall
+  captures a short-lived access token minted by the site's own
+  `POST /auth/refresh` (read by a bookmarklet from a page on
+  `app.infinall.ai` — the httpOnly `refresh_token` cookie is never read);
+  Arena has no browser path (httpOnly session cookie, no mint endpoint)
+  and the plugin routes you to paste or email login instead of pretending
+  a capture will arrive. Live browser sign-in is not verifiable from a
+  headless VM — it needs a real browser and a real account.
+- Vault schema v2 with a `captured` namespace for browser-captured
+  credentials (per provider, cap 16). Existing v1 stores migrate on next
+  write with entries preserved, so no one is forced to re-authenticate —
+  the storage change is compatible, which is why this is 2.4.0 and not
+  3.0.0.
+- `src/auth/host.mjs`: the host-facing surface — `browserAuthorize`
+  (the host opens the URL, the callback awaits the attempt) and the
+  `browser-sign-in` / `sign-in-status` provider actions.
 - Structured, opt-in diagnostics (`src/core/diagnostics.mjs`): a
   disabled-by-default event sink recording only provider, operation,
   request id, status class, duration, retry count, cache hit/miss,

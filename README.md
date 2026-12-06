@@ -81,6 +81,41 @@ carry them.
 
 ## Sign-in
 
+Two modes, one flow. When you click **Sign in**, the plugin offers both;
+**browser sign-in is the default**, manual paste is the fallback.
+
+- **Mode A — Browser sign-in (default):** the plugin starts a loopback
+  capture server on `127.0.0.1` with a random port and a single-use state,
+  opens your system browser to the provider's own login page, and you log
+  in normally. The plugin then receives the credential through the local
+  loopback — no copy-paste. There is **no browser automation, no scraping,
+  and no CAPTCHA solving**: the plugin never drives your browser, it only
+  waits for the credential you choose to hand it.
+- **Mode B — Manual paste (fallback):** the existing form that accepts a
+  bare cookie value, a full `Cookie:` header, or a `credential.json`
+  export. It also works non-interactively from an environment variable or
+  a file (`MAGPIE_MULTIVERSE_<PROVIDER>_CREDENTIAL` / `..._CREDENTIAL_FILE`)
+  for headless and CI use.
+
+**The honest limit:** if the session cookie is `httpOnly`, browser
+JavaScript cannot read it — and the plugin does not pretend otherwise.
+So Mode A tries, in order: a sanctioned OAuth/PKCE flow if the provider
+offers one, then a browser-readable token endpoint if the provider has
+one, and finally routes you to manual paste with a precise explanation.
+What each provider can actually do:
+
+| Provider | Browser sign-in | Why |
+| --- | --- | --- |
+| Infinall | Yes — via a bookmarklet | The site's own client mints an access token at `POST /auth/refresh`, readable from a page on `app.infinall.ai`; the bookmarklet posts it to the loopback. The `refresh_token` cookie itself is httpOnly and is never read. |
+| Arena | No — manual paste / email login only | The session lives in the httpOnly `arena-auth-prod-v1` cookie and there is no browser-readable mint endpoint, so nothing can be captured. The plugin says so and offers paste instead. |
+
+A challenge page (Cloudflare, a login wall, a consent screen) always
+**fails closed**: the attempt stops, nothing is retried with the
+credential, and the error tells you to use manual paste. Neither lane is
+an official API — both are private web endpoints that can change without
+notice, and a broken sign-in is reported without ever pasting a
+credential (see [Reporting a protocol break](#reporting-a-protocol-break)).
+
 ### Infinall (multi-account)
 
 1. Sign in once at **app.infinall.ai** with your email in the browser.
@@ -92,6 +127,13 @@ carry them.
    - a `credential.json` payload (including `{"cookies":{"refresh_token":…}}`
      and cookie-export arrays)
 
+Or pick **Sign in in your browser**: log in at `app.infinall.ai` in the
+tab that opens, then run the "Capture Infinall token" bookmarklet from the
+helper page. The captured credential is a short-lived access token
+(~15 minutes); the plugin keeps it fresh by re-minting while your browser
+session lasts. The `refresh_token` cookie itself is httpOnly and is never
+read by the page — if the capture does not work, paste the cookie instead.
+
 The plugin exchanges the refresh cookie for a short-lived Bearer access
 token at `POST /api/v1/auth/refresh`, keeps it fresh automatically, and
 tracks the **rotated** refresh cookie in memory. If an account ever stops
@@ -102,7 +144,11 @@ Multiple Infinall accounts work side by side; each gets its own token state.
 
 ### Arena / LMArena (single account)
 
-Two ways to sign in — pick one at `magpie login`:
+Browser sign-in is **not available** for Arena: the session lives in the
+httpOnly `arena-auth-prod-v1` cookie and there is no browser-readable
+endpoint that mints a token, so the plugin cannot receive a credential
+from your browser. Pick one of the two manual ways at `magpie login` — the
+plugin says this plainly instead of pretending a capture will arrive:
 
 - **Email login** — paste `email:password` (one line) into the plugin's
   field. The plugin performs the site's own
@@ -398,10 +444,10 @@ and [SECURITY.md](SECURITY.md).
   over.
 - **Arena tool calls stay a simulation** (see above), and only text
   modality is sent (`modality: "text"`).
-- **No browser sign-in** — both lanes start from a pasted cookie or
-  `email:password`. The PKCE and loopback-callback primitives are built and
-  tested (`src/auth/`), but neither service publishes a sanctioned connect
-  flow, and improvising one would mean asking for a full browser session.
+- **Browser sign-in is available for Infinall only** — Arena's session
+  cookie is httpOnly and there is no browser-readable mint endpoint, so
+  Arena signs in by paste or email login. The plugin says so and routes
+  you to paste instead of pretending a capture will arrive.
 - **No file or image upload** — neither lane has an upload path, so both
   report `attachment: false`. Sending one anyway logs how many parts were
   dropped instead of losing them silently.
