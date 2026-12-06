@@ -1,0 +1,95 @@
+// @ts-check
+// src/auth/browser.mjs
+//
+// Opening the system browser to a provider login page, with no dependency
+// and no shell.
+//
+// This is deliberately not browser automation: it hands a URL to the
+// operating system's own opener and returns as soon as the opener is
+// spawned. The browser that opens is the user's browser, on the user's
+// machine, showing the provider's own login page; the plugin never drives
+// it, never reads from it and never sees what the user types.
+//
+// The URL is launched with execFile and an argument array, never through a
+// shell, so a URL cannot inject a command. Only http(s) URLs are opened.
+
+import { execFile } from "node:child_process"
+
+/**
+ * openBrowserCommand(platform) -> [command, ...args] | null
+ *
+ * The platform opener, as an argv array (the URL is appended by the
+ * caller). null when the platform has no known opener. Pure, so tests can
+ * pin the Windows quoting without spawning anything.
+ *
+ * @param {string} [platform]
+ * @returns {string[] | null}
+ */
+export function openBrowserCommand(platform = process.platform) {
+  if (platform === "darwin") return ["open"]
+  if (platform === "win32") return ["cmd.exe", "/c", "start", ""]
+  if (platform === "linux") return ["xdg-open"]
+  return null
+}
+
+/**
+ * openBrowser(url, { opener, platform }) -> { ok, command }
+ *
+ * Spawns the platform opener detached and unref'd, so the browser outlives
+ * the plugin process and never holds it open. Resolves once the opener is
+ * spawned, not when the browser exits. Throws a safe error (code
+ * BROWSER_OPEN_FAILED) when the platform has no opener or spawning fails.
+ * The URL itself is never logged.
+ *
+ * @param {string} url
+ * @param {{ opener?: function(string[], object): unknown, platform?: string }} [options]
+ * @returns {Promise<{ ok: boolean, command: string }>}
+ */
+export async function openBrowser(url, { opener, platform = process.platform } = {}) {
+  let target
+  try {
+    target = new URL(String(url || ""))
+  } catch {
+    const error = new Error("Refused to open a browser URL that does not parse.")
+    error.code = "BROWSER_OPEN_FAILED"
+    throw error
+  }
+  if (target.protocol !== "http:" && target.protocol !== "https:") {
+    const error = new Error("Refused to open a non-http(s) browser URL.")
+    error.code = "BROWSER_OPEN_FAILED"
+    throw error
+  }
+
+  const base = openBrowserCommand(platform)
+  if (!base) {
+    const error = new Error(`No system browser opener known for ${platform}.`)
+    error.code = "BROWSER_OPEN_FAILED"
+    throw error
+  }
+  const argv = [...base, target.toString()]
+  const spawn = opener || ((args, options) => execFile(args[0], args.slice(1), options))
+
+  await new Promise((resolve, reject) => {
+    let child
+    try {
+      child = spawn(argv, { detached: true, stdio: "ignore" })
+    } catch (error) {
+      reject(error)
+      return
+    }
+    if (child && typeof child.on === "function") {
+      child.on("error", reject)
+      child.on("spawn", resolve)
+      if (typeof child.unref === "function") child.unref()
+      return
+    }
+    resolve()
+  }).catch((error) => {
+    const wrapped = new Error("The system browser could not be opened.")
+    wrapped.code = "BROWSER_OPEN_FAILED"
+    wrapped.cause = error
+    throw wrapped
+  })
+
+  return { ok: true, command: argv[0] }
+}

@@ -1,3 +1,4 @@
+// @ts-check
 // src/auth/callback-server.mjs
 //
 // A loopback-only callback listener for a browser sign-in.
@@ -17,8 +18,13 @@
 //     blocks DNS-rebinding attacks that point a name at 127.0.0.1
 //   - nothing is logged that contains the code or the state
 //   - a timeout closes the port so a forgotten attempt does not linger
+//
+// The server itself lives in capture-server.mjs now: the /callback route,
+// the Host rule, the single-use attempt and the timeout are shared with the
+// /capture route, so the two listeners cannot drift apart. This module is
+// the OAuth-shaped face of that server.
 
-import { createServer } from "node:http"
+import { startCaptureServer } from "./capture-server.mjs"
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"])
 
@@ -28,143 +34,34 @@ function isLoopbackHost(host) {
   return LOOPBACK_HOSTS.has(bare)
 }
 
-const PAGE = (title, detail) => `<!doctype html>
-<meta charset="utf-8">
-<title>${title}</title>
-<style>
-  body{font:16px/1.5 system-ui,sans-serif;margin:0;display:grid;place-items:center;
-       min-height:100vh;background:#0f1115;color:#e6e8ee}
-  .card{max-width:34rem;padding:2.5rem;border-radius:14px;background:#171a21;
-        box-shadow:0 12px 40px rgba(0,0,0,.45)}
-  h1{font-size:1.15rem;margin:0 0 .75rem}
-  p{margin:0;color:#9aa3b2;font-size:.95rem}
-</style>
-<div class="card"><h1>${title}</h1><p>${detail}</p></div>`
+// Shared with capture-server.mjs, which enforces the same Host rule on
+// its /capture and /helper routes.
+export { isLoopbackHost }
 
 /**
  * listen({ onCallback, timeoutMs, port }) -> { url, port, close, result }
  *
- * onCallback receives { code, state, url } and returns a string describing the
- * outcome for the browser. It should validate state itself and throw on a
- * mismatch; the thrown message is shown to the user, never to the log.
+ * onCallback receives { code, state, url } and returns a string describing
+ * the outcome for the browser. It should validate state itself and throw on
+ * a mismatch; the thrown message is shown to the user, never to the log.
+ * The result shape is unchanged from before the delegation.
  */
 export async function listen({ onCallback, timeoutMs = 180_000, port = 0 } = {}) {
-  let settle
-  const result = new Promise((resolve) => {
-    settle = resolve
+  const server = await startCaptureServer({
+    onCallback,
+    timeoutMs,
+    port,
+    // The OAuth listener serves no capture route and no helper page: a
+    // /capture POST here is a 404, exactly as before.
+    state: ""
   })
-
-  let done = false
-  let timer = null
-
-  const server = createServer((req, res) => {
-    const send = (status, html) => {
-      res.writeHead(status, {
-        "content-type": "text/html; charset=utf-8",
-        "cache-control": "no-store",
-        // A callback page never needs to run anything or be framed.
-        "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'",
-        "x-frame-options": "DENY",
-        "referrer-policy": "no-referrer"
-      })
-      res.end(html)
+  // The shared server adds a `kind` field; the old shape had none.
+  const result = server.result.then((value) => {
+    if (value && typeof value === "object" && "kind" in value) {
+      const { kind: _kind, ...rest } = value
+      return rest
     }
-
-    // DNS rebinding: a Host that is not loopback must not be served, or a
-    // remote name resolved to 127.0.0.1 would become a local origin.
-    if (!isLoopbackHost(req.headers.host)) {
-      send(421, PAGE("Wrong host", "This listener only answers for 127.0.0.1."))
-      return
-    }
-
-    if (done) {
-      send(409, PAGE("Already used", "This sign-in attempt has already finished."))
-      return
-    }
-
-    const url = new URL(req.url || "/", `http://${req.headers.host || "127.0.0.1"}`)
-    if (url.pathname !== "/callback") {
-      send(404, PAGE("Not found", "Only /callback is served."))
-      return
-    }
-
-    const code = url.searchParams.get("code")
-    const state = url.searchParams.get("state")
-    const denied = url.searchParams.get("error")
-
-    if (denied) {
-      // The user pressed "cancel" at the service. Not an attack, still over.
-      done = true
-      send(200, PAGE("Sign-in cancelled", "You can close this tab."))
-      finish({ ok: false, reason: "access_denied", error: denied })
-      return
-    }
-
-    if (!code || !state) {
-      // A random tab hitting the port must not consume the attempt.
-      send(400, PAGE("Not a callback", "This request carried no authorization code."))
-      return
-    }
-
-    done = true
-    Promise.resolve()
-      .then(() => onCallback({ code, state, url }))
-      .then((detail) => {
-        send(200, PAGE("Signed in", detail || "You can close this tab and return to magpie."))
-        finish({ ok: true, code, state })
-      })
-      .catch((error) => {
-        // A state mismatch is exactly what this branch is for.
-        send(400, PAGE("Sign-in failed", String(error?.message || "The callback was rejected.")))
-        finish({ ok: false, reason: error?.code || "rejected", message: error?.message })
-      })
+    return value
   })
-
-  const finish = (value) => {
-    if (timer) clearTimeout(timer)
-    // Give the response a tick to flush before dropping the socket.
-    setTimeout(() => {
-      try {
-        server.close()
-      } catch {}
-    }, 25).unref?.()
-    settle(value)
-  }
-
-  await new Promise((resolve, reject) => {
-    server.once("error", reject)
-    // 127.0.0.1 only: binding 0.0.0.0 would expose the callback on the LAN.
-    server.listen(port, "127.0.0.1", () => {
-      server.off("error", reject)
-      resolve()
-    })
-  })
-
-  const actual = server.address()
-  const boundPort = typeof actual === "object" && actual ? actual.port : port
-
-  timer = setTimeout(() => {
-    if (done) return
-    done = true
-    finish({ ok: false, reason: "timeout" })
-    try {
-      server.close()
-    } catch {}
-  }, timeoutMs)
-  timer.unref?.()
-
-  return {
-    url: `http://127.0.0.1:${boundPort}/callback`,
-    port: boundPort,
-    result,
-    close() {
-      if (!done) {
-        done = true
-        finish({ ok: false, reason: "closed" })
-      }
-      try {
-        server.close()
-      } catch {}
-    }
-  }
+  return { url: server.url, port: server.port, result, close: server.close }
 }
