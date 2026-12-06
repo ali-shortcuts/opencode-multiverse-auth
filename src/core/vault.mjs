@@ -1,3 +1,4 @@
+// @ts-check
 // src/core/vault.mjs
 //
 // Durable storage for a rotated refresh token.
@@ -37,6 +38,20 @@ const FILE_NAME = "rotated.json"
 // file forever. 64 accounts is far past what a single person signs into.
 const MAX_ENTRIES = 64
 
+/**
+ * The rotated-token store on disk: a version and a map from the account
+ * identity hash to the rotated value and when it was stored.
+ *
+ * @typedef {Object} VaultStore
+ * @property {number} version
+ * @property {Record<string, { value: string, at: number }>} entries
+ */
+
+/**
+ * @param {string} providerId
+ * @param {unknown} originalValue
+ * @returns {string}
+ */
 // keyFor is the account identity the rotated token is filed under. It is a
 // hash, so the store never contains the credential it is keyed by.
 export function keyFor(providerId, originalValue) {
@@ -48,6 +63,10 @@ export function keyFor(providerId, originalValue) {
 // defaultVaultPath follows the platform's own per-user data location. The
 // MAGPIE_MULTIVERSE_VAULT override exists for tests and for users who keep
 // their config somewhere unusual.
+/**
+ * @param {Record<string, string | undefined>} [env]
+ * @returns {string}
+ */
 export function defaultVaultPath(env = process.env) {
   if (env.MAGPIE_MULTIVERSE_VAULT) return env.MAGPIE_MULTIVERSE_VAULT
   // Under a test runner fall back to a temp path: a suite must never read or
@@ -68,10 +87,15 @@ export function defaultVaultPath(env = process.env) {
   return join(base, DIR_NAME, FILE_NAME)
 }
 
+/**
+ * @param {string} file
+ * @returns {VaultStore}
+ */
 function readStore(file) {
   try {
-    const parsed = JSON.parse(readFileSync(file, "utf8"))
-    return parsed && typeof parsed === "object" && parsed.entries ? parsed : { version: 1, entries: {} }
+    const parsed = /** @type {Record<string, unknown>} */ (JSON.parse(readFileSync(file, "utf8")))
+    const entries = /** @type {Record<string, { value: string, at: number }>} */ (parsed.entries || {})
+    return parsed && typeof parsed === "object" && parsed.entries ? { version: 1, entries } : { version: 1, entries: {} }
   } catch {
     // A missing, empty or corrupt file all mean the same thing: no rotated
     // tokens yet. Never throw out of here — a bad vault must not break a chat.
@@ -79,6 +103,10 @@ function readStore(file) {
   }
 }
 
+/**
+ * @param {string} file
+ * @param {VaultStore} store
+ */
 function writeStore(file, store) {
   const dir = join(file, "..")
   mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -105,11 +133,15 @@ function writeStore(file, store) {
  * Opens the rotated-token store. Every method swallows filesystem errors and
  * reports failure by returning falsy: a vault problem degrades to "sign in
  * again", never to "the chat crashes".
+ *
+ * @param {{ path?: string, providerId?: string, log?: { debug?: function(...unknown): void } }} [options]
+ * @returns {{ path: string, get: function(unknown): string, set: function(unknown, unknown): boolean, forget: function(unknown): boolean }}
  */
-export function openVault({ path = defaultVaultPath(), providerId, log } = {}) {
+export function openVault({ path = defaultVaultPath(), providerId = "", log } = {}) {
   return {
     path,
 
+    /** @param {unknown} originalValue */
     get(originalValue) {
       if (!originalValue) return ""
       const store = readStore(path)
@@ -117,13 +149,14 @@ export function openVault({ path = defaultVaultPath(), providerId, log } = {}) {
       return typeof entry?.value === "string" ? entry.value : ""
     },
 
+    /** @param {unknown} originalValue @param {unknown} rotatedValue */
     set(originalValue, rotatedValue) {
       if (!originalValue || !rotatedValue) return false
       if (rotatedValue === originalValue) return false
       try {
         const store = readStore(path)
         const key = keyFor(providerId, originalValue)
-        store.entries[key] = { value: rotatedValue, at: Date.now() }
+        store.entries[key] = { value: String(rotatedValue), at: Date.now() }
         const keys = Object.keys(store.entries)
         if (keys.length > MAX_ENTRIES) {
           keys
@@ -136,11 +169,13 @@ export function openVault({ path = defaultVaultPath(), providerId, log } = {}) {
         return true
       } catch (error) {
         // A read-only home or a locked file must not take the session down.
-        log?.debug?.(`${providerId}: rotated token could not be stored (${error?.code || "error"})`)
+        const code = error && typeof error === "object" ? /** @type {Record<string, unknown>} */ (error).code : "error"
+        log?.debug?.(`${providerId}: rotated token could not be stored (${code || "error"})`)
         return false
       }
     },
 
+    /** @param {unknown} originalValue */
     forget(originalValue) {
       if (!originalValue) return false
       try {
@@ -159,6 +194,11 @@ export function openVault({ path = defaultVaultPath(), providerId, log } = {}) {
 
 // resolveCredential picks the value a lane should actually use: the rotated
 // token when one is on disk, otherwise what auth.json gave us.
+/**
+ * @param {{ get: function(unknown): string } | null | undefined} vault
+ * @param {unknown} originalValue
+ * @returns {unknown}
+ */
 export function resolveCredential(vault, originalValue) {
   return vault?.get(originalValue) || originalValue
 }

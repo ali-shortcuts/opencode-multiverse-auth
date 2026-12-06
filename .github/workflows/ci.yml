@@ -38,6 +38,14 @@ jobs:
         run: |
           node -e "const {execFileSync}=require('child_process'); const files=execFileSync('git',['ls-files','*.mjs'],{encoding:'utf8'}).trim().split(/\r?\n/); for (const f of files) execFileSync(process.execPath,['--check',f],{stdio:'inherit'}); console.log('parsed ' + files.length + ' files, executed none')"
 
+      # JSDoc type checking (`// @ts-check` files only — see tsconfig.json).
+      # typescript and @types/node are devDependencies, installed from the
+      # lockfile; the runtime stays dependency-free.
+      - name: typecheck
+        run: |
+          npm ci --no-audit --no-fund
+          npm run typecheck
+
       - name: test
         run: bun test
 
@@ -132,3 +140,23 @@ jobs:
           kill $SERVER
           echo
           echo "the fake lane from the published tarball answers"
+
+      # The doctor is the pre-flight check a user runs after installing, so
+      # it must work from the tarball, not just from the checkout — and it
+      # must never print a credential even when the network answers oddly.
+      - name: doctor smoke test from the tarball
+        run: |
+          set -e
+          cd /tmp/consumer
+          node node_modules/opencode-multiverse-auth/bin/opencode-multiverse-auth.mjs doctor
+          node node_modules/opencode-multiverse-auth/bin/opencode-multiverse-auth.mjs doctor --json | node -e "
+          let s=''; process.stdin.on('data',d=>s+=d).on('end',()=>{
+            const r=JSON.parse(s);
+            if (typeof r.ok!=='boolean' || !Array.isArray(r.checks)) { console.error('doctor JSON schema is wrong'); process.exit(1); }
+            for (const c of r.checks) {
+              if (typeof c.id!=='string' || typeof c.name!=='string' || typeof c.ok!=='boolean' || typeof c.detail!=='string') { console.error('doctor check schema is wrong: '+JSON.stringify(c)); process.exit(1); }
+            }
+            console.log('doctor JSON schema is valid, ' + r.checks.length + ' checks');
+          });"
+          node node_modules/opencode-multiverse-auth/bin/opencode-multiverse-auth.mjs doctor --vault
+          echo "doctor works from the published tarball"

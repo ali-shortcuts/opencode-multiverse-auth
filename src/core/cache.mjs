@@ -1,3 +1,4 @@
+// @ts-check
 // src/core/cache.mjs — identity, cache and circuit breaker.
 //
 // Two different hashes live here on purpose, and they must not be confused:
@@ -18,6 +19,7 @@
 
 import { createHash } from "node:crypto"
 
+/** @param {string} token */
 export function fingerprint(token) {
   let hash = 0x811c9dc5
   for (let i = 0; i < token.length; i += 1) {
@@ -31,19 +33,25 @@ export function fingerprint(token) {
 // always hashes the same way regardless of key order or paste format.
 // Strings pass through unchanged; objects are serialised with sorted keys,
 // recursively, so {a:1,b:2} and {b:2,a:1} are the same credential.
+/**
+ * @param {unknown} credential
+ * @returns {string}
+ */
 export function canonicalCredential(credential) {
   if (typeof credential === "string") return credential
   if (credential == null) return ""
   if (typeof credential !== "object") return String(credential)
   const seen = new Set()
+  /** @param {unknown} value @returns {string} */
   const write = (value) => {
     if (value == null) return "null"
     if (typeof value !== "object") return JSON.stringify(value)
     if (seen.has(value)) return '"[circular]"'
     seen.add(value)
     if (Array.isArray(value)) return `[${value.map(write).join(",")}]`
-    const keys = Object.keys(value).sort()
-    return `{${keys.map((k) => `${JSON.stringify(k)}:${write(value[k])}`).join(",")}}`
+    const obj = /** @type {Record<string, unknown>} */ (value)
+    const keys = Object.keys(obj).sort()
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${write(obj[k])}`).join(",")}}`
   }
   return write(credential)
 }
@@ -56,6 +64,11 @@ export function canonicalCredential(credential) {
 // originalValue) for a bare string credential, so the vault and the
 // registry agree on what "this credential" means — and the vault itself is
 // untouched, so every stored rotated token keeps working (no migration).
+/**
+ * @param {string} providerId
+ * @param {unknown} credential
+ * @returns {string}
+ */
 export function credentialIdentity(providerId, credential) {
   return createHash("sha256")
     .update(`${String(providerId ?? "")}\0${canonicalCredential(credential)}`)
@@ -64,15 +77,24 @@ export function credentialIdentity(providerId, credential) {
 
 // credentialIdentityShort(...) -> first 12 hex chars. A diagnostic label
 // only: safe to show in a log line, never to use as a Map key.
+/**
+ * @param {string} providerId
+ * @param {unknown} credential
+ * @returns {string}
+ */
 export function credentialIdentityShort(providerId, credential) {
   return credentialIdentity(providerId, credential).slice(0, 12)
 }
 
+/**
+ * @returns {{ resolve: function(string, number, function(): Promise<unknown>): Promise<unknown>, invalidate: function(string): void, clear: function(): void }}
+ */
 export function createCache() {
   const values = new Map()
   const inflight = new Map()
 
   return {
+    /** @param {string} key @param {number} ttlMs @param {function(): Promise<unknown>} loader */
     async resolve(key, ttlMs, loader) {
       const hit = values.get(key)
       if (hit && hit.expires > Date.now()) return hit.value
@@ -96,6 +118,7 @@ export function createCache() {
       return promise
     },
 
+    /** @param {string} key */
     invalidate(key) {
       values.delete(key)
     },
@@ -107,10 +130,15 @@ export function createCache() {
   }
 }
 
+/**
+ * @param {{ threshold?: number, coolDownMs?: number }} [options]
+ * @returns {{ isOpen: function(string): boolean, recordSuccess: function(string): void, recordFailure: function(string): void }}
+ */
 export function createBreaker({ threshold = 3, coolDownMs = 60_000 } = {}) {
   const state = new Map()
 
   return {
+    /** @param {string} key */
     isOpen(key) {
       const entry = state.get(key)
       if (!entry || entry.failures < threshold) return false
@@ -121,10 +149,12 @@ export function createBreaker({ threshold = 3, coolDownMs = 60_000 } = {}) {
       return true
     },
 
+    /** @param {string} key */
     recordSuccess(key) {
       state.delete(key)
     },
 
+    /** @param {string} key */
     recordFailure(key) {
       const entry = state.get(key) || { failures: 0, openedAt: 0 }
       entry.failures += 1

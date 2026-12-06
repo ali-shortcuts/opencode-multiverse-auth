@@ -485,23 +485,33 @@ export const infinallAdapter = {
 
     const wantsTools = Array.isArray(body?.tools) && body.tools.length > 0
     if (wantsTools) {
-      return this.toolTurn(events.body, requested, body.tools, account)
+      return this.toolTurn(events.body, requested, body.tools, account, { signal: ctx.signal, toolChoice: body.tool_choice })
     }
-    return this.streamTurn(events.body, requested, account)
+    return this.streamTurn(events.body, requested, account, { signal: ctx.signal })
   },
 
   // Full transcript collected, parsed for the need_tool convention, and
   // either emitted as tool_calls or as a plain reply.
-  async toolTurn(upstream, requestedModel, tools, accountRef = null) {
+  //
+  // The whole turn is buffered here by design (a tool call is only valid
+  // once the model has finished writing it), so the buffer is capped: a
+  // runaway turn fails with a clear error instead of growing without bound.
+  async toolTurn(upstream, requestedModel, tools, accountRef = null, { signal, toolChoice } = {}) {
     let text = ""
     let routed = requestedModel
     let failure = ""
+    const MAX_TOOL_TEXT_BYTES = 1024 * 1024
 
-    for await (const line of sseLines(upstream)) {
+    for await (const line of sseLines(upstream, { signal })) {
       const event = parseInfinallEvent(line.replace(/^data:\s?/, ""))
       if (event.kind === "done") break
-      if (event.kind === "text") text += event.text
-      else if (event.kind === "model") routed = event.model
+      if (event.kind === "text") {
+        text += event.text
+        if (text.length > MAX_TOOL_TEXT_BYTES) {
+          failure = "Infinall turn exceeded the 1 MiB tool-turn buffer"
+          break
+        }
+      } else if (event.kind === "model") routed = event.model
       else if (event.kind === "context") recordContext(accountRef, event.context)
       else if (event.kind === "error") failure = event.message
     }
@@ -514,7 +524,18 @@ export const infinallAdapter = {
       })
     }
 
-    const { calls, preamble } = parseToolCalls(text, tools)
+    const { calls, preamble, error } = parseToolCalls(text, tools, { toolChoice })
+    if (error === "tool-required") {
+      const { status, body } = sseErrorResponse(
+        502,
+        "The model did not call a tool, but tool_choice required one. " +
+          "The reply was plain text, so there is no tool result to return."
+      )
+      return new Response(body, {
+        status,
+        headers: { "content-type": "application/json" }
+      })
+    }
     const id = `chatcmpl-${randomId().replace(/-/g, "").slice(0, 24)}`
     const created = Math.floor(Date.now() / 1000)
 
@@ -566,7 +587,7 @@ export const infinallAdapter = {
   // before any header is committed. A refusal then becomes a real 429 that
   // magpie can rest the account on; a genuine reply starts streaming at that
   // same moment, so a real answer is not buffered to the end.
-  async streamTurn(upstream, requestedModel, accountRef = null) {
+  async streamTurn(upstream, requestedModel, accountRef = null, { signal } = {}) {
     const writer = openAiSseWriter()
     writer.setModel(requestedModel)
     let routed = requestedModel
@@ -576,7 +597,7 @@ export const infinallAdapter = {
     let verdict = null // "prose" | "quota"
     let failure = ""
     let upstreamDone = false
-    let iterator = sseLines(upstream)[Symbol.asyncIterator]()
+    let iterator = sseLines(upstream, { signal })[Symbol.asyncIterator]()
 
     const readOne = async () => {
       const step = await iterator.next()

@@ -1,0 +1,77 @@
+# Contributing
+
+## What this project is
+
+A zero-runtime-dependency Magpie / OpenCode provider plugin for Infinall
+and arena.ai. It talks to private, undocumented web APIs with pasted
+credentials, so the bar for a change is higher than "it works on my
+machine": a change must not leak a credential, must not weaken isolation
+between accounts, and must not claim a live behaviour it only proved
+against a fixture.
+
+## The non-negotiables
+
+1. **Zero runtime dependencies.** A new dependency is a new supply-chain
+   surface; the test job fails if `dependencies` is non-empty.
+2. **Never log or return a raw credential, cookie, JWT, password, email,
+   prompt, tool argument or session value.** Use `safeErrorMessage()` for
+   outward errors and `redact()` for log lines. Add a canary test when
+   you touch an error path.
+3. **Never proxy a request to an unexpected origin.** The bridge fetch
+   refuses cross-origin targets; the redirect policy is same-origin only.
+4. **No browser automation, DOM scraping or CAPTCHA bypass.** The plugin
+   never solves a challenge; a challenge page fails closed.
+5. **Never weaken the loopback callback, Host validation, the HTTPS
+   requirement, redaction or per-account isolation.**
+6. **Do not invent upstream features.** A feature is only real when a
+   protocol fixture or a test proves the shape.
+7. **Keep OpenCode 1.x, OpenCode 2.x and magpie compatibility.** The
+   package job proves all three entry points load from the tarball.
+8. **Preserve cancellation.** `AbortSignal` propagates to every upstream
+   call; a cancelled stream is never delivered as complete.
+9. **Never execute tools.** The plugin only translates validated model
+   output into OpenAI-compatible `tool_calls`.
+10. **No real credentials** in tests, fixtures, commits, logs or docs.
+    Fixtures use `fake-…` placeholders, and a test asserts they stay
+    sanitised.
+
+## Workflow
+
+```sh
+bun test            # the full suite — must be green in any timezone
+node --check src/core/your-file.mjs   # the syntax gate, for every .mjs
+npm run typecheck   # JSDoc type checking, no emit
+npx opencode-multiverse-auth doctor   # the pre-flight check
+```
+
+- Work on a branch; one concern per pull request.
+- If you touch a protocol shape, update the matching fixture in
+  `test/fixtures/` and the contract test, and say in the PR whether the
+  shape was verified live or only against the fixture. **Never update
+  "last verified" from a fixture.**
+- If you touch an error path, add a canary test.
+- If you touch a stream parser, add a chunk-boundary test.
+- Update `CHANGELOG.md` under `[Unreleased]`.
+
+## Reporting a problem
+
+- **Bug:** open an issue with the output of the self-test and a
+  redacted log. **Never paste a credential, a cookie or a session
+  value.** If you think one is required to explain the bug, it is not —
+  describe the shape instead.
+- **Protocol break** (a lane stopped working after a site change): use
+  the protocol-break template and include the doctor output, the
+  failing contract name, and the redacted error. Do not include a
+  credential or a raw upstream response.
+- **Security issue:** do not file it publicly. Use GitHub's private
+  vulnerability reporting on the repository (Security → Report a
+  vulnerability). If that is unavailable, open an issue titled
+  "security: <short description>" with no details and no credential,
+  and a maintainer will contact you for the details privately.
+
+## Releases
+
+Releases are made by tagging a commit (`git tag vX.Y.Z`), which runs
+the release workflow: it packs the tarball, runs the full verification
+against it, attaches an SBOM, and publishes to npm with provenance.
+Maintainers only — do not tag a commit yourself.

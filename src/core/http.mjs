@@ -1,3 +1,4 @@
+// @ts-check
 // src/core/http.mjs — v5
 //
 // The rule this file exists to enforce:
@@ -34,6 +35,10 @@ import { signedHeaders } from "./headers.mjs"
 
 export const MAX_REDIRECTS = 3
 
+/**
+ * @param {unknown} body
+ * @returns {boolean}
+ */
 function isReplayableBody(body) {
   if (body == null) return true
   return (
@@ -45,6 +50,13 @@ function isReplayableBody(body) {
   )
 }
 
+/**
+ * @param {typeof fetch | undefined} fetchImpl
+ * @param {string | URL | Request} input
+ * @param {RequestInit} [init]
+ * @param {{ maxRedirects?: number }} [options]
+ * @returns {Promise<Response>}
+ */
 export async function fetchWithRedirects(fetchImpl, input, init = {}, { maxRedirects = MAX_REDIRECTS } = {}) {
   const send = typeof fetchImpl === "function" ? fetchImpl : fetch
   let current = new URL(String(input))
@@ -111,14 +123,25 @@ const NETWORK_ERRORS = new Set([
   "ENOTFOUND", "EPIPE", "UND_ERR_SOCKET"
 ])
 
+/**
+ * @param {unknown} error
+ * @returns {boolean}
+ */
 function isNetworkError(error) {
   if (!error) return false
-  if (error.name === "TimeoutError") return true
-  const code = error.code || error.cause?.code
-  if (code && NETWORK_ERRORS.has(code)) return true
-  return /fetch failed|socket|network|ECONN/i.test(error.message || "")
+  const err = /** @type {Record<string, unknown>} */ (error && typeof error === "object" ? error : {})
+  if (err.name === "TimeoutError") return true
+  const cause = /** @type {Record<string, unknown>} */ (err.cause && typeof err.cause === "object" ? err.cause : {})
+  const code = err.code || cause.code
+  if (typeof code === "string" && NETWORK_ERRORS.has(code)) return true
+  return /fetch failed|socket|network|ECONN/i.test(typeof err.message === "string" ? err.message : "")
 }
 
+/**
+ * @param {number} ms
+ * @param {AbortSignal | null} [signal]
+ * @returns {Promise<void>}
+ */
 function sleep(ms, signal) {
   if (ms <= 0) return Promise.resolve()
   return new Promise((resolve, reject) => {
@@ -133,6 +156,11 @@ function sleep(ms, signal) {
   })
 }
 
+/**
+ * @param {AbortSignal | null | undefined} parent
+ * @param {number} timeoutMs
+ * @returns {{ signal: AbortSignal, dispose: function(): void }}
+ */
 function withTimeout(parent, timeoutMs) {
   const controller = new AbortController()
   const timer = setTimeout(() => {
@@ -154,6 +182,7 @@ function withTimeout(parent, timeoutMs) {
 
 // magpie answers 502 "not an API reply" when a provider returns HTML.
 // Catching it here gives the user the real reason instead.
+/** @param {Response} response @returns {boolean} */
 function looksLikeWebPage(response) {
   const type = response.headers.get("content-type") || ""
   if (type.includes("text/html")) return true
@@ -161,6 +190,21 @@ function looksLikeWebPage(response) {
   return false
 }
 
+/**
+ * The metadata the signed transport stamps onto a request.
+ *
+ * @typedef {Object} TransportMeta
+ * @property {string} label
+ * @property {string} [authScheme]
+ * @property {string} [userAgent]
+ * @property {string} [clientTag]
+ * @property {Record<string, string>} [extraHeaders]
+ */
+
+/**
+ * @param {{ token: string, baseURL: string, meta: TransportMeta, timeoutMs: number, mode?: string, networkRetries?: number, log?: { debug?: function(...unknown): void } }} options
+ * @returns {function(string | URL | Request, RequestInit=): Promise<Response>}
+ */
 export function createTransport({
   token, baseURL, meta, timeoutMs,
   mode = "chat",            // "chat" | "meta"
@@ -170,6 +214,7 @@ export function createTransport({
   // meta requests are not routed by magpie, so they may retry a little
   const attempts = networkRetries + 1
 
+  /** @param {string | URL | Request} input @param {RequestInit} [init] */
   return async function transport(input, init = {}) {
     const target = sameOrigin(input, baseURL)
     let lastError
@@ -197,16 +242,17 @@ export function createTransport({
         return response
       } catch (error) {
         lastError = error
+        const err = /** @type {Record<string, unknown>} */ (error && typeof error === "object" ? error : {})
         const retryable =
           mode !== "chat" || init?.method === "GET" || !init?.body
         const fatal =
           attempt === attempts - 1 ||
           init?.signal?.aborted ||
-          error?.name === "AbortError" ||
+          err.name === "AbortError" ||
           !isNetworkError(error) ||
           !retryable
         if (fatal) throw error
-        log?.debug(`network retry ${attempt + 1} for ${mode}`)
+        log?.debug?.(`network retry ${attempt + 1} for ${mode}`)
         await sleep(300 * 2 ** attempt, init?.signal)
       } finally {
         scope.dispose()
@@ -225,8 +271,13 @@ export function createTransport({
 // speaks its site's dialect verbatim. The timeout covers the request
 // hand-off only; streaming bodies are consumed by the caller afterwards.
 
+/**
+ * @param {{ origin?: string, timeoutMs?: number, log?: { debug?: function(...unknown): void } }} [options]
+ * @returns {function(string | URL | Request, RequestInit=): Promise<Response>}
+ */
 export function createRawTransport({ origin, timeoutMs = 120_000, log } = {}) {
   if (!origin) throw new Error("raw transport: no origin given")
+  /** @param {string | URL | Request} input @param {RequestInit} [init] */
   return async function raw(input, init = {}) {
     // Absolute targets are guarded by origin; bare paths ("/auth/refresh")
     // are concatenated onto the full apiBase, so "https://host/api/v1" +
@@ -244,7 +295,8 @@ export function createRawTransport({ origin, timeoutMs = 120_000, log } = {}) {
       })
       return response
     } catch (error) {
-      log?.debug?.(`raw transport failed: ${error?.message || error}`)
+      const err = /** @type {Record<string, unknown>} */ (error && typeof error === "object" ? error : {})
+      log?.debug?.(`raw transport failed: ${err.message || error}`)
       throw error
     } finally {
       scope.dispose()
@@ -256,6 +308,11 @@ export function createRawTransport({ origin, timeoutMs = 120_000, log } = {}) {
 // The v5 transport no longer retries HTTP statuses and does not call
 // these helpers itself. They stay exported so the original conformance
 // checks keep passing and callers can still inspect retry semantics.
+/**
+ * @param {Response | null} response
+ * @param {number} attempt
+ * @returns {number}
+ */
 export function retryDelay(response, attempt) {
   const header = response?.headers?.get?.("retry-after")
   if (header) {
@@ -271,6 +328,10 @@ export function retryDelay(response, attempt) {
   return Math.min(500 * 2 ** attempt, 8_000) + Math.floor(Math.random() * 250)
 }
 
+/**
+ * @param {RequestInit} [init]
+ * @returns {boolean}
+ */
 export function canRetry(init) {
   if (!init?.body) return true
   const body = init.body

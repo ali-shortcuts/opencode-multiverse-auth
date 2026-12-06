@@ -10,6 +10,7 @@ import { diagnose } from "./core/supervisor.mjs"
 import { parseJsonSafe } from "./core/session.mjs"
 import { openVault, defaultVaultPath } from "./core/vault.mjs"
 import { buildInfo } from "./core/version.mjs"
+import { createDiagnostics, statusClassOf } from "./core/diagnostics.mjs"
 
 // The version has ONE source: package.json, read at runtime by
 // src/core/version.mjs. A hardcoded copy here drifted (2.1.0 while the
@@ -66,6 +67,19 @@ export function defineProvider(adapter) {
 
     const cache = createCache()
     const breaker = createBreaker({ threshold: 3, coolDownMs: 60_000 })
+
+    // Structured diagnostics are opt-in and disabled by default. A host
+    // opts in with `diagnostics: true` (an in-memory sink it can read via
+    // the plugin's `diagnostics` property) or by passing its own sink
+    // (an object with a record(event) method). Nothing is recorded unless
+    // the host asks for it, and the sink only ever sees allowlisted
+    // fields — never a prompt, an answer, or a credential.
+    const diag =
+      opts.diagnostics === true
+        ? createDiagnostics({ enabled: true })
+        : opts.diagnostics && typeof opts.diagnostics.record === "function"
+          ? opts.diagnostics
+          : null
     const transports = new Map()
     const seenAccounts = new Set()
 
@@ -226,9 +240,10 @@ export function defineProvider(adapter) {
         // the lane keeps generating — burning quota for an answer nobody will
         // see, and holding the account's single-flight slot.
         const signal = init.signal || (input instanceof Request ? input.signal : undefined)
+        const started = Date.now()
 
         try {
-          return await adapter.chat(account, parsed, {
+          const response = await adapter.chat(account, parsed, {
             opts,
             cfg,
             log,
@@ -239,7 +254,32 @@ export function defineProvider(adapter) {
                   account.raw(url, { ...options, signal: options.signal || signal })
               : account.raw
           })
+          diag?.record({
+            provider: cfg.id,
+            operation: "chat",
+            statusClass: statusClassOf(response?.status ?? 200),
+            durationMs: Date.now() - started,
+            retryCount: 0,
+            cacheHit: false,
+            breakerState: "closed",
+            // The response body is a stream the client has not read yet,
+            // so the completion reason is honestly unknown here — not
+            // "complete". A host that consumes the stream can record the
+            // completion itself through the sink.
+            streamCompletion: signal?.aborted ? "aborted" : "unknown"
+          })
+          return response
         } catch (error) {
+          diag?.record({
+            provider: cfg.id,
+            operation: "chat",
+            statusClass: signal?.aborted ? "abort" : "error",
+            durationMs: Date.now() - started,
+            retryCount: 0,
+            cacheHit: false,
+            breakerState: "closed",
+            streamCompletion: signal?.aborted ? "aborted" : "error"
+          })
           log.debug(`bridge chat failed: ${error?.message || error}`)
           return new Response(
             JSON.stringify({
@@ -293,15 +333,27 @@ export function defineProvider(adapter) {
 
       const account = credentialIdentity(adapter.id, token)
       const breakerKey = `${account}:${kind}`
+      const started = Date.now()
 
       if (breaker.isOpen(breakerKey)) {
         log.debug(`${kind} short-circuited for this account`)
+        diag?.record({
+          provider: cfg.id,
+          operation: kind,
+          statusClass: "skipped",
+          durationMs: Date.now() - started,
+          retryCount: 0,
+          cacheHit: false,
+          breakerState: "open"
+        })
         return { skipped: true }
       }
 
       const cacheKey = `${account}:${kind}`
+      let loaded = false
 
       const result = await cache.resolve(cacheKey, ttlMs, async () => {
+        loaded = true
         try {
           const response = await transportFor(token, { meta: true })(
             joinPath(runtime.apiBase, path),
@@ -328,10 +380,28 @@ export function defineProvider(adapter) {
 
       if (result?.error) cache.invalidate(cacheKey)
 
+      diag?.record({
+        provider: cfg.id,
+        operation: kind,
+        statusClass: result?.absent
+          ? "absent"
+          : result?.error
+            ? statusClassOf(result.status ?? 502)
+            : "2xx",
+        durationMs: Date.now() - started,
+        retryCount: 0,
+        cacheHit: !loaded,
+        breakerState: breaker.isOpen(breakerKey) ? "open" : "closed"
+      })
+
       return result
     }
 
     return {
+      // The diagnostics sink, when the host opted in (diagnostics: true).
+      // null when diagnostics are off, so a host can tell at a glance.
+      diagnostics: diag,
+
       config: async (config) => {
         config.provider ??= {}
         config.provider[cfg.id] ??= {

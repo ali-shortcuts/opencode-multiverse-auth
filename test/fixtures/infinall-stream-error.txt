@@ -1,0 +1,2 @@
+data: "Hello"
+data: {"type":"error","message":"run failed"}

@@ -1,0 +1,5 @@
+data: {"type":"model","model":"claude-opus-5-5"}
+data: "Hello"
+data: " world"
+data: {"type":"context","used":1234}
+data: [DONE]

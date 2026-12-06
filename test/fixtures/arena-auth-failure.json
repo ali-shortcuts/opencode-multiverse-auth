@@ -1,0 +1,6 @@
+{
+  "contract": "arena/auth-failure",
+  "success": false,
+  "error": "Invalid login credentials",
+  "note": "a failed sign-in carries error, never a session"
+}

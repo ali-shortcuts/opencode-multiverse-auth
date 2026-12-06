@@ -1,3 +1,4 @@
+// @ts-check
 // src/core/log.mjs — every line that can carry a credential goes through
 // redact(). The patterns cover every secret shape the two lanes use:
 // pasted refresh cookies, JWT access tokens, base64 session cookies,
@@ -24,6 +25,19 @@ const SECRET = new RegExp(
   "g"
 )
 
+/**
+ * redact(value) -> the value with every known secret shape replaced.
+ * Non-strings pass through unchanged (a number is never a credential).
+ * The overload keeps the caller's type: a string in, a string out.
+ *
+ * @overload
+ * @param {string} value
+ * @returns {string}
+ * @overload
+ * @param {unknown} value
+ * @returns {unknown}
+ * @param {unknown} value
+ */
 export function redact(value) {
   if (typeof value !== "string") return value
   return value
@@ -45,14 +59,20 @@ export function redact(value) {
     .replace(SECRET, (match) => `${match.slice(0, 6)}…redacted`)
 }
 
+/**
+ * @param {string} scope
+ * @param {boolean} [enabled]
+ * @returns {{ debug: function(...unknown): void, warn: function(...unknown): void, error: function(...unknown): void }}
+ */
 export function makeLogger(scope, enabled = false) {
   const prefix = `[${scope}]`
+  /** @param {string} level @param {unknown[]} parts */
   const emit = (level, parts) => {
     if (!enabled && level === "debug") return
     const line = parts
       // Redact *after* stringifying: a credential inside an object was
       // reaching the log intact because JSON.stringify ran second.
-      .map((p) => {
+      .map((/** @type {unknown} */ p) => {
         if (typeof p === "string") return redact(p)
         try {
           return redact(JSON.stringify(p))
@@ -65,8 +85,11 @@ export function makeLogger(scope, enabled = false) {
   }
 
   return {
+    /** @param {...unknown} p */
     debug: (...p) => emit("debug", p),
+    /** @param {...unknown} p */
     warn: (...p) => emit("warn", p),
+    /** @param {...unknown} p */
     error: (...p) => emit("error", p)
   }
 }

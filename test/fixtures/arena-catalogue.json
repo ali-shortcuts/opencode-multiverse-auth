@@ -1,0 +1,9 @@
+{
+  "contract": "arena/model-catalogue",
+  "models": [
+    { "id": "11111111-2222-3333-4444-555555555555", "displayName": "fake-model-high", "publicName": "fake-model-high", "userSelectable": true, "rankByModality": { "chat": 1 }, "capabilities": {} },
+    { "id": "66666666-7777-8888-9999-000000000000", "displayName": "fake-image-model", "publicName": "fake-image-model", "userSelectable": true, "rankByModality": { "chat": 900000000000001 }, "capabilities": {} },
+    { "id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "displayName": "fake-hidden-model", "publicName": "fake-hidden-model", "userSelectable": false, "rankByModality": { "chat": 2 }, "capabilities": {} }
+  ],
+  "note": "the chat-rank sentinel excludes image/video/search specialists; userSelectable false is hidden"
+}

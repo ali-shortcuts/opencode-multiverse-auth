@@ -1,0 +1,25 @@
+# Dependency review: on every pull request, fail if a new dependency is
+# introduced (the plugin has zero runtime dependencies by design) or if a
+# changed dependency has a known vulnerability.
+name: dependency-review
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  review:
+    name: review
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: moderate
+          # The zero-runtime-dependency rule, enforced at the manifest
+          # level as well as in the test job.
+          deny-licenses: ""

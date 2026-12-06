@@ -1,3 +1,4 @@
+// @ts-check
 // src/core/uuid7.mjs — time-ordered UUIDs (RFC 9562 version 7).
 //
 // arena.ai identifies every conversation and message with a UUIDv7 whose
@@ -7,6 +8,7 @@
 
 let lastMs = 0
 
+/** @param {number} now */
 function timestampFor(now) {
   const ms = Number.isFinite(now) ? Math.max(0, Math.floor(now)) : Date.now()
   if (ms > lastMs) {

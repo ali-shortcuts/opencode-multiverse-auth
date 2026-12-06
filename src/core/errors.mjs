@@ -1,3 +1,4 @@
+// @ts-check
 // src/core/errors.mjs — reading upstream errors, and making sure no error
 // that leaves the plugin can carry a credential.
 //
@@ -24,9 +25,14 @@ const SENSITIVE_PARAMS = /(token|secret|key|password|session|cookie|auth|code)/i
  *     refresh cookies, API keys) are redacted by the shared redact();
  *   - the result is capped, so a huge upstream body cannot flood a log.
  * The original message is never returned verbatim.
+ *
+ * @param {unknown} value
+ * @param {{ maxLength?: number }} [options]
+ * @returns {string}
  */
 export function safeErrorMessage(value, { maxLength = 300 } = {}) {
-  let text = String(value?.message ?? value ?? "").trim()
+  const obj = value && typeof value === "object" ? /** @type {Record<string, unknown>} */ (value) : null
+  let text = String(obj?.message ?? value ?? "").trim()
   if (!text) return "Request failed"
   // userinfo in a URL: https://user:pass@host/ -> https://…redacted@host/
   text = text.replace(
@@ -47,11 +53,16 @@ export function safeErrorMessage(value, { maxLength = 300 } = {}) {
  *
  * A stable error code plus a scrubbed message: what outward-facing
  * responses should carry instead of a raw error.
+ *
+ * @param {unknown} code
+ * @param {unknown} message
+ * @returns {{ code: string, message: string }}
  */
 export function safeError(code, message) {
   return { code: String(code || "error"), message: safeErrorMessage(message) }
 }
 
+/** @param {Response} response */
 export async function readError(response) {
   const type = response.headers.get("content-type") || ""
   try {
@@ -72,6 +83,7 @@ export async function readError(response) {
   }
 }
 
+/** @param {number} status */
 export function retryableStatus(status) {
   return (
     status === 408 ||
@@ -84,10 +96,12 @@ export function retryableStatus(status) {
   )
 }
 
+/** @param {number} status */
 export function isAbsent(status) {
   return status === 404 || status === 405 || status === 501
 }
 
+/** @param {number} status */
 export function isAuthFailure(status) {
   return status === 401 || status === 403
 }

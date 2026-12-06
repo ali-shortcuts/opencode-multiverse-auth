@@ -1,0 +1,5 @@
+{
+  "contract": "upstream-error-inside-200",
+  "error": { "message": "You have reached your daily message limit. Resets at 14:30." },
+  "note": "a 200 whose body is a refusal must become a 429, never assistant content"
+}

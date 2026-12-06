@@ -1,0 +1,5 @@
+{
+  "contract": "infinall/chat-start",
+  "run_id": "fake-run-id-1234",
+  "note": "POST /chat/api/chat answers with a run_id; the events stream follows"
+}
