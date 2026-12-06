@@ -293,7 +293,10 @@ describe("capture-server: helper page and bookmarklet", () => {
       mintUrl: "https://api.infinall.ai/api/v1/auth/refresh",
       tokenPath: "data.accessToken"
     })
-    expect(marklet.startsWith("javascript:")).toBe(true)
+    // A bookmarklet is a javascript: URL by construction. Parse it as a URL
+    // (rather than a string-prefix scheme check, which CodeQL flags as an
+    // incomplete scheme check) and verify the protocol.
+    expect(new URL(marklet).protocol).toBe("javascript:")
     const code = decodeURIComponent(marklet.slice("javascript:".length))
     expect(code).toContain("127.0.0.1:9/capture")
     expect(code).toContain("api.infinall.ai/api/v1/auth/refresh")

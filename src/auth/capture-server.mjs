@@ -71,7 +71,13 @@ export function buildHelperPage({ state, mintUrl, mintMethod, tokenPath, capture
    * @param {unknown} value
    * @returns {string}
    */
-  const safe = (value) => String(value ?? "").replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/</g, "\\u003c")
+  // JSON.stringify emits a safely-escaped double-quoted JS string literal
+  // (quotes, backslashes and control characters, including newlines); the
+  // extra < replacement keeps a literal "</script>" from closing the script
+  // block in the HTML parser. This is the form CodeQL recognises as a
+  // sanitizer for code construction (the previous hand-rolled escaper was
+  // flagged as "improper code sanitization" and missed newlines).
+  const json = (value) => JSON.stringify(String(value ?? "")).replace(/</g, "\\u003c")
   const bookmarkletLink = bookmarklet
     ? `<p>Drag this link to your bookmarks bar, then click it on the ${providerLabel} tab after you have signed in:<br><a href="${bookmarklet.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")}">Capture ${providerLabel} token</a></p>`
     : ""
@@ -84,10 +90,10 @@ export function buildHelperPage({ state, mintUrl, mintMethod, tokenPath, capture
 (function () {
   var status = document.getElementById("status")
   var hint = document.getElementById("hint")
-  var mintUrl = "${safe(mintUrl)}"
-  var tokenPath = "${safe(tokenPath)}"
-  var captureUrl = "${safe(captureUrl)}"
-  var state = "${safe(state)}"
+  var mintUrl = ${json(mintUrl)}
+  var tokenPath = ${json(tokenPath)}
+  var captureUrl = ${json(captureUrl)}
+  var state = ${json(state)}
   function fail(message) {
     status.textContent = message
     hint.hidden = false
@@ -101,7 +107,7 @@ export function buildHelperPage({ state, mintUrl, mintMethod, tokenPath, capture
     return typeof at === "string" ? at : ""
   }
   if (!mintUrl) { fail("This provider has no browser-readable sign-in endpoint. Use manual paste instead."); return }
-  fetch(mintUrl, { method: "${safe(mintMethod || "POST")}", credentials: "include", headers: { accept: "application/json" } })
+  fetch(mintUrl, { method: ${json(mintMethod || "POST")}, credentials: "include", headers: { accept: "application/json" } })
     .then(function (r) { if (!r.ok) throw new Error("mint " + r.status); return r.json() })
     .then(function (payload) {
       var value = tokenFrom(payload)
