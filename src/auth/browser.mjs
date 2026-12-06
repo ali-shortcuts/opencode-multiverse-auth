@@ -14,6 +14,15 @@
 // shell, so a URL cannot inject a command. Only http(s) URLs are opened.
 
 import { execFile } from "node:child_process"
+import { codedError } from "../core/errors.mjs"
+
+/**
+ * A spawned child process, or a test fake with the same surface.
+ *
+ * @typedef {Object} SpawnedChild
+ * @property {function(string, function(...unknown): void): unknown} [on]
+ * @property {function(): void} [unref]
+ */
 
 /**
  * openBrowserCommand(platform) -> [command, ...args] | null
@@ -50,43 +59,39 @@ export async function openBrowser(url, { opener, platform = process.platform } =
   try {
     target = new URL(String(url || ""))
   } catch {
-    const error = new Error("Refused to open a browser URL that does not parse.")
-    error.code = "BROWSER_OPEN_FAILED"
-    throw error
+    throw codedError("BROWSER_OPEN_FAILED", "Refused to open a browser URL that does not parse.")
   }
   if (target.protocol !== "http:" && target.protocol !== "https:") {
-    const error = new Error("Refused to open a non-http(s) browser URL.")
-    error.code = "BROWSER_OPEN_FAILED"
-    throw error
+    throw codedError("BROWSER_OPEN_FAILED", "Refused to open a non-http(s) browser URL.")
   }
 
   const base = openBrowserCommand(platform)
   if (!base) {
-    const error = new Error(`No system browser opener known for ${platform}.`)
-    error.code = "BROWSER_OPEN_FAILED"
-    throw error
+    throw codedError("BROWSER_OPEN_FAILED", `No system browser opener known for ${platform}.`)
   }
   const argv = [...base, target.toString()]
   const spawn = opener || ((args, options) => execFile(args[0], args.slice(1), options))
 
-  await new Promise((resolve, reject) => {
-    let child
-    try {
-      child = spawn(argv, { detached: true, stdio: "ignore" })
-    } catch (error) {
-      reject(error)
-      return
-    }
-    if (child && typeof child.on === "function") {
-      child.on("error", reject)
-      child.on("spawn", resolve)
-      if (typeof child.unref === "function") child.unref()
-      return
-    }
-    resolve()
-  }).catch((error) => {
-    const wrapped = new Error("The system browser could not be opened.")
-    wrapped.code = "BROWSER_OPEN_FAILED"
+  await /** @type {Promise<void>} */ (
+    new Promise((resolve, reject) => {
+      /** @type {SpawnedChild | undefined} */
+      let child
+      try {
+        child = /** @type {SpawnedChild} */ (spawn(argv, { detached: true, stdio: "ignore" }))
+      } catch (error) {
+        reject(error)
+        return
+      }
+      if (child && typeof child.on === "function") {
+        child.on("error", reject)
+        child.on("spawn", () => resolve())
+        if (typeof child.unref === "function") child.unref()
+        return
+      }
+      resolve()
+    })
+  ).catch((error) => {
+    const wrapped = codedError("BROWSER_OPEN_FAILED", "The system browser could not be opened.")
     wrapped.cause = error
     throw wrapped
   })

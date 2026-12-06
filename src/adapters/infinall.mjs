@@ -340,7 +340,7 @@ export const infinallAdapter = {
    * it as-is and the first chat is the verification — so it is accepted
    * here and the docs say so.
    *
-   * @param {{ kind: string, value: string }} credential
+   * @param {import("../core/types.mjs").AuthCredential} credential
    * @param {{ fetch?: function(string, object): Promise<unknown> }} [deps]
    */
   async probeCredential(credential, { fetch: fetchFn = globalThis.fetch } = {}) {

@@ -33,7 +33,7 @@ import { createManualPasteStrategy } from "./strategies/manual-paste.mjs"
 import { createEnvFileStrategy } from "./strategies/env-file.mjs"
 import { createBrowserCaptureStrategy } from "./strategies/browser-capture.mjs"
 import { createBrowserOAuthStrategy } from "./strategies/browser-oauth.mjs"
-import { safeErrorMessage } from "../core/errors.mjs"
+import { errorCode, errorMessage, safeErrorMessage } from "../core/errors.mjs"
 
 export const STATES = [
   "idle",
@@ -58,7 +58,7 @@ const DEFAULT_ORDER = ["browser-oauth", "browser-capture", "manual-paste"]
  * their own map.
  *
  * @param {Record<string, string | undefined>} [env]
- * @returns {Record<string, object>}
+ * @returns {Record<string, import("../core/types.mjs").AuthStrategy>}
  */
 export function defaultStrategies(env = process.env) {
   return {
@@ -78,13 +78,19 @@ export function defaultStrategies(env = process.env) {
  * credential in the vault, so the loader can fall back to it when the
  * host provides none.
  *
- * @param {{ strategies?: Record<string, object>, persist?: function(object, object): unknown, log?: { debug?: function(...unknown): void } }} [deps]
- * @returns {{ signIn: function(object, object): Promise<object>, signOut: function(string, object): Promise<object>, status: function(string, object): object }}
+ * @param {{ strategies?: Record<string, import("../core/types.mjs").AuthStrategy>, persist?: (function(import("../core/types.mjs").AuthCredential, { provider: string }): unknown) | null, log?: { debug?: function(...unknown): void } | null }} [deps]
+ * @returns {{ signIn: function(import("../core/types.mjs").SignInProvider, Object): Promise<import("../core/types.mjs").SignInResult>, signOut: function(string, Object): Promise<Object>, status: function(string, Object): Object }}
  */
 export function createOrchestrator({ strategies = defaultStrategies(), persist = null, log = null } = {}) {
   const inFlight = new Map()
   const lastSignIn = new Map()
 
+  /**
+   * @param {(function(Object): void) | undefined} onState
+   * @param {string} providerId
+   * @param {string} state
+   * @param {Object} [extra]
+   */
   function emit(onState, providerId, state, extra = {}) {
     try {
       onState?.({ provider: providerId, state, ...extra })
@@ -102,9 +108,9 @@ export function createOrchestrator({ strategies = defaultStrategies(), persist =
    * the URL through onReady. onReady(info) fires once the server is up,
    * with { helperUrl | authorizeUrl, loginUrl, captureUrl | callbackUrl }.
    *
-   * @param {{ id: string, auth?: object, probe?: function(object): Promise<unknown> }} provider
-   * @param {{ input?: unknown, env?: Record<string, string | undefined>, signal?: AbortSignal, headless?: boolean, onState?: function(object): void, timeoutMs?: number, log?: { debug?: function(...unknown): void }, openBrowser?: boolean, onReady?: function(object): void }} [options]
-   * @returns {Promise<{ ok: boolean, credential?: object, lastVerifiedAt?: number, code?: string, message?: string, state: string, needsInput?: boolean }>}
+   * @param {import("../core/types.mjs").SignInProvider} provider
+   * @param {{ input?: unknown, env?: Record<string, string | undefined>, signal?: AbortSignal, headless?: boolean, onState?: function(Object): void, timeoutMs?: number, log?: { debug?: function(...unknown): void }, openBrowser?: boolean, onReady?: function(Object): void }} [options]
+   * @returns {Promise<import("../core/types.mjs").SignInResult>}
    */
   function signIn(provider, options = {}) {
     const providerId = String(provider?.id || "")
@@ -126,6 +132,11 @@ export function createOrchestrator({ strategies = defaultStrategies(), persist =
     return attempt
   }
 
+  /**
+   * @param {import("../core/types.mjs").SignInProvider} provider
+   * @param {{ input?: unknown, env?: Record<string, string | undefined>, signal?: AbortSignal, headless?: boolean, onState?: function(Object): void, timeoutMs?: number, log?: { debug?: function(...unknown): void }, openBrowser?: boolean, onReady?: function(Object): void }} options
+   * @returns {Promise<import("../core/types.mjs").SignInResult>}
+   */
   async function runAttempt(provider, options) {
     const providerId = String(provider.id)
     const onState = options.onState
@@ -138,7 +149,7 @@ export function createOrchestrator({ strategies = defaultStrategies(), persist =
     const declared = Array.isArray(provider.auth?.strategies) && provider.auth.strategies.length
       ? provider.auth.strategies
       : DEFAULT_ORDER
-    const order = declared.filter((id) => {
+    const order = declared.filter((/** @type {string} */ id) => {
       const strategy = strategies[id]
       if (!strategy) return false
       if (options.headless && BROWSER_STRATEGIES.has(id)) return false
@@ -160,6 +171,7 @@ export function createOrchestrator({ strategies = defaultStrategies(), persist =
       return result
     }
 
+    /** @type {import("../core/types.mjs").AuthStrategy | null} */
     let current = null
     const onAbort = () => {
       try {
@@ -194,15 +206,15 @@ export function createOrchestrator({ strategies = defaultStrategies(), persist =
             input: options.input,
             openBrowser: options.openBrowser,
             onReady: options.onReady,
-            onState: (state) => emit(onState, providerId, state, { strategy: id })
+            onState: (/** @type {string} */ state) => emit(onState, providerId, state, { strategy: id })
           })
         } catch (error) {
-          if (signal?.aborted || error?.code === "CANCELLED") {
+          if (signal?.aborted || errorCode(error) === "CANCELLED") {
             return { ok: false, code: "CANCELLED", message: "Sign-in was cancelled.", state: "cancelled" }
           }
           lastFailure = {
-            code: error?.code || "STRATEGY_FAILED",
-            message: safeErrorMessage(error?.message || "That sign-in method did not complete.")
+            code: errorCode(error) || "STRATEGY_FAILED",
+            message: errorMessage(error, "That sign-in method did not complete.")
           }
           emit(onState, providerId, "fallback", { strategy: id, ...lastFailure })
           continue
@@ -210,7 +222,7 @@ export function createOrchestrator({ strategies = defaultStrategies(), persist =
           current = null
         }
 
-        if (raw && typeof raw === "object" && raw.needsInput) {
+        if (raw && typeof raw === "object" && /** @type {Record<string, unknown>} */ (raw).needsInput) {
           needsInput = true
           emit(onState, providerId, "fallback", { strategy: id, code: "NEEDS_INPUT" })
           continue
@@ -247,7 +259,12 @@ export function createOrchestrator({ strategies = defaultStrategies(), persist =
           continue
         }
 
-        return finishSuccess(providerId, validated.credential, validated.lastVerifiedAt, onState)
+        return finishSuccess(
+          providerId,
+          /** @type {import("../core/types.mjs").AuthCredential} */ (validated.credential),
+          validated.lastVerifiedAt,
+          onState
+        )
       }
 
       if (needsInput) {
@@ -278,6 +295,13 @@ export function createOrchestrator({ strategies = defaultStrategies(), persist =
     }
   }
 
+  /**
+   * @param {string} providerId
+   * @param {import("../core/types.mjs").AuthCredential} credential
+   * @param {number} [lastVerifiedAt]
+   * @param {function(Object): void} [onState]
+   * @returns {Promise<import("../core/types.mjs").SignInResult>}
+   */
   async function finishSuccess(providerId, credential, lastVerifiedAt, onState) {
     emit(onState, providerId, "persisting")
     if (persist) {

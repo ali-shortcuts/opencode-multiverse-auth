@@ -28,6 +28,10 @@ import { startCaptureServer } from "./capture-server.mjs"
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"])
 
+/**
+ * @param {string | undefined} host
+ * @returns {boolean}
+ */
 function isLoopbackHost(host) {
   if (!host) return false
   const bare = String(host).replace(/:\d+$/, "").toLowerCase()
@@ -45,6 +49,9 @@ export { isLoopbackHost }
  * the outcome for the browser. It should validate state itself and throw on
  * a mismatch; the thrown message is shown to the user, never to the log.
  * The result shape is unchanged from before the delegation.
+ *
+ * @param {{ onCallback?: function(Object): Promise<string>, timeoutMs?: number, port?: number }} [options]
+ * @returns {Promise<{ url: string, port: number, result: Promise<Object>, close: function(): void }>}
  */
 export async function listen({ onCallback, timeoutMs = 180_000, port = 0 } = {}) {
   const server = await startCaptureServer({

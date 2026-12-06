@@ -25,17 +25,18 @@ import { createState, createVerifier, challengeFor, verifyState, buildAuthorizeU
 import { openBrowser as realOpenBrowser } from "../browser.mjs"
 import { startCaptureServer as realStartCaptureServer } from "../capture-server.mjs"
 import { fetchWithRedirects } from "../../core/http.mjs"
-import { safeErrorMessage } from "../../core/errors.mjs"
+import { codedError, errorMessage, safeErrorMessage } from "../../core/errors.mjs"
 
 /**
- * @param {{ openBrowser?: function(string): Promise<unknown>, startCaptureServer?: function(object): Promise<object>, fetch?: function(string, object): Promise<unknown> }} [deps]
- * @returns {{ id: string, isSupported: function(object): boolean, begin: function(object): Promise<unknown>, onCapture: function(object): null, cancel: function(): void }}
+ * @param {{ openBrowser?: function(string): Promise<unknown>, startCaptureServer?: function(Object): Promise<import("../../core/types.mjs").CaptureServerHandle>, fetch?: typeof fetch }} [deps]
+ * @returns {import("../../core/types.mjs").AuthStrategy}
  */
 export function createBrowserOAuthStrategy({
   openBrowser = realOpenBrowser,
   startCaptureServer = realStartCaptureServer,
   fetch: fetchFn = globalThis.fetch
 } = {}) {
+  /** @type {import("../../core/types.mjs").CaptureServerHandle | null} */
   let server = null
   let cancelled = false
 
@@ -46,7 +47,8 @@ export function createBrowserOAuthStrategy({
      * Supported only when the adapter declares an authorize URL and a
      * token URL. Neither Infinall nor Arena does today.
      *
-     * @param {{ auth?: { authorizeUrl?: string, tokenUrl?: string } }} provider
+     * @param {import("../../core/types.mjs").SignInProvider} provider
+     * @returns {boolean}
      */
     isSupported(provider) {
       const auth = provider?.auth || {}
@@ -61,15 +63,14 @@ export function createBrowserOAuthStrategy({
      * then only starts the server and reports the authorize URL through
      * onReady({ authorizeUrl, callbackUrl, loginUrl }) instead of opening it.
      *
-     * @param {{ provider?: { id?: string, auth?: object }, signal?: AbortSignal, timeoutMs?: number, log?: { debug?: function(...unknown): void }, openBrowser?: boolean, onReady?: function(object): void }} ctx
+     * @param {import("../../core/types.mjs").StrategyContext} ctx
+     * @returns {Promise<Object>}
      */
     async begin(ctx) {
-      const provider = ctx?.provider || {}
+      const provider = /** @type {import("../../core/types.mjs").SignInProvider} */ (ctx?.provider || {})
       const auth = provider.auth || {}
       if (!auth.authorizeUrl || !auth.tokenUrl) {
-        const error = new Error(`This provider does not offer a browser OAuth flow.`)
-        error.code = "OAUTH_UNSUPPORTED"
-        throw error
+        throw codedError("OAUTH_UNSUPPORTED", "This provider does not offer a browser OAuth flow.")
       }
       cancelled = false
       const verifier = createVerifier()
@@ -78,14 +79,13 @@ export function createBrowserOAuthStrategy({
       const timeoutMs = ctx?.timeoutMs || 300_000
       // The server's result does not carry the callback's return value, so
       // the token response is kept here until the attempt settles.
+      /** @type {Object | null} */
       let tokenResponse = null
 
       const onAbort = () => strategy.cancel()
       if (ctx?.signal) {
         if (ctx.signal.aborted) {
-          const error = new Error("Sign-in was cancelled.")
-          error.code = "CANCELLED"
-          throw error
+          throw codedError("CANCELLED", "Sign-in was cancelled.")
         }
         ctx.signal.addEventListener("abort", onAbort, { once: true })
       }
@@ -94,13 +94,12 @@ export function createBrowserOAuthStrategy({
         server = await startCaptureServer({
           state,
           timeoutMs,
-          onCallback: async ({ code, state: gotState }) => {
+          onCallback: async (/** @type {Object} */ callback) => {
+            const { code, state: gotState } = /** @type {{ code?: string, state?: string }} */ (callback)
             if (!verifyState(state, gotState)) {
-              const error = new Error("The sign-in response did not match this attempt.")
-              error.code = "STATE_MISMATCH"
-              throw error
+              throw codedError("STATE_MISMATCH", "The sign-in response did not match this attempt.")
             }
-            tokenResponse = await strategy.exchangeCode({ provider, code, verifier, redirectUri: server.url })
+            tokenResponse = await strategy.exchangeCode({ provider, code: code || "", verifier, redirectUri: server?.url || "" })
             return "exchanged"
           },
           log: ctx?.log
@@ -128,25 +127,31 @@ export function createBrowserOAuthStrategy({
 
         const result = await server.result
         if (cancelled) {
-          const error = new Error("Sign-in was cancelled.")
-          error.code = "CANCELLED"
-          throw error
+          throw codedError("CANCELLED", "Sign-in was cancelled.")
         }
-        if (!result?.ok) {
-          const error = new Error(
-            result?.reason === "timeout"
+        // The reason carries the callback handler's own code when it
+        // failed (STATE_MISMATCH, TOKEN_EXCHANGE_FAILED, ...); a plain
+        // "closed" is a failed attempt, not a specific error.
+        const outcome = /** @type {{ ok?: boolean, reason?: string }} */ (result)
+        if (!outcome?.ok) {
+          const reason = outcome?.reason || ""
+          throw codedError(
+            reason === "timeout"
+              ? "TIMEOUT"
+              : reason === "access_denied"
+                ? "CANCELLED"
+                : reason && reason !== "closed"
+                  ? reason
+                  : "OAUTH_FAILED",
+            reason === "timeout"
               ? "The browser sign-in timed out. Try again, or use manual paste."
-              : result?.reason === "access_denied"
+              : reason === "access_denied"
                 ? "The sign-in was cancelled in the browser."
                 : "The browser sign-in did not complete. Try again, or use manual paste."
           )
-          error.code = result?.reason === "timeout" ? "TIMEOUT" : result?.reason === "access_denied" ? "CANCELLED" : "OAUTH_FAILED"
-          throw error
         }
         if (!tokenResponse) {
-          const error = new Error("The browser sign-in did not return a token.")
-          error.code = "OAUTH_FAILED"
-          throw error
+          throw codedError("OAUTH_FAILED", "The browser sign-in did not return a token.")
         }
         return tokenResponse
       } finally {
@@ -166,7 +171,8 @@ export function createBrowserOAuthStrategy({
      * normalizes it. A non-JSON or error response is a safe failure — the
      * body is never included in the error.
      *
-     * @param {{ provider?: { auth?: object }, code: string, verifier: string, redirectUri: string }} options
+     * @param {{ provider?: import("../../core/types.mjs").SignInProvider, code: string, verifier: string, redirectUri: string }} options
+     * @returns {Promise<Object>}
      */
     async exchangeCode({ provider, code, verifier, redirectUri }) {
       const auth = provider?.auth || {}
@@ -177,29 +183,28 @@ export function createBrowserOAuthStrategy({
         code_verifier: verifier,
         ...(auth.clientId ? { client_id: auth.clientId } : {})
       })
+      /** @type {Response} */
       let response
       try {
-        response = await fetchWithRedirects(fetchFn, auth.tokenUrl, {
+        response = await fetchWithRedirects(fetchFn, auth.tokenUrl || "", {
           method: "POST",
           headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
           body: body.toString()
         })
       } catch (error) {
-        const out = new Error(`The token exchange failed: ${safeErrorMessage(error?.message || "network error")}`)
-        out.code = "TOKEN_EXCHANGE_FAILED"
-        throw out
+        throw codedError("TOKEN_EXCHANGE_FAILED", `The token exchange failed: ${safeErrorMessage(errorMessage(error, "network error"))}`)
       }
       const text = await response.text().catch(() => "")
+      /** @type {Object | null} */
       let payload = null
       try {
         payload = JSON.parse(text)
       } catch {
         payload = null
       }
-      if (!response.ok || !payload || typeof payload.access_token !== "string" || !payload.access_token) {
-        const out = new Error("The provider did not return a token for the authorization code.")
-        out.code = "TOKEN_EXCHANGE_FAILED"
-        throw out
+      const token = /** @type {{ access_token?: string }} */ (payload)
+      if (!response.ok || !payload || typeof token.access_token !== "string" || !token.access_token) {
+        throw codedError("TOKEN_EXCHANGE_FAILED", "The provider did not return a token for the authorization code.")
       }
       return payload
     },

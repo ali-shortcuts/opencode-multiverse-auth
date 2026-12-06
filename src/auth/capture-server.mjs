@@ -37,6 +37,11 @@ import { isLoopbackHost } from "./callback-server.mjs"
 const DEFAULT_TIMEOUT_MS = 300_000
 const DEFAULT_MAX_BODY_BYTES = 65_536
 
+/**
+ * @param {string} title
+ * @param {string} detail
+ * @returns {string}
+ */
 const PAGE = (title, detail) => `<!doctype html>
 <meta charset="utf-8">
 <title>${title}</title>
@@ -62,6 +67,10 @@ const PAGE = (title, detail) => `<!doctype html>
  * @returns {string}
  */
 export function buildHelperPage({ state, mintUrl, mintMethod, tokenPath, captureUrl, providerLabel, bookmarklet }) {
+  /**
+   * @param {unknown} value
+   * @returns {string}
+   */
   const safe = (value) => String(value ?? "").replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/</g, "\\u003c")
   const bookmarkletLink = bookmarklet
     ? `<p>Drag this link to your bookmarks bar, then click it on the ${providerLabel} tab after you have signed in:<br><a href="${bookmarklet.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")}">Capture ${providerLabel} token</a></p>`
@@ -139,6 +148,9 @@ export function buildBookmarklet({ captureUrl, state, mintUrl, mintMethod = "POS
  *
  * The result promise resolves once, to { ok, kind, ... } or
  * { ok: false, reason } ("timeout" | "closed" | "rejected" | "access_denied").
+ *
+ * @param {{ onCapture?: function(Object): Promise<string>, onCallback?: function(Object): Promise<string>, helper?: { mintUrl?: string, mintPath?: string, mintMethod?: string, tokenPath?: string, providerLabel?: string }, state?: string, timeoutMs?: number, port?: number, maxBodyBytes?: number, log?: { debug?: function(...unknown): void } }} [options]
+ * @returns {Promise<import("../core/types.mjs").CaptureServerHandle>}
  */
 export async function startCaptureServer({
   onCapture,
@@ -150,15 +162,28 @@ export async function startCaptureServer({
   maxBodyBytes = DEFAULT_MAX_BODY_BYTES,
   log
 } = {}) {
+  /** @type {function(Object): void} */
   let settle
   const result = new Promise((resolve) => {
     settle = resolve
   })
 
   let done = false
+  /** @type {ReturnType<typeof setTimeout> | null} */
   let timer = null
 
+  // The port the server actually bound to, for the URLs the helper page
+  // and the bookmarklet use. Before listen() it is the requested port.
+  const portOf = () => {
+    const address = server.address()
+    return address && typeof address === "object" ? address.port : port
+  }
+
   const server = createServer((req, res) => {
+    /**
+     * @param {number} status
+     * @param {Object} obj
+     */
     const sendJson = (status, obj) => {
       res.writeHead(status, {
         "content-type": "application/json",
@@ -166,6 +191,10 @@ export async function startCaptureServer({
       })
       res.end(JSON.stringify(obj))
     }
+    /**
+     * @param {number} status
+     * @param {string} html
+     */
     const sendPage = (status, html) => {
       res.writeHead(status, {
         "content-type": "text/html; charset=utf-8",
@@ -236,15 +265,15 @@ export async function startCaptureServer({
           mintUrl: helper.mintUrl || "",
           mintMethod: helper.mintMethod || "POST",
           tokenPath: helper.tokenPath || "data.accessToken",
-          captureUrl: `http://127.0.0.1:${server.address()?.port || port}/capture`,
+          captureUrl: `http://127.0.0.1:${portOf()}/capture`,
           providerLabel: helper.providerLabel || "the provider",
           // The bookmarklet runs on the provider's own page, so it uses
           // the relative mint path (same origin) when one is declared.
           bookmarklet: helper.mintPath || helper.mintUrl
             ? buildBookmarklet({
-                captureUrl: `http://127.0.0.1:${server.address()?.port || port}/capture`,
+                captureUrl: `http://127.0.0.1:${portOf()}/capture`,
                 state,
-                mintUrl: helper.mintPath || helper.mintUrl,
+                mintUrl: helper.mintPath || helper.mintUrl || "",
                 mintMethod: helper.mintMethod || "POST",
                 tokenPath: helper.tokenPath || "data.accessToken"
               })
@@ -260,6 +289,7 @@ export async function startCaptureServer({
         return
       }
       let size = 0
+      /** @type {Buffer[]} */
       const chunks = []
       let tooBig = false
       req.on("data", (chunk) => {
@@ -317,6 +347,9 @@ export async function startCaptureServer({
     else sendPage(404, PAGE("Not found", "Only /callback, /capture and /helper are served."))
   })
 
+  /**
+   * @param {Object} value
+   */
   const finish = (value) => {
     if (timer) clearTimeout(timer)
     setTimeout(() => {
@@ -327,14 +360,16 @@ export async function startCaptureServer({
     settle(value)
   }
 
-  await new Promise((resolve, reject) => {
-    server.once("error", reject)
-    // 127.0.0.1 only: binding 0.0.0.0 would expose the capture on the LAN.
-    server.listen(port, "127.0.0.1", () => {
-      server.off("error", reject)
-      resolve()
+  await /** @type {Promise<void>} */ (
+    new Promise((resolve, reject) => {
+      server.once("error", reject)
+      // 127.0.0.1 only: binding 0.0.0.0 would expose the capture on the LAN.
+      server.listen(port, "127.0.0.1", () => {
+        server.off("error", reject)
+        resolve()
+      })
     })
-  })
+  )
 
   const actual = server.address()
   const boundPort = typeof actual === "object" && actual ? actual.port : port

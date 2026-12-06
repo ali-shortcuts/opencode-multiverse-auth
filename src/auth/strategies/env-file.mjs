@@ -16,7 +16,7 @@
 // orchestrator normalizes and probes it, exactly like a paste.
 
 import { readFileSync } from "node:fs"
-import { safeErrorMessage } from "../../core/errors.mjs"
+import { codedError, errorCode, errorMessage } from "../../core/errors.mjs"
 
 /**
  * @param {string} providerId
@@ -32,14 +32,19 @@ export function envNames(providerId) {
 
 /**
  * @param {Record<string, string | undefined>} [env]
- * @returns {{ id: string, isSupported: function(string, object): boolean, begin: function(object): Promise<unknown>, onCapture: function(object): null, cancel: function(): void }}
+ * @returns {import("../../core/types.mjs").AuthStrategy}
  */
 export function createEnvFileStrategy(env = process.env) {
   return {
     id: "env-file",
 
-    isSupported(providerId) {
-      const names = envNames(providerId)
+    /**
+     * @param {import("../../core/types.mjs").SignInProvider | string} provider
+     * @returns {boolean}
+     */
+    isSupported(provider) {
+      const id = typeof provider === "string" ? provider : provider?.id || ""
+      const names = envNames(id)
       return Boolean((env[names.value] || "").trim() || (env[names.file] || "").trim())
     },
 
@@ -55,28 +60,24 @@ export function createEnvFileStrategy(env = process.env) {
       if (direct) return direct
       const file = (env[names.file] || "").trim()
       if (!file) {
-        const error = new Error(
+        throw codedError(
+          "ENV_CREDENTIAL_MISSING",
           `No credential configured for ${providerId || "this provider"} ` +
             `(set ${names.value} or ${names.file}).`
         )
-        error.code = "ENV_CREDENTIAL_MISSING"
-        throw error
       }
       try {
         const text = readFileSync(file, "utf8").trim()
         if (!text) {
-          const error = new Error(`The credential file ${file} is empty.`)
-          error.code = "ENV_CREDENTIAL_EMPTY"
-          throw error
+          throw codedError("ENV_CREDENTIAL_EMPTY", `The credential file ${file} is empty.`)
         }
         return text
       } catch (error) {
-        if (error?.code === "ENV_CREDENTIAL_EMPTY") throw error
-        const out = new Error(
-          `Could not read the credential file ${file}: ${safeErrorMessage(error?.message || "unreadable")}`
+        if (errorCode(error) === "ENV_CREDENTIAL_EMPTY") throw error
+        throw codedError(
+          "ENV_FILE_UNREADABLE",
+          `Could not read the credential file ${file}: ${errorMessage(error, "unreadable")}`
         )
-        out.code = "ENV_FILE_UNREADABLE"
-        throw out
       }
     },
 

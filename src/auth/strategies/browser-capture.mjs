@@ -30,19 +30,21 @@
 import { createState } from "../pkce.mjs"
 import { openBrowser as realOpenBrowser } from "../browser.mjs"
 import { startCaptureServer as realStartCaptureServer } from "../capture-server.mjs"
-import { safeErrorMessage } from "../../core/errors.mjs"
+import { codedError, errorCode, errorMessage, safeErrorMessage } from "../../core/errors.mjs"
 
 const KNOWN_KINDS = new Set(["refresh", "access", "cookie", "email", "oauth"])
 
 /**
- * @param {{ openBrowser?: function(string): Promise<unknown>, startCaptureServer?: function(object): Promise<object> }} [deps]
- * @returns {{ id: string, isSupported: function(object): boolean, begin: function(object): Promise<unknown>, onCapture: function(object): string, cancel: function(): void }}
+ * @param {{ openBrowser?: function(string): Promise<unknown>, startCaptureServer?: function(Object): Promise<import("../../core/types.mjs").CaptureServerHandle> }} [deps]
+ * @returns {import("../../core/types.mjs").AuthStrategy}
  */
 export function createBrowserCaptureStrategy({
   openBrowser = realOpenBrowser,
   startCaptureServer = realStartCaptureServer
 } = {}) {
+  /** @type {{ resolve: function(Object): void, reject: function(unknown): void } | null} */
   let pending = null
+  /** @type {import("../../core/types.mjs").CaptureServerHandle | null} */
   let server = null
 
   const strategy = {
@@ -53,7 +55,8 @@ export function createBrowserCaptureStrategy({
      * endpoint and a login page. Arena declares none, so this returns
      * false there and the chain moves on to manual paste.
      *
-     * @param {{ auth?: { tokenMintUrl?: string, loginUrl?: string } }} provider
+     * @param {import("../../core/types.mjs").SignInProvider} provider
+     * @returns {boolean}
      */
     isSupported(provider) {
       const auth = provider?.auth || {}
@@ -72,16 +75,19 @@ export function createBrowserCaptureStrategy({
      * then only starts the server and reports the helper URL through
      * onReady({ helperUrl, loginUrl, captureUrl }) instead of opening it.
      *
-     * @param {{ provider?: { id?: string, auth?: object }, signal?: AbortSignal, timeoutMs?: number, log?: { debug?: function(...unknown): void }, openBrowser?: boolean, onReady?: function(object): void }} ctx
+     * @param {import("../../core/types.mjs").StrategyContext} ctx
+     * @returns {Promise<import("../../core/types.mjs").AuthCredential>}
      */
     async begin(ctx) {
-      const provider = ctx?.provider || {}
+      const provider = /** @type {import("../../core/types.mjs").SignInProvider} */ (ctx?.provider || {})
       const auth = provider.auth || {}
       const state = createState()
       const timeoutMs = ctx?.timeoutMs || 300_000
 
-      let resolveCapture
-      let rejectCapture
+      /** @type {function(Object): void} */
+      let resolveCapture = () => {}
+      /** @type {function(unknown): void} */
+      let rejectCapture = () => {}
       const captured = new Promise((resolve, reject) => {
         resolveCapture = resolve
         rejectCapture = reject
@@ -92,9 +98,7 @@ export function createBrowserCaptureStrategy({
       if (ctx?.signal) {
         if (ctx.signal.aborted) {
           pending = null
-          const error = new Error("Sign-in was cancelled.")
-          error.code = "CANCELLED"
-          throw error
+          throw codedError("CANCELLED", "Sign-in was cancelled.")
         }
         ctx.signal.addEventListener("abort", onAbort, { once: true })
       }
@@ -103,7 +107,7 @@ export function createBrowserCaptureStrategy({
         server = await startCaptureServer({
           state,
           timeoutMs,
-          onCapture: (payload) => strategy.onCapture(payload),
+          onCapture: (/** @type {Object} */ payload) => strategy.onCapture(payload),
           helper: {
             mintUrl: auth.tokenMintUrl,
             mintPath: auth.tokenMintPath || "",
@@ -129,16 +133,17 @@ export function createBrowserCaptureStrategy({
         const result = await Promise.race([
           captured,
           server.result.then((value) => {
-            if (value?.ok) return captured
-            const error = new Error(
-              value?.reason === "timeout"
+            const outcome = /** @type {{ ok?: boolean, reason?: string }} */ (value)
+            if (outcome?.ok) return captured
+            const reason = outcome?.reason || ""
+            throw codedError(
+              reason === "timeout" ? "TIMEOUT" : reason === "access_denied" ? "CANCELLED" : "CAPTURE_FAILED",
+              reason === "timeout"
                 ? "The browser sign-in timed out. Try again, or use manual paste."
-                : value?.reason === "access_denied"
+                : reason === "access_denied"
                   ? "The sign-in was cancelled in the browser."
                   : "The browser sign-in did not complete. Try again, or use manual paste."
             )
-            error.code = value?.reason === "timeout" ? "TIMEOUT" : value?.reason === "access_denied" ? "CANCELLED" : "CAPTURE_FAILED"
-            throw error
           })
         ])
         return result
@@ -166,9 +171,7 @@ export function createBrowserCaptureStrategy({
       const kind = typeof payload?.kind === "string" ? payload.kind : ""
       const value = typeof payload?.value === "string" ? payload.value : ""
       if (!KNOWN_KINDS.has(kind) || !value) {
-        const error = new Error("The captured credential was not in a recognised shape.")
-        error.code = "CAPTURE_INVALID"
-        throw error
+        throw codedError("CAPTURE_INVALID", "The captured credential was not in a recognised shape.")
       }
       if (pending) pending.resolve({ kind, value })
       return "captured"
@@ -176,9 +179,7 @@ export function createBrowserCaptureStrategy({
 
     cancel() {
       if (pending) {
-        const error = new Error("Sign-in was cancelled.")
-        error.code = "CANCELLED"
-        pending.reject(error)
+        pending.reject(codedError("CANCELLED", "Sign-in was cancelled."))
         pending = null
       }
       try {
@@ -199,8 +200,6 @@ export function createBrowserCaptureStrategy({
  * @returns {Error}
  */
 export function captureError(error) {
-  const message = safeErrorMessage(error?.message || "The browser sign-in did not complete.")
-  const out = new Error(message)
-  out.code = error?.code || "CAPTURE_FAILED"
-  return out
+  const message = safeErrorMessage(errorMessage(error, "The browser sign-in did not complete."))
+  return codedError(errorCode(error) || "CAPTURE_FAILED", message)
 }

@@ -23,7 +23,7 @@
 // only as "not a credential this provider recognises", never with the
 // value itself.
 
-import { safeErrorMessage } from "../core/errors.mjs"
+import { codedError, errorCode, errorMessage, safeErrorMessage } from "../core/errors.mjs"
 import {
   normaliseArenaAuthInput,
   normaliseInfinallRefresh,
@@ -32,14 +32,21 @@ import {
 
 const KINDS = new Set(["refresh", "access", "cookie", "email", "oauth"])
 
+/**
+ * @param {string} providerId
+ * @returns {Error & { code: string }}
+ */
 function invalid(providerId) {
-  const error = new Error(
+  return codedError(
+    "INVALID_CREDENTIAL",
     `That is not a credential ${providerId || "this provider"} recognises.`
   )
-  error.code = "INVALID_CREDENTIAL"
-  return error
 }
 
+/**
+ * @param {string} text
+ * @returns {boolean}
+ */
 function isBareJwt(text) {
   return /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$/.test(text)
 }
@@ -56,7 +63,7 @@ function isBareJwt(text) {
  *
  * @param {string} providerId
  * @param {unknown} input
- * @returns {{ kind: string, value: string, email?: string, password?: string, refresh?: string, expiresAt?: number }}
+ * @returns {import("../core/types.mjs").AuthCredential}
  */
 export function normalizeCredential(providerId, input) {
   const provider = String(providerId || "").trim()
@@ -64,7 +71,10 @@ export function normalizeCredential(providerId, input) {
   if (input && typeof input === "object" && !Array.isArray(input)) {
     const obj = /** @type {Record<string, unknown>} */ (input)
     if (typeof obj.kind === "string" && KINDS.has(obj.kind) && typeof obj.value === "string" && obj.value.trim()) {
-      const out = { kind: obj.kind, value: obj.value.trim() }
+      const out = /** @type {import("../core/types.mjs").AuthCredential} */ ({
+        kind: /** @type {import("../core/types.mjs").AuthCredential["kind"]} */ (obj.kind),
+        value: obj.value.trim()
+      })
       if (typeof obj.email === "string") out.email = obj.email
       if (typeof obj.password === "string") out.password = obj.password
       if (typeof obj.refresh === "string") out.refresh = obj.refresh
@@ -121,7 +131,7 @@ export function normalizeCredential(providerId, input) {
  *
  * @param {string} providerId
  * @param {unknown} input
- * @returns {{ ok: boolean, credential?: { kind: string, value: string }, code?: string, message?: string }}
+ * @returns {{ ok: true, credential: import("../core/types.mjs").AuthCredential } | { ok: false, code: string, message: string }}
  */
 export function safeNormalize(providerId, input) {
   try {
@@ -129,8 +139,8 @@ export function safeNormalize(providerId, input) {
   } catch (error) {
     return {
       ok: false,
-      code: error?.code || "INVALID_CREDENTIAL",
-      message: safeErrorMessage(error?.message || "Invalid credential")
+      code: errorCode(error) || "INVALID_CREDENTIAL",
+      message: errorMessage(error, "Invalid credential")
     }
   }
 }

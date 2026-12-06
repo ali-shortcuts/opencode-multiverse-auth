@@ -63,7 +63,7 @@ const CURRENT_VERSION = 2
  * @typedef {Object} VaultStore
  * @property {number} version
  * @property {Record<string, { value: string, at: number }>} entries
- * @property {Record<string, { kind: string, value: string, at: number }>} [captured]
+ * @property {Record<string, { kind: string, value: string, at: number }>} captured
  */
 
 /**
@@ -173,7 +173,7 @@ function writeStore(file, store) {
  * again", never to "the chat crashes".
  *
  * @param {{ path?: string, providerId?: string, log?: { debug?: function(...unknown): void } }} [options]
- * @returns {{ path: string, get: function(unknown): string, set: function(unknown, unknown): boolean, forget: function(unknown): boolean, capture: function(object): boolean, captured: function(): object | null, forgetCaptured: function(): boolean }}
+ * @returns {{ path: string, get: function(unknown): string, set: function(unknown, unknown): boolean, forget: function(unknown): boolean, capture: function({ kind: string, value: string }): boolean, captured: function(): ({ kind: string, value: string, at: number } | null), forgetCaptured: function(): boolean }}
  */
 export function openVault({ path = defaultVaultPath(), providerId = "", log } = {}) {
   return {

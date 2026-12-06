@@ -29,12 +29,12 @@ import { createOrchestrator, defaultStrategies } from "./orchestrator.mjs"
 import { createBrowserCaptureStrategy } from "./strategies/browser-capture.mjs"
 import { createBrowserOAuthStrategy } from "./strategies/browser-oauth.mjs"
 import { openVault, defaultVaultPath } from "../core/vault.mjs"
-import { safeErrorMessage } from "../core/errors.mjs"
+import { codedError, safeErrorMessage } from "../core/errors.mjs"
 
 /**
- * @param {object} adapter
+ * @param {import("../core/types.mjs").AuthAdapter} adapter
  * @param {{ vaultPath?: string, vaultEnabled?: boolean, log?: { debug?: function(...unknown): void } }} [options]
- * @returns {object | null}
+ * @returns {import("../core/types.mjs").VaultHandle | null}
  */
 function vaultFor(adapter, options = {}) {
   if (options.vaultEnabled === false) return null
@@ -46,14 +46,15 @@ function vaultFor(adapter, options = {}) {
 }
 
 /**
- * @param {object} adapter
- * @returns {{ id: string, auth: object, probe: function(object, object): Promise<unknown> }}
+ * @param {import("../core/types.mjs").AuthAdapter} adapter
+ * @returns {import("../core/types.mjs").SignInProvider}
  */
 function providerFor(adapter) {
   return {
     id: String(adapter.id),
     auth: adapter.auth || {},
-    probe: (credential, ctx) => adapter.probeCredential(credential, ctx || {})
+    probe: (/** @type {import("../core/types.mjs").AuthCredential} */ credential, ctx) =>
+      adapter.probeCredential ? adapter.probeCredential(credential, ctx || {}) : Promise.resolve({ ok: false, kind: "error" })
   }
 }
 
@@ -83,9 +84,9 @@ const actionOrchestrator = createOrchestrator({
  * for Arena) — never a password: an email sign-in is probed first and
  * the minted session is what gets persisted.
  *
- * @param {object} adapter
+ * @param {import("../core/types.mjs").AuthAdapter} adapter
  * @param {{ vaultPath?: string, vaultEnabled?: boolean, log?: { debug?: function(...unknown): void }, signal?: AbortSignal, timeoutMs?: number }} [options]
- * @returns {Promise<{ url: string, instructions: string, callback: function(): Promise<object> }>}
+ * @returns {Promise<{ url: string, instructions: string, callback: function(): Promise<Object> }>}
  */
 export async function browserAuthorize(adapter, options = {}) {
   const provider = providerFor(adapter)
@@ -127,8 +128,10 @@ export async function browserAuthorize(adapter, options = {}) {
     }
   })
 
-  let readyResolve
-  let readyReject
+  /** @type {function(Object): void} */
+  let readyResolve = () => {}
+  /** @type {function(unknown): void} */
+  let readyReject = () => {}
   const ready = new Promise((resolve, reject) => {
     readyResolve = resolve
     readyReject = reject
@@ -139,7 +142,7 @@ export async function browserAuthorize(adapter, options = {}) {
     timeoutMs: options.timeoutMs,
     log: options.log,
     openBrowser: false,
-    onReady: (info) => readyResolve(info)
+    onReady: (/** @type {Object} */ info) => readyResolve(info)
   })
   // If the attempt fails before the server is up, ready must not hang:
   // the authorize call fails with the attempt's own message.
@@ -152,7 +155,7 @@ export async function browserAuthorize(adapter, options = {}) {
     () => readyReject(new Error("The browser sign-in could not start."))
   )
 
-  const info = await ready
+  const info = /** @type {{ helperUrl?: string, authorizeUrl?: string }} */ (await ready)
   const url = info.helperUrl || info.authorizeUrl || provider.auth.loginUrl || ""
   if (!url) {
     throw new Error("This provider has no browser sign-in page. Use manual paste instead.")
@@ -173,11 +176,9 @@ export async function browserAuthorize(adapter, options = {}) {
     callback: async () => {
       const result = await attempt
       if (!result.ok) {
-        const error = new Error(safeErrorMessage(result.message || "The browser sign-in did not complete."))
-        error.code = result.code || "SIGN_IN_FAILED"
-        throw error
+        throw codedError(result.code || "SIGN_IN_FAILED", safeErrorMessage(result.message || "The browser sign-in did not complete."))
       }
-      return { type: "success", key: result.credential.value, kind: result.credential.kind }
+      return { type: "success", key: result.credential?.value || "", kind: result.credential?.kind || "" }
     }
   }
 }
@@ -192,7 +193,8 @@ export async function browserAuthorize(adapter, options = {}) {
  * first. Messages never contain a credential.
  *
  * @param {string} name
- * @param {{ adapter: object, cfg?: object, log?: { debug?: function(...unknown): void }, vaultPath?: string, vaultEnabled?: boolean }} ctx
+ * @param {{ adapter: import("../core/types.mjs").AuthAdapter, cfg?: Object, log?: { debug?: function(...unknown): void }, vaultPath?: string, vaultEnabled?: boolean }} ctx
+ * @returns {Promise<Object>}
  */
 export async function handleAuthAction(name, ctx) {
   const adapter = ctx.adapter

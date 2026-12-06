@@ -13,11 +13,155 @@
  * never logged, never returned to a caller, and never put in a diagnostic
  * event. `kind` says which shape `value` has.
  *
+ * The kinds are the ones the adapters' credentialOf actually returns:
+ * "refresh" (Infinall refresh_token), "access" (a bare JWT), "cookie"
+ * (the Arena session cookie), "email" (an email:password pair, with the
+ * split parts alongside), "oauth" (an OAuth token pair). The older
+ * "refresh_token" / "access_token" / "session" names are kept for
+ * compatibility with callers that used them.
+ *
  * @typedef {Object} AuthCredential
- * @property {"email" | "cookie" | "refresh_token" | "access_token" | "session"} kind
+ * @property {"email" | "cookie" | "refresh" | "access" | "oauth" | "refresh_token" | "access_token" | "session"} kind
  * @property {string} value
  * @property {string} [email]
  * @property {string} [password]
+ * @property {string} [refresh]
+ * @property {number} [expiresAt]
+ */
+
+/**
+ * The sign-in declaration an adapter makes for the two-mode auth
+ * system (see src/auth/). `strategies` is the order the orchestrator
+ * tries them in; the rest are the endpoints and names the strategies
+ * need. A field that is absent means the provider does not offer that
+ * path — the strategy's isSupported returns false and the chain moves
+ * on, instead of the orchestrator hard-coding a provider.
+ *
+ * @typedef {Object} AuthBlock
+ * @property {Array<string>} [strategies]
+ * @property {string} [loginUrl]
+ * @property {string} [authorizeUrl]
+ * @property {string} [tokenUrl]
+ * @property {string} [tokenMintUrl]
+ * @property {string} [tokenMintPath]
+ * @property {string} [tokenMintMethod]
+ * @property {string} [tokenPath]
+ * @property {string} [probeUrl]
+ * @property {string} [clientId]
+ * @property {string} [scope]
+ * @property {Array<string>} [cookieNames]
+ * @property {Array<string>} [headerNames]
+ * @property {string} [successMatcher]
+ * @property {string} [challengeMatcher]
+ */
+
+/**
+ * A provider as the sign-in orchestrator sees it: its id, its auth
+ * block, and its probe — the one lightweight request that proves a
+ * credential authenticates. The probe returns { ok: true, credential? }
+ * or { ok: false, kind: "auth" | "challenge" | "error" }.
+ *
+ * @typedef {Object} SignInProvider
+ * @property {string} id
+ * @property {AuthBlock} auth
+ * @property {function(AuthCredential, Object=): Promise<Object>} [probe]
+ */
+
+/**
+ * One sign-in strategy: the same contract for a browser flow, a paste,
+ * or an environment variable. isSupported says whether the provider
+ * offers the path; begin returns the raw credential (a string, a
+ * canonical { kind, value }, or an OAuth token response) or
+ * { needsInput: true } when the caller must supply a value first;
+ * onCapture receives a loopback payload (browser strategies only);
+ * cancel aborts an in-flight begin.
+ *
+ * @typedef {Object} AuthStrategy
+ * @property {string} id
+ * @property {function(SignInProvider, Object=): boolean} isSupported
+ * @property {function(Object): Promise<unknown>} begin
+ * @property {function(Object): (string | null)} onCapture
+ * @property {function(): void} cancel
+ */
+
+/**
+ * The result of a sign-in attempt. A success carries the canonical
+ * credential (the host needs it) and when it was verified; a failure
+ * carries a stable code and a scrubbed message, never a credential.
+ *
+ * @typedef {Object} SignInResult
+ * @property {boolean} ok
+ * @property {AuthCredential} [credential]
+ * @property {number} [lastVerifiedAt]
+ * @property {string} [code]
+ * @property {string} [message]
+ * @property {string} state
+ * @property {boolean} [needsInput]
+ */
+
+/**
+ * The rotated-token vault handle openVault returns, plus the captured
+ * namespace (schema v2). `capture` stores the credential a browser
+ * sign-in captured, keyed by provider id; `captured` reads it back;
+ * `forgetCaptured` removes it.
+ *
+ * @typedef {Object} VaultHandle
+ * @property {string} path
+ * @property {function(unknown): string} get
+ * @property {function(unknown, unknown): boolean} set
+ * @property {function(unknown): boolean} forget
+ * @property {function({ kind: string, value: string }): boolean} capture
+ * @property {function(): ({ kind: string, value: string, at: number } | null)} captured
+ * @property {function(): boolean} forgetCaptured
+ */
+
+/**
+ * The loopback capture server startCaptureServer returns: the URLs the
+ * host and the browser use, the port, a promise for the attempt's
+ * outcome, and close(). The result is { ok, kind?, reason? } — reason
+ * is "timeout" | "closed" | "rejected" | "access_denied" or an error
+ * code from the callback handler.
+ *
+ * @typedef {Object} CaptureServerHandle
+ * @property {string} url
+ * @property {string} captureUrl
+ * @property {string} helperUrl
+ * @property {number} port
+ * @property {Promise<Object>} result
+ * @property {function(): void} close
+ */
+
+/**
+ * The context a strategy's begin receives: the provider it is signing
+ * into, the caller's AbortSignal, the timeout, the log, and — for the
+ * manual strategies — the pasted input. openBrowser: false means the
+ * caller opens the URL itself (the host's authorize flow); onReady fires
+ * once the loopback server is up, with the URLs the caller needs.
+ *
+ * @typedef {Object} StrategyContext
+ * @property {SignInProvider} [provider]
+ * @property {AbortSignal} [signal]
+ * @property {number} [timeoutMs]
+ * @property {{ debug?: function(...unknown): void }} [log]
+ * @property {unknown} [input]
+ * @property {boolean} [openBrowser]
+ * @property {function(Object): void} [onReady]
+ * @property {function(string): void} [onState]
+ * @property {Record<string, string | undefined>} [env]
+ */
+
+/**
+ * The part of an adapter the sign-in system needs: its id, its auth
+ * block, and its probe. The full Adapter typedef covers the registry;
+ * this is the smaller face the orchestrator and the host use, so an
+ * adapter that only signs in (a test fake, a new lane) does not need
+ * the whole registry surface.
+ *
+ * @typedef {Object} AuthAdapter
+ * @property {string} id
+ * @property {string} [label]
+ * @property {AuthBlock} [auth]
+ * @property {function(AuthCredential, Object=): Promise<Object>} [probeCredential]
  */
 
 /**
@@ -118,6 +262,8 @@
  * @property {function(Object, Object): Object} [mapModels]
  * @property {function(AccountContext, Object=): Promise<string>} [accessToken]
  * @property {function(string, Object): Promise<Object>} [action]
+ * @property {AuthBlock} [auth]
+ * @property {function(AuthCredential, Object=): Promise<Object>} [probeCredential]
  * @property {string} [notice]
  * @property {string} [authScheme]
  * @property {Object} [extraHeaders]

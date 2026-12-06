@@ -13,10 +13,10 @@
 // isSupported is always true: every provider has a paste path, and it is
 // the fallback the chain ends on when no browser strategy can run.
 
-import { safeErrorMessage } from "../../core/errors.mjs"
+import { codedError, errorCode, errorMessage } from "../../core/errors.mjs"
 
 /**
- * @returns {{ id: string, isSupported: function(string, object): boolean, begin: function(object): Promise<unknown>, onCapture: function(object): null, cancel: function(): void }}
+ * @returns {import("../../core/types.mjs").AuthStrategy}
  */
 export function createManualPasteStrategy() {
   return {
@@ -51,11 +51,11 @@ export function createManualPasteStrategy() {
  * contains the pasted value.
  *
  * @param {unknown} error
- * @returns {Error}
+ * @returns {Error & { code: string }}
  */
 export function pasteError(error) {
-  const message = safeErrorMessage(error?.message || "That value is not a credential this provider recognises.")
-  const out = new Error(message)
-  out.code = error?.code || "INVALID_CREDENTIAL"
-  return out
+  return codedError(
+    errorCode(error) || "INVALID_CREDENTIAL",
+    errorMessage(error, "That value is not a credential this provider recognises.")
+  )
 }

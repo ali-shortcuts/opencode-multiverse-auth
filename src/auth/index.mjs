@@ -25,6 +25,7 @@ import { infinallAdapter } from "../adapters/infinall.mjs"
 import { arenaAdapter } from "../adapters/arena.mjs"
 import { openVault, defaultVaultPath } from "../core/vault.mjs"
 
+/** @type {Record<string, import("../core/types.mjs").AuthAdapter>} */
 const ADAPTERS = {
   infinall: infinallAdapter,
   arena: arenaAdapter
@@ -32,7 +33,7 @@ const ADAPTERS = {
 
 /**
  * @param {string} providerId
- * @returns {{ id: string, auth: object, probe: function(object, object): Promise<unknown> } | null}
+ * @returns {import("../core/types.mjs").SignInProvider | null}
  */
 export function providerFor(providerId) {
   const adapter = ADAPTERS[providerId]
@@ -40,18 +41,19 @@ export function providerFor(providerId) {
   return {
     id: String(adapter.id),
     auth: adapter.auth || {},
-    probe: (credential, ctx) => adapter.probeCredential(credential, ctx || {})
+    probe: (/** @type {import("../core/types.mjs").AuthCredential} */ credential, ctx) =>
+      adapter.probeCredential ? adapter.probeCredential(credential, ctx || {}) : Promise.resolve({ ok: false, kind: "error" })
   }
 }
 
 /**
  * @param {string} providerId
  * @param {{ vault?: object | false, vaultPath?: string, log?: { debug?: function(...unknown): void } }} [options]
- * @returns {object | null}
+ * @returns {import("../core/types.mjs").VaultHandle | null}
  */
 export function vaultFor(providerId, options = {}) {
   if (options.vault === false) return null
-  if (options.vault) return options.vault
+  if (options.vault) return /** @type {import("../core/types.mjs").VaultHandle} */ (options.vault)
   return openVault({ providerId, path: options.vaultPath || defaultVaultPath(), log: options.log })
 }
 

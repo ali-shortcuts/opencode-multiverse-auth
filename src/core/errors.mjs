@@ -62,6 +62,54 @@ export function safeError(code, message) {
   return { code: String(code || "error"), message: safeErrorMessage(message) }
 }
 
+/**
+ * codedError(code, message) -> Error & { code: string }
+ *
+ * An Error that carries a stable machine-readable code. The code is part
+ * of the type, so a @ts-check file can set and read it without a cast.
+ * The message is scrubbed on the way in.
+ *
+ * @param {unknown} code
+ * @param {unknown} message
+ * @returns {Error & { code: string }}
+ */
+export function codedError(code, message) {
+  const error = /** @type {Error & { code: string }} */ (new Error(safeErrorMessage(message)))
+  error.code = String(code || "error")
+  return error
+}
+
+/**
+ * errorCode(error) -> string
+ *
+ * The stable code of a thrown value, or "" when it has none. Reads only
+ * the code — never the message, which may carry a credential.
+ *
+ * @param {unknown} error
+ * @returns {string}
+ */
+export function errorCode(error) {
+  if (!error || typeof error !== "object") return ""
+  const code = /** @type {Record<string, unknown>} */ (error).code
+  return typeof code === "string" ? code : ""
+}
+
+/**
+ * errorMessage(error, fallback) -> string
+ *
+ * The scrubbed message of a thrown value, or the fallback when it has
+ * none. Never returns a raw upstream message.
+ *
+ * @param {unknown} error
+ * @param {unknown} [fallback]
+ * @returns {string}
+ */
+export function errorMessage(error, fallback = "Request failed") {
+  if (!error || typeof error !== "object") return safeErrorMessage(fallback)
+  const message = /** @type {Record<string, unknown>} */ (error).message
+  return safeErrorMessage(typeof message === "string" && message ? message : fallback)
+}
+
 /** @param {Response} response */
 export async function readError(response) {
   const type = response.headers.get("content-type") || ""

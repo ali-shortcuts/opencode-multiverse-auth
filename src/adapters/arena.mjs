@@ -384,7 +384,7 @@ export const arenaAdapter = {
    * joined in order); the probe returns the minted session, so the
    * orchestrator persists the cookie, not the password.
    *
-   * @param {{ kind: string, value: string, email?: string, password?: string }} credential
+   * @param {import("../core/types.mjs").AuthCredential} credential
    * @param {{ fetch?: function(string, object): Promise<unknown> }} [deps]
    */
   async probeCredential(credential, { fetch: fetchFn = globalThis.fetch } = {}) {

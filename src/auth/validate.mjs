@@ -66,13 +66,16 @@ export function isLoginOrChallengePage({ status = 0, contentType = "", body = ""
  * the session cookie it minted); that is the credential that gets persisted.
  * A thrown probe is an "error", never a success.
  *
- * @param {{ kind: string, value: string }} credential
- * @param {{ probe: function(object): Promise<unknown>, signal?: AbortSignal }} options
- * @returns {Promise<{ ok: boolean, credential?: object, lastVerifiedAt?: number, code?: string, message?: string }>}
+ * @param {import("../core/types.mjs").AuthCredential} credential
+ * @param {{ probe?: function(import("../core/types.mjs").AuthCredential, Object=): Promise<unknown>, signal?: AbortSignal }} [options]
+ * @returns {Promise<{ ok: boolean, credential?: Object, lastVerifiedAt?: number, code?: string, message?: string }>}
  */
 export async function validateCredential(credential, { probe, signal } = {}) {
   if (signal?.aborted) {
     return { ok: false, code: "CANCELLED", message: "Sign-in was cancelled." }
+  }
+  if (typeof probe !== "function") {
+    return { ok: false, code: "PROBE_FAILED", message: "The credential could not be checked." }
   }
   let outcome
   try {
@@ -81,7 +84,7 @@ export async function validateCredential(credential, { probe, signal } = {}) {
     return {
       ok: false,
       code: "PROBE_FAILED",
-      message: safeErrorMessage(error?.message || "The credential could not be checked.")
+      message: safeErrorMessage(error instanceof Error ? error.message : "The credential could not be checked.")
     }
   }
   if (signal?.aborted) {
