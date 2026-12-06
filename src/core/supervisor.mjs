@@ -3,6 +3,8 @@
 // One button on the usage card that answers the question the user
 // actually has: "why is this provider not working?"
 
+import { safeErrorMessage } from "./errors.mjs"
+
 export async function diagnose({ cfg, token, transport, log }) {
   const checks = []
   const started = Date.now()
@@ -33,7 +35,7 @@ export async function diagnose({ cfg, token, transport, log }) {
       add("the key was accepted", false, "the vendor refused this key")
     }
   } catch (error) {
-    add("models endpoint answered", false, error?.message || "no answer")
+    add("models endpoint answered", false, safeErrorMessage(error?.message || "no answer"))
   }
 
   // 3. usage, optional but it drives smart routing
@@ -43,7 +45,7 @@ export async function diagnose({ cfg, token, transport, log }) {
       add("usage endpoint answered", response.ok || response.status === 404,
         `HTTP ${response.status}`)
     } catch (error) {
-      add("usage endpoint answered", false, error?.message)
+      add("usage endpoint answered", false, safeErrorMessage(error?.message || "no answer"))
     }
   }
 

@@ -27,6 +27,20 @@ const SECRET = new RegExp(
 export function redact(value) {
   if (typeof value !== "string") return value
   return value
+    // A URL with userinfo (https://user:pass@host/) is a credential in
+    // disguise: strip it before any other rule runs, in logs and in errors.
+    .replace(
+      /([a-z][a-z0-9+.-]*:\/\/)([^/?#\s:@]+)(?::[^/?#\s@]*)?@/gi,
+      "$1…redacted@"
+    )
+    // An email:password paste (the Arena sign-in format) is one credential:
+    // the whole pair goes, not just the password. The password part needs
+    // at least 6 characters so a bare host:port (user@host:443) is not
+    // mistaken for one.
+    .replace(
+      /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}:[^\s;,"'}]{6,}/g,
+      "…redacted"
+    )
     .replace(/(refresh_token=)[^;\s]{6,}/gi, "$1…redacted")
     .replace(SECRET, (match) => `${match.slice(0, 6)}…redacted`)
 }

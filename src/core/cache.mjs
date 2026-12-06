@@ -1,3 +1,23 @@
+// src/core/cache.mjs — identity, cache and circuit breaker.
+//
+// Two different hashes live here on purpose, and they must not be confused:
+//
+//   fingerprint()  — a fast 32-bit FNV-1a. It is ONLY for non-security
+//                    identifiers (a chat-completion id, a conversation
+//                    hash-chain inside one account's own state). It is NOT
+//                    collision-resistant and must never key account state:
+//                    two different credentials can share one 32-bit value,
+//                    and sharing an account context between credentials
+//                    breaks the isolation the plugin promises.
+//
+//   credentialIdentity() — SHA-256 over a canonicalised credential plus
+//                    the provider id. This is the ONLY key for account,
+//                    transport, cache and circuit-breaker state. The full
+//                    64-hex digest is the Map key; the 12-char prefix is a
+//                    diagnostic label only, never a key.
+
+import { createHash } from "node:crypto"
+
 export function fingerprint(token) {
   let hash = 0x811c9dc5
   for (let i = 0; i < token.length; i += 1) {
@@ -5,6 +25,47 @@ export function fingerprint(token) {
     hash = Math.imul(hash, 0x01000193) >>> 0
   }
   return hash.toString(16)
+}
+
+// Deterministic canonical form for a credential, so the same credential
+// always hashes the same way regardless of key order or paste format.
+// Strings pass through unchanged; objects are serialised with sorted keys,
+// recursively, so {a:1,b:2} and {b:2,a:1} are the same credential.
+export function canonicalCredential(credential) {
+  if (typeof credential === "string") return credential
+  if (credential == null) return ""
+  if (typeof credential !== "object") return String(credential)
+  const seen = new Set()
+  const write = (value) => {
+    if (value == null) return "null"
+    if (typeof value !== "object") return JSON.stringify(value)
+    if (seen.has(value)) return '"[circular]"'
+    seen.add(value)
+    if (Array.isArray(value)) return `[${value.map(write).join(",")}]`
+    const keys = Object.keys(value).sort()
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${write(value[k])}`).join(",")}}`
+  }
+  return write(credential)
+}
+
+// credentialIdentity(providerId, credential) -> 64-hex SHA-256 digest.
+//
+// The digest input is `${providerId}\0${canonical}`: the provider id is
+// part of the hash, so the same pasted value under two providers can never
+// share an account context. The scheme matches vault.keyFor(providerId,
+// originalValue) for a bare string credential, so the vault and the
+// registry agree on what "this credential" means — and the vault itself is
+// untouched, so every stored rotated token keeps working (no migration).
+export function credentialIdentity(providerId, credential) {
+  return createHash("sha256")
+    .update(`${String(providerId ?? "")}\0${canonicalCredential(credential)}`)
+    .digest("hex")
+}
+
+// credentialIdentityShort(...) -> first 12 hex chars. A diagnostic label
+// only: safe to show in a log line, never to use as a Map key.
+export function credentialIdentityShort(providerId, credential) {
+  return credentialIdentity(providerId, credential).slice(0, 12)
 }
 
 export function createCache() {

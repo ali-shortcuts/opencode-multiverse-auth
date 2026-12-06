@@ -21,6 +21,7 @@
 //     also accepted because some arena deployments proxy through one)
 
 import { fingerprint } from "./cache.mjs"
+import { safeErrorMessage } from "./errors.mjs"
 
 export async function* sseLines(body) {
   if (!body) return
@@ -233,7 +234,10 @@ const FORWARDED_ERROR_HEADERS = ["retry-after", "x-ratelimit-reset", "x-ratelimi
 export function sseErrorResponse(status, message, upstream = null) {
   const body = {
     error: {
-      message: String(message || "Upstream request failed"),
+      // The message is scrubbed here, at the boundary: an adapter may pass
+      // an upstream body fragment in, and a credential inside it must never
+      // reach the client.
+      message: safeErrorMessage(message || "Upstream request failed"),
       type: "upstream_error",
       code: status
     }

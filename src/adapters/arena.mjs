@@ -49,6 +49,7 @@ import { uuid7, randomId } from "../core/uuid7.mjs"
 import { countNonTextParts } from "./infinall.mjs"
 import { resolveCredential } from "../core/vault.mjs"
 import { classify, asRateLimit } from "../core/quota.mjs"
+import { fetchWithRedirects } from "../core/http.mjs"
 
 const RECAPTCHA_TTL_MS = 110_000
 const CONVERSATION_LIMIT = 100
@@ -455,7 +456,7 @@ export const arenaAdapter = {
       if (base) {
         // The Supabase host is a different origin than apiBase, so this call
         // goes through plain fetch (the raw transport is bound to arena.ai).
-        const grant = await fetch(`${base.replace(/\/+$/, "")}/token?grant_type=refresh_token`, {
+        const grant = await fetchWithRedirects(fetch, `${base.replace(/\/+$/, "")}/token?grant_type=refresh_token`, {
           method: "POST",
           headers: {
             accept: "application/json",
@@ -464,8 +465,7 @@ export const arenaAdapter = {
             authorization: `Bearer ${anonKey}`,
             "user-agent": account.userAgent
           },
-          body: JSON.stringify({ refresh_token: refreshToken }),
-          redirect: "error"
+          body: JSON.stringify({ refresh_token: refreshToken })
         }).catch(() => null)
         if (grant?.ok) {
           const session = parseJsonSafe(await grant.text().catch(() => ""))

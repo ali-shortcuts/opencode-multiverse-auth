@@ -1,6 +1,6 @@
 {
   "name": "opencode-multiverse-auth",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "Magpie / OpenCode provider plugin that bridges your own Infinall and arena.ai (LMArena) web-chat accounts into OpenAI-compatible models for CLI coding agents",
   "type": "module",
   "main": "./opencode.mjs",

@@ -1,7 +1,7 @@
 import { normaliseBaseURL, joinPath } from "./core/url.mjs"
-import { createTransport, createRawTransport } from "./core/http.mjs"
-import { createCache, createBreaker, fingerprint } from "./core/cache.mjs"
-import { readError, isAbsent } from "./core/errors.mjs"
+import { createTransport, createRawTransport, fetchWithRedirects } from "./core/http.mjs"
+import { createCache, createBreaker, credentialIdentity } from "./core/cache.mjs"
+import { readError, isAbsent, safeErrorMessage } from "./core/errors.mjs"
 import { extractModels } from "./core/models.mjs"
 import { normaliseUsage } from "./core/usage.mjs"
 import { makeLogger } from "./core/log.mjs"
@@ -9,8 +9,11 @@ import { probeContract } from "./core/probe.mjs"
 import { diagnose } from "./core/supervisor.mjs"
 import { parseJsonSafe } from "./core/session.mjs"
 import { openVault, defaultVaultPath } from "./core/vault.mjs"
+import { buildInfo } from "./core/version.mjs"
 
-const PACKAGE_VERSION = "2.1.0"
+// The version has ONE source: package.json, read at runtime by
+// src/core/version.mjs. A hardcoded copy here drifted (2.1.0 while the
+// package was 2.2.0) and made the User-Agent lie; never duplicate it.
 
 function positiveInt(value, fallback, maximum) {
   const n = Number(value)
@@ -56,7 +59,7 @@ export function defineProvider(adapter) {
         opts.userAgent ||
         (adapter.bridge
           ? opts.browserUA || adapter.defaults.browserUA
-          : `opencode-multiverse-auth/${PACKAGE_VERSION} (${cfg.id})`),
+          : `opencode-multiverse-auth/${buildInfo().version} (${cfg.id})`),
       clientTag: "magpie",
       extraHeaders: { ...(adapter.extraHeaders || {}), ...(opts.extraHeaders || {}) }
     }
@@ -71,7 +74,9 @@ export function defineProvider(adapter) {
     const accounts = new Map()
 
     function accountFor(credential) {
-      const key = fingerprint(JSON.stringify(credential))
+      // Full SHA-256 digest as the Map key: two credentials must never share
+      // one account context (the old 32-bit fingerprint could collide).
+      const key = credentialIdentity(adapter.id, credential)
       let account = accounts.get(key)
       if (account) return account
 
@@ -131,7 +136,7 @@ export function defineProvider(adapter) {
     }
 
     function transportFor(token, { meta: isMeta = false } = {}) {
-      const key = `${fingerprint(token)}:${isMeta ? "meta" : "chat"}`
+      const key = `${credentialIdentity(adapter.id, token)}:${isMeta ? "meta" : "chat"}`
       let found = transports.get(key)
       if (!found) {
         found = createTransport({
@@ -150,7 +155,7 @@ export function defineProvider(adapter) {
 
     function guardAccount(credential) {
       if (adapter.allowMultiAccount !== false) return
-      const key = fingerprint(JSON.stringify(credential))
+      const key = credentialIdentity(adapter.id, credential)
       seenAccounts.add(key)
       if (seenAccounts.size > 1) {
         log.warn(
@@ -239,7 +244,7 @@ export function defineProvider(adapter) {
           return new Response(
             JSON.stringify({
               error: {
-                message: String(error?.message || "Bridge request failed"),
+                message: safeErrorMessage(error?.message || "Bridge request failed"),
                 type: "upstream_error"
               }
             }),
@@ -253,7 +258,7 @@ export function defineProvider(adapter) {
 
     function scheduleProbe(token) {
       if (opts.autodetect === false || adapter.bridge) return
-      const account = fingerprint(token)
+      const account = credentialIdentity(adapter.id, token)
       if (probeState.has(account)) return
       probeState.set(account, "started")
 
@@ -286,7 +291,7 @@ export function defineProvider(adapter) {
     async function callMeta(token, path, init, { ttlMs, kind }) {
       if (!path) return { absent: true }
 
-      const account = fingerprint(token)
+      const account = credentialIdentity(adapter.id, token)
       const breakerKey = `${account}:${kind}`
 
       if (breaker.isOpen(breakerKey)) {
@@ -317,7 +322,7 @@ export function defineProvider(adapter) {
           return { data: await response.json().catch(() => ({})) }
         } catch (error) {
           breaker.recordFailure(breakerKey)
-          return { error: error?.message || `${kind} failed` }
+          return { error: safeErrorMessage(error?.message || `${kind} failed`) }
         }
       })
 
@@ -417,7 +422,7 @@ export function defineProvider(adapter) {
           const expiresSoon = !auth.expires || auth.expires - Date.now() < 60_000
           if (!expiresSoon) return auth
 
-          const response = await fetch(joinPath(cfg.apiBase, cfg.oauthTokenPath), {
+          const response = await fetchWithRedirects(fetch, joinPath(cfg.apiBase, cfg.oauthTokenPath), {
             method: "POST",
             headers: {
               "content-type": "application/x-www-form-urlencoded",
@@ -427,8 +432,7 @@ export function defineProvider(adapter) {
               grant_type: "refresh_token",
               refresh_token: auth.refresh,
               ...(opts.oauthClientId ? { client_id: opts.oauthClientId } : {})
-            }),
-            redirect: "error"
+            })
           })
 
           if (!response.ok) {
@@ -481,7 +485,7 @@ export function defineProvider(adapter) {
               ? adapter.mapUsage(result.data, cfg.label)
               : normaliseUsage(result.data, cfg.label)
           } catch (error) {
-            return { error: error?.message || "Usage could not be parsed", windows: [] }
+            return { error: safeErrorMessage(error?.message || "Usage could not be parsed"), windows: [] }
           }
         },
 
@@ -494,7 +498,7 @@ export function defineProvider(adapter) {
             return { ok: false, message: `No check-in on ${cfg.label}` }
           }
 
-          cache.invalidate(`${fingerprint(token)}:checkin`)
+          cache.invalidate(`${credentialIdentity(adapter.id, token)}:checkin`)
 
           const result = await callMeta(token, cfg.checkinPath, { method: "POST" }, {
             ttlMs: 0,
@@ -505,7 +509,7 @@ export function defineProvider(adapter) {
           if (result.absent) return { ok: false, message: "No check-in on this plan" }
           if (result.error) return { ok: false, message: result.error }
 
-          cache.invalidate(`${fingerprint(token)}:usage`)
+          cache.invalidate(`${credentialIdentity(adapter.id, token)}:usage`)
 
           return { ok: true, message: result.data?.message || "Checked in" }
         },
@@ -516,8 +520,8 @@ export function defineProvider(adapter) {
 
           if (name === "refresh-usage") {
             if (token) {
-              cache.invalidate(`${fingerprint(token)}:usage`)
-              cache.invalidate(`${fingerprint(token)}:models`)
+              cache.invalidate(`${credentialIdentity(adapter.id, token)}:usage`)
+              cache.invalidate(`${credentialIdentity(adapter.id, token)}:models`)
             }
             if (adapter.bridge) {
               const credential = adapter.credentialOf(auth)
@@ -553,7 +557,7 @@ export function defineProvider(adapter) {
                 return { ok: Boolean(access), message: "Access token refreshed." }
               }
             } catch (error) {
-              return { ok: false, message: error?.message || "Session refresh failed" }
+              return { ok: false, message: safeErrorMessage(error?.message || "Session refresh failed") }
             }
           }
 
@@ -592,7 +596,7 @@ export function defineProvider(adapter) {
               })
               return { ok: result.ok, message: report(result), checks: result.checks }
             } catch (error) {
-              return { ok: false, message: `Self-test could not run: ${error?.message || error}` }
+              return { ok: false, message: `Self-test could not run: ${safeErrorMessage(error?.message || error)}` }
             }
           }
 
@@ -618,7 +622,7 @@ export function defineProvider(adapter) {
                 : report.message
               return { ok: report.ok, message, checks: report.checks }
             } catch (error) {
-              return { ok: false, message: error?.message || "Diagnose failed" }
+              return { ok: false, message: safeErrorMessage(error?.message || "Diagnose failed") }
             }
           }
 
@@ -626,7 +630,7 @@ export function defineProvider(adapter) {
             try {
               return await adapter.action(name, { token, cfg, log })
             } catch (error) {
-              return { ok: false, message: error?.message || "Action failed" }
+              return { ok: false, message: safeErrorMessage(error?.message || "Action failed") }
             }
           }
 
