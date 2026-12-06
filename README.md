@@ -251,7 +251,7 @@ restart than keep a second copy of it on disk.
 
 ```bash
 bun install        # dev only; the plugin has no runtime dependencies
-bun test           # 495 tests across 36 files
+bun test           # 524 tests across 38 files
 ```
 
 ### Trying it without an account
