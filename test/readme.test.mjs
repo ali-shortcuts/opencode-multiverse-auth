@@ -99,11 +99,15 @@ describe("readme: capability claims match the adapters", () => {
 })
 
 describe("readme: it does not promise what the code refuses", () => {
-  test("no claim of browser sign-in, uploads, or unrestricted Arena", () => {
-    // These are the three things the project deliberately does not do. The
-    // README may *say* it does not do them, but must not offer them.
-    expect(readme).not.toMatch(/sign in (with|via) your browser/i)
+  test("no claim of uploads or unrestricted Arena; browser sign-in is described honestly", () => {
+    // Uploads and unrestricted Arena are still things the project does
+    // not do. Browser sign-in IS offered now (2.4.0), but only with the
+    // honest limit stated: httpOnly cookies cannot be read by the browser
+    // page, and Arena has no browser path at all.
     expect(readme).not.toMatch(/upload (a )?(file|image)/i)
+    expect(readme).toMatch(/httpOnly/i)
+    expect(readme).toMatch(/browser sign-in is .*not available.*for arena/i)
+    expect(readme).not.toMatch(/sign in with your browser and we (will )?read (the|your) cookie/i)
   })
 
   test("Arena is described as single-account behind a flag", () => {

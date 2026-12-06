@@ -33,13 +33,24 @@ describe("invariant: no browser automation or DOM scraping", () => {
     }
   })
 
-  test("the loopback callback is the only browser-adjacent code, and it is a listener", () => {
+  test("the loopback servers are listeners only, and the opener only opens", () => {
+    const capture = read("src/auth/capture-server.mjs")
     const callback = read("src/auth/callback-server.mjs")
-    // It listens for a redirect; it never opens a page. node:http, not
-    // Bun.serve, so the file also runs under node for the tests.
-    expect(callback).toContain("createServer")
-    expect(callback).not.toContain("exec")
-    expect(callback).not.toContain("open(")
+    const browser = read("src/auth/browser.mjs")
+    // The listeners receive a redirect or a capture; they never open a
+    // page. node:http, not Bun.serve, so the files also run under node.
+    expect(capture).toContain("createServer")
+    expect(capture).not.toContain("execFile")
+    expect(capture).not.toContain("open(")
+    // The callback listener is a thin face over the shared server.
+    expect(callback).toContain("startCaptureServer")
+    expect(callback).not.toContain("execFile")
+    // The opener hands a URL to the OS and returns: execFile with an argv
+    // array, detached, no shell — never automation, never a driver.
+    expect(browser).toContain("execFile")
+    expect(browser).toContain("detached: true")
+    expect(browser).not.toContain("shell: true")
+    expect(browser).not.toContain("document.")
   })
 })
 

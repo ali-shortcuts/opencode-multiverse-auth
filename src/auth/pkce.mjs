@@ -2,10 +2,10 @@
 //
 // PKCE (RFC 7636) plus the state/nonce plumbing a browser sign-in needs.
 //
-// This is built and tested now so that the day either service publishes a
-// sanctioned connect flow, the plugin has the correct, reviewed primitives
-// instead of a home-grown approximation. It is not wired into a sign-in today
-// because neither Infinall nor Arena offers one — see the note at the bottom.
+// This is built and tested now, and wired into the browser-oauth strategy
+// (src/auth/strategies/browser-oauth.mjs) as a feature-detected path: it
+// activates only for a provider that declares an authorize/token flow.
+// Neither Infinall nor Arena offers one today — see the note at the bottom.
 //
 // Everything here is deliberately boring: S256 only, no "plain", constant-time
 // comparison for state, and a verifier that never leaves the process.
@@ -130,13 +130,14 @@ export function start() {
 }
 
 // ---------------------------------------------------------------------------
-// Why this is not wired up
+// Why this is wired up only as a feature-detected strategy
 //
 // A browser sign-in needs three things from the service: a sanctioned client
 // registration, a redirect URI it will accept, and a token endpoint that
-// returns a refreshable session. Neither lane publishes them today. Building a
-// callback server against an undocumented endpoint would mean asking users to
-// hand over a full browser session, which is a worse security posture than the
-// cookie paste this plugin already supports. So the primitives are correct and
-// tested, and the flow stays unshipped until a service offers a connect path.
+// returns a refreshable session. Neither lane publishes them today, so the
+// browser-oauth strategy (src/auth/strategies/browser-oauth.mjs) returns
+// false for both and the chain moves on to browser-capture and manual
+// paste. The primitives are correct and tested, and the flow activates the
+// day a service offers a connect path — it is never faked for a provider
+// that has not declared the endpoints.
 // ---------------------------------------------------------------------------

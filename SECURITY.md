@@ -94,33 +94,54 @@ hit/miss, breaker state, stream completion and contract name. It can never
 record a prompt, an answer, tool arguments, a credential, an email, a query
 string or a file path — the allowlist drops every other field.
 
-## The local callback listener
+## The local capture server
 
-`src/auth/callback-server.mjs` is built but **not wired into a sign-in** (see
-below). Its properties, all tested:
+Browser sign-in (2.4.0) runs through one shared loopback server
+(`src/auth/capture-server.mjs`), used by both the OAuth callback and the
+bookmarklet capture. Its properties, all tested:
 
 | Property | Why |
 | --- | --- |
-| binds `127.0.0.1` only | binding `0.0.0.0` would expose the callback to the LAN |
+| binds `127.0.0.1` only | binding `0.0.0.0` would expose the capture to the LAN |
 | single use | a second request cannot replay a completed sign-in |
 | unchanged on a stray request | a random tab hitting the port does not consume the attempt |
 | refuses a non-loopback `Host` | blocks DNS rebinding, where a remote name points at 127.0.0.1 |
 | `state` checked in constant time | a forged or stale callback cannot be exchanged |
+| single-use random state per attempt | a captured URL cannot be replayed for another sign-in |
+| per-request size limit (64 KiB) | a huge body cannot exhaust the process |
 | response has no script, `x-frame-options: DENY`, `no-store` | nothing to run, nothing to embed, nothing cached |
 | times out and closes the port | a forgotten attempt does not linger |
+| always closed in a `finally` | cancel, timeout and error all release the port |
+| never echoes the credential | the helper/callback pages never contain the captured value, and no log line does either |
 
-## Why there is no browser sign-in yet
+The server serves only three routes: the helper page, the capture POST,
+and the OAuth callback GET. It never proxies a request to another origin
+and never forwards a credential header across origins.
 
-Both lanes currently start from a pasted cookie or `email:password`. PKCE and the
-callback listener are implemented and tested, but **neither service publishes a
-sanctioned connect flow** — no client registration, no accepted redirect URI, no
-documented token endpoint.
+## Browser sign-in and its honest limit
 
-Improvising one would mean asking the user to hand over a full browser session
-to an unregistered client. That is a worse posture than the cookie paste the
-plugin already supports, and it is not a decision a plugin should make on a
-user's behalf. The primitives exist so that the day either service offers a
-connect path, the implementation is correct rather than improvised.
+Browser sign-in uses your own browser session through that local loopback
+server — no automation, no scraping, no CAPTCHA solving, no reading of the
+browser's cookie store. The plugin never drives your browser; it only
+waits for the credential you choose to hand it, and a challenge page
+always fails closed (the attempt stops, nothing is retried with the
+credential).
+
+The limit is stated in the README and enforced by the code: if the
+session cookie is `httpOnly`, browser JavaScript cannot read it, and the
+plugin does not pretend otherwise. The strategy chain is OAuth/PKCE first
+(if the provider publishes an authorize/token flow), then a
+browser-readable token endpoint (Infinall's `POST /auth/refresh`, read
+from a page on the provider's own origin by a bookmarklet), and finally a
+precise instruction back to manual paste. Arena has neither an OAuth flow
+nor a mint endpoint, so its browser path is disabled and the plugin routes
+you to paste or email login.
+
+A browser-captured credential is stored in the vault's `captured`
+namespace (schema v2 — existing v1 stores migrate on next write, no
+re-authentication), keyed by provider, and is a short-lived access token,
+not the httpOnly refresh cookie: it cannot be rotated the way a pasted
+cookie can, and the docs say so.
 
 ## Reporting
 

@@ -50,8 +50,14 @@ describe("infinall provider", () => {
 
   test("offers the refresh_token paste method", async () => {
     const hooks = await InfinallAuthPlugin({}, {})
-    expect(hooks.auth.methods).toHaveLength(1)
-    expect(hooks.auth.methods[0].label).toContain("refresh_token")
+    // Two methods now: the browser sign-in first (the default), the paste
+    // method second (the fallback). The paste method is unchanged.
+    expect(hooks.auth.methods).toHaveLength(2)
+    expect(hooks.auth.methods[0].type).toBe("oauth")
+    expect(hooks.auth.methods[0].label).toContain("browser")
+    expect(typeof hooks.auth.methods[0].authorize).toBe("function")
+    expect(hooks.auth.methods[1].label).toContain("refresh_token")
+    expect(hooks.auth.methods[1].authorize).toBeUndefined()
   })
 
   test("credentialOf accepts every paste format users send", () => {
