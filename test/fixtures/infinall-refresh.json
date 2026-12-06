@@ -1,0 +1,7 @@
+{
+  "contract": "infinall/refresh",
+  "access_token": "fake-access-token",
+  "refresh_token": "fake-rotated-refresh-token",
+  "expires_in": 3600,
+  "note": "refresh rotates the cookie: the new refresh_token replaces the pasted one"
+}

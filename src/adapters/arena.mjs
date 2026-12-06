@@ -49,6 +49,7 @@ import { uuid7, randomId } from "../core/uuid7.mjs"
 import { countNonTextParts } from "./infinall.mjs"
 import { resolveCredential } from "../core/vault.mjs"
 import { classify, asRateLimit } from "../core/quota.mjs"
+import { fetchWithRedirects } from "../core/http.mjs"
 
 const RECAPTCHA_TTL_MS = 110_000
 const CONVERSATION_LIMIT = 100
@@ -455,7 +456,7 @@ export const arenaAdapter = {
       if (base) {
         // The Supabase host is a different origin than apiBase, so this call
         // goes through plain fetch (the raw transport is bound to arena.ai).
-        const grant = await fetch(`${base.replace(/\/+$/, "")}/token?grant_type=refresh_token`, {
+        const grant = await fetchWithRedirects(fetch, `${base.replace(/\/+$/, "")}/token?grant_type=refresh_token`, {
           method: "POST",
           headers: {
             accept: "application/json",
@@ -464,8 +465,7 @@ export const arenaAdapter = {
             authorization: `Bearer ${anonKey}`,
             "user-agent": account.userAgent
           },
-          body: JSON.stringify({ refresh_token: refreshToken }),
-          redirect: "error"
+          body: JSON.stringify({ refresh_token: refreshToken })
         }).catch(() => null)
         if (grant?.ok) {
           const session = parseJsonSafe(await grant.text().catch(() => ""))
@@ -759,11 +759,11 @@ export const arenaAdapter = {
     rememberConversation(conversations, hashes, conversationId)
     account.state.set("conversations", conversations)
 
-    return this.streamTurn(response.body, requested || modelId)
+    return this.streamTurn(response.body, requested || modelId, ctx.signal)
   },
 
   // Streams a0/ag lines straight through as OpenAI chunks.
-  async streamTurn(upstream, model) {
+  async streamTurn(upstream, model, signal) {
     let failure = ""
     const encoder = new TextEncoder()
 
@@ -775,7 +775,11 @@ export const arenaAdapter = {
     let verdict = null
     let quotaHit = null
     let preFailure = ""
-    for await (const line of sseLines(upstream)) {
+    // The verdict phase collects every event until the first 160 chars of
+    // text. A stream of endless reasoning/media before any text would grow
+    // this list without bound, so it is capped and fails closed.
+    const MAX_PRE_EVENTS = 1000
+    for await (const line of sseLines(upstream, { signal })) {
       const events = parseArenaLine(line)
       const list = Array.isArray(events) ? events : [events]
       for (const event of list) {
@@ -784,6 +788,10 @@ export const arenaAdapter = {
           break
         }
         if (event.kind !== "text") {
+          if (pre.length >= MAX_PRE_EVENTS) {
+            preFailure = "Arena stream produced too many events before the first text"
+            break
+          }
           pre.push(event)
           continue
         }
@@ -862,7 +870,7 @@ export const arenaAdapter = {
         if (preFailure) failure = preFailure
 
         try {
-          for await (const line of sseLines(upstream)) {
+          for await (const line of sseLines(upstream, { signal })) {
             const events = parseArenaLine(line)
             for (const event of Array.isArray(events) ? events : [events]) emit(event)
           }

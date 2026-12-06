@@ -1,3 +1,4 @@
+// @ts-check
 // src/core/tools.mjs — the honest JSON tool convention.
 //
 // Neither web-chat lane speaks OpenAI tool_calls natively (Infinall renders
@@ -7,34 +8,67 @@
 // and the bridge parses it back into standard tool_calls.
 
 import { parseJsonSafe } from "./session.mjs"
+import { randomId } from "./uuid7.mjs"
 
+/**
+ * One tool as the request declares it (the OpenAI shape).
+ *
+ * @typedef {Object} ToolDefinition
+ * @property {string} [type]
+ * @property {{ name?: string, description?: string, parameters?: Object }} [function]
+ */
+
+/**
+ * The `tool_choice` value a request can carry.
+ *
+ * @typedef {string | { type?: string, function?: { name?: string } }} ToolChoice
+ */
+
+// Tool-call validation limits. The model is untrusted input here: a turn
+// that could carry an unbounded number of calls, or one call with a
+// megabyte of arguments, must be cut down before it becomes tool_calls.
+export const TOOL_LIMITS = {
+  maxCallsPerTurn: 16,
+  maxArgumentsBytes: 64 * 1024 // 64 KiB of JSON per call
+}
+
+/** @param {unknown} value @returns {string} */
 function scalar(value) {
   if (value == null) return "any"
   if (Array.isArray(value)) return value.map(scalar).join(" | ")
   return String(value)
 }
 
+/** @param {unknown} schema @returns {string} */
 function signatureOf(schema) {
-  const properties = schema?.properties
+  const record = /** @type {Record<string, unknown>} */ (schema && typeof schema === "object" ? schema : {})
+  const properties = record.properties
   if (!properties || typeof properties !== "object") return "{}"
   const required = new Set(
-    Array.isArray(schema.required) ? schema.required : []
+    Array.isArray(record.required) ? record.required : []
   )
-  return `{ ${Object.entries(properties)
+  return `{ ${Object.entries(/** @type {Record<string, unknown>} */ (properties))
     .map(([name, spec]) => {
-      const type = scalar(spec?.type)
+      const specRecord = /** @type {Record<string, unknown>} */ (spec && typeof spec === "object" ? spec : {})
+      const type = scalar(specRecord.type)
       const requiredMark = required.has(name) ? "" : "?"
-      const description = spec?.description ? ` — ${spec.description}` : ""
+      const description = specRecord.description ? ` — ${specRecord.description}` : ""
       return `${name}${requiredMark}: ${type}${description}`
     })
     .join(", ")} }`
 }
 
+/**
+ * @param {ToolDefinition[]} tools
+ * @param {ToolChoice} [toolChoice]
+ * @returns {string}
+ */
 export function renderToolPrompt(tools, toolChoice) {
   const list = Array.isArray(tools) ? tools : []
   if (!list.length) return ""
   if (toolChoice === "none") return ""
 
+  const named = typeof toolChoice === "object" && toolChoice?.type === "function" ? String(toolChoice.function?.name || "").trim() : ""
   const lines = [
     "## Tools",
     "",
@@ -47,11 +81,17 @@ export function renderToolPrompt(tools, toolChoice) {
     "After the caller appends `[Tool result for <name>]:` messages,",
     "continue the task. If no tool is needed, just answer normally.",
     "",
+    ...(toolChoice === "required"
+      ? ["This turn REQUIRES a tool call: you must call a tool, not just answer."]
+      : []),
+    ...(named
+      ? [`This turn must call the tool \`${named}\` and no other tool.`]
+      : []),
     "Available tools:"
   ]
 
   for (const tool of list) {
-    const fn = tool?.function || tool || {}
+    const fn = /** @type {Record<string, unknown>} */ (tool?.function || tool || {})
     const name = String(fn.name || "").trim()
     if (!name) continue
     const description = String(fn.description || "").trim()
@@ -64,25 +104,49 @@ export function renderToolPrompt(tools, toolChoice) {
   return lines.join("\n")
 }
 
+/** @param {unknown} name @returns {string} */
 function canonicalName(name) {
   return String(name || "").trim().toLowerCase().replace(/[\s-]+/g, "_")
 }
 
-// parseToolCalls(text, tools) -> { calls: [{name, arguments, raw}], preamble }
-// Calls are validated against the declared tools; unknown names and
-// non-object arguments are dropped so a chatty model cannot invent tools.
-export function parseToolCalls(text, tools) {
+// parseToolCalls(text, tools, options) -> { calls, preamble, error }
+//
+// The model is untrusted input: every call is validated against the tools
+// the request declared, and the result is bounded. options:
+//   toolChoice: "none" | "auto" | "required" | {type:"function",function:{name}}
+//   maxCalls: cap per turn (default 16); maxArgumentsBytes (default 64 KiB)
+// error is "tool-required" when tool_choice required a call and none was
+// made — the caller should surface that as an error, not a plain reply.
+// "none" accepts no call at all, even a well-formed one.
+/**
+ * @param {string} text
+ * @param {ToolDefinition[]} tools
+ * @param {{ toolChoice?: ToolChoice, maxCalls?: number, maxArgumentsBytes?: number }} [options]
+ * @returns {{ calls: import("./types.mjs").ToolCall[], preamble: string, error: string | undefined }}
+ */
+export function parseToolCalls(
+  text,
+  tools,
+  { toolChoice, maxCalls = TOOL_LIMITS.maxCallsPerTurn, maxArgumentsBytes = TOOL_LIMITS.maxArgumentsBytes } = {}
+) {
   const list = Array.isArray(tools) ? tools : []
   const known = new Map()
   for (const tool of list) {
-    const fn = tool?.function || tool || {}
+    const fn = /** @type {Record<string, unknown>} */ (tool?.function || tool || {})
     const name = String(fn.name || "").trim()
     if (name) known.set(canonicalName(name), name)
   }
 
+  const source = String(text || "")
+  if (toolChoice === "none" || !known.size) {
+    return { calls: [], preamble: source.trim(), error: undefined }
+  }
+
+  const named =
+    typeof toolChoice === "object" && toolChoice?.type === "function" ? canonicalName(toolChoice.function?.name) : ""
+
   const calls = []
   const removals = []
-  const source = String(text || "")
   const candidates = []
 
   // Fenced blocks first: remember the whole fence so it can be cut from the
@@ -93,7 +157,7 @@ export function parseToolCalls(text, tools) {
     const parsed = parseJsonSafe(match[1].trim())
     if (!parsed || typeof parsed !== "object") continue
     if (parsed.status !== "need_tool" && !Array.isArray(parsed.calls)) continue
-    const valid = collectValidCalls(parsed.calls, known)
+    const valid = collectValidCalls(parsed.calls, known, { named, maxArgumentsBytes })
     if (!valid.length) continue
     candidates.push({ start: match.index, end: match.index + match[0].length, valid, raw: match[1].trim() })
   }
@@ -103,9 +167,10 @@ export function parseToolCalls(text, tools) {
     const bare = source.match(/\{\s*"status"\s*:\s*"need_tool"[\s\S]*\}/)
     if (bare) {
       const parsed = parseJsonSafe(bare[0])
-      const valid = parsed ? collectValidCalls(parsed.calls, known) : []
+      const valid = parsed ? collectValidCalls(parsed.calls, known, { named, maxArgumentsBytes }) : []
       if (valid.length) {
-        candidates.push({ start: bare.index, end: bare.index + bare[0].length, valid, raw: bare[0] })
+        const start = bare.index ?? 0
+        candidates.push({ start, end: start + bare[0].length, valid, raw: bare[0] })
       }
     }
   }
@@ -121,7 +186,9 @@ export function parseToolCalls(text, tools) {
     let tail = source.slice(candidates[0].end)
     accepted.push(candidates[0])
     for (const next of candidates.slice(1)) {
-      const between = source.slice(accepted.at(-1).end, next.start)
+      const last = accepted.at(-1)
+      if (!last) break
+      const between = source.slice(last.end, next.start)
       if (between.trim()) break
       accepted.push(next)
       tail = source.slice(next.end)
@@ -134,6 +201,18 @@ export function parseToolCalls(text, tools) {
     }
   }
 
+  // Dedupe exact repeats (same tool, same arguments): emitting the same
+  // call twice would run the tool twice for one model decision.
+  const seen = new Set()
+  const unique = []
+  for (const call of calls) {
+    const key = `${call.name}\0${JSON.stringify(call.arguments ?? {})}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    unique.push(call)
+  }
+  const capped = unique.slice(0, Math.max(0, maxCalls))
+
   let preamble = ""
   let cursor = 0
   for (const [start, end] of removals) {
@@ -142,20 +221,34 @@ export function parseToolCalls(text, tools) {
   }
   preamble += source.slice(cursor)
 
-  return { calls, preamble: preamble.trim() }
+  const error =
+    toolChoice === "required" && capped.length === 0 ? "tool-required" : undefined
+  return { calls: capped, preamble: preamble.trim(), error }
 }
 
-function collectValidCalls(entries, known) {
+/**
+ * @param {unknown} entries
+ * @param {Map<string, string>} known
+ * @param {{ named?: string, maxArgumentsBytes?: number }} [options]
+ * @returns {import("./types.mjs").ToolCall[]}
+ */
+function collectValidCalls(entries, known, { named = "", maxArgumentsBytes = TOOL_LIMITS.maxArgumentsBytes } = {}) {
   const list = Array.isArray(entries) ? entries : []
   const out = []
   for (const call of list) {
-    if (!call || typeof call !== "object" || !known.has(canonicalName(call.name))) continue
+    if (!call || typeof call !== "object") continue
+    const callRecord = /** @type {Record<string, unknown>} */ (call)
+    const canonical = canonicalName(callRecord.name)
+    const declared = known.get(canonical)
+    if (!declared) continue
+    // A named tool_choice admits only that tool.
+    if (named && canonical !== named) continue
 
     // Arguments arrive either as an object or as a JSON string of one — the
     // OpenAI wire format uses the string, so some models emit that even when
     // asked for an object. Dropping the string silently turned a valid tool
     // call into no call at all.
-    let args = call.arguments
+    let args = callRecord.arguments
     if (typeof args === "string") {
       const trimmed = args.trim()
       if (!trimmed) args = {}
@@ -166,19 +259,30 @@ function collectValidCalls(entries, known) {
       }
     }
     if (args != null && typeof args !== "object") continue
+    const argsObject = args && Object.keys(args).length ? args : {}
+    // An argument payload larger than the limit is dropped, not truncated:
+    // a truncated JSON object is a different call than the model wrote.
+    if (JSON.stringify(argsObject).length > maxArgumentsBytes) continue
 
     out.push({
-      name: known.get(canonicalName(call.name)),
-      arguments: args && Object.keys(args).length ? args : {}
+      name: declared,
+      arguments: argsObject
     })
   }
   return out
 }
 
+/**
+ * @param {import("./types.mjs").ToolCall[]} calls
+ * @param {{ idPrefix?: string }} [options]
+ * @returns {Array<{ id: string, type: string, function: { name: string, arguments: string } }>}
+ */
 export function toolCallPayload(calls, { idPrefix = "call_" } = {}) {
   const list = Array.isArray(calls) ? calls : []
-  return list.map((call, index) => ({
-    id: `${idPrefix}${Date.now().toString(36)}${index}`,
+  // randomUUID, not a timestamp: two turns in the same millisecond used to
+  // produce the same id, and a duplicated id lets a host confuse two calls.
+  return list.map((call) => ({
+    id: `${idPrefix}${randomId().replace(/-/g, "")}`,
     type: "function",
     function: {
       name: call.name,

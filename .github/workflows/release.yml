@@ -1,0 +1,78 @@
+# Release: a tag is the release. Tagging a commit (git tag vX.Y.Z) runs
+# the full verification against the packed tarball, attaches an SBOM,
+# and publishes to npm with provenance. No tag, no release — pushing to
+# main never publishes anything.
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write # to attach the tarball + SBOM to the GitHub release
+  id-token: write # OIDC for npm provenance
+  actions: read
+
+jobs:
+  release:
+    name: release ${{ github.ref_name }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      - uses: oven-sh/setup-bun@v2
+
+      # The tag must match the package version, or the release would ship
+      # a version nobody can find in the changelog.
+      - name: tag matches package.json
+        run: |
+          node -e "
+          const p = require('./package.json');
+          const tag = process.env.GITHUB_REF_NAME;
+          if ('v' + p.version !== tag) {
+            console.error('tag ' + tag + ' does not match package version ' + p.version);
+            process.exit(1);
+          }
+          console.log('tag ' + tag + ' matches package.json');
+          "
+
+      - name: test
+        run: bun test
+
+      - name: typecheck
+        run: npm run typecheck
+
+      - name: pack
+        run: npm pack --silent
+
+      - name: doctor smoke test from the tarball
+        run: |
+          set -e
+          TARBALL=$(ls *.tgz | head -1)
+          mkdir -p /tmp/release-consumer && cd /tmp/release-consumer
+          npm init -y > /dev/null
+          npm install "$GITHUB_WORKSPACE/$TARBALL" --silent
+          node node_modules/opencode-multiverse-auth/bin/opencode-multiverse-auth.mjs doctor
+          echo "doctor passes from the published tarball"
+
+      - name: SBOM
+        run: npm sbom --sbom-format cyclonedx --omit dev > sbom.cyclonedx.json
+
+      - name: publish to npm (provenance)
+        run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: attach the tarball and SBOM to the GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            *.tgz
+            sbom.cyclonedx.json
+          generate_release_notes: true

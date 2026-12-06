@@ -1,0 +1,9 @@
+{
+  "contract": "arena/refresh-grant",
+  "access_token": "fake-access-token",
+  "refresh_token": "fake-refresh-token",
+  "expires_in": 3600,
+  "token_type": "bearer",
+  "user": { "id": "fake-user-id", "email": "fake@example.com" },
+  "note": "Supabase /token grant: access + rotated refresh + expires_in"
+}

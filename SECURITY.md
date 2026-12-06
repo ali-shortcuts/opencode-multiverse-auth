@@ -34,6 +34,13 @@ The vault deliberately does **not** store the credential it is keyed by — only
 the hash, so reading the file does not reveal which account is which.
 `vault: false` disables it entirely (a restart then needs a re-paste).
 
+**File permissions are not encryption.** The vault file is `0600` in a
+`0700` directory, which keeps other users on the same machine out — but the
+tokens inside are stored in plaintext. Anyone who can read the file as the
+same user (or as root) can read the tokens. If the machine itself is
+compromised, the vault does not protect the credential; treat the file the
+way you would treat a saved browser session.
+
 ## Credentials in transit
 
 - Every outbound request carries the same-origin guard: a request aimed at any
@@ -41,8 +48,11 @@ the hash, so reading the file does not reveal which account is which.
   error, so the plugin is never an open proxy.
 - HTTPS is required; `http:` is allowed only for loopback, so a local
   development lane works without weakening the rule.
-- `redirect: "error"` — a redirect can never move a request to another host
-  with its headers attached.
+- Redirects are handled manually (`redirect: "manual"` on every hop): only
+  same-origin redirects are followed, at most 3, with no HTTPS-to-HTTP
+  downgrade and loop detection. A redirect can never carry a credential
+  header to another host, because a cross-origin hop is refused before it
+  is made.
 - The Supabase refresh is the one call to a different origin. It is made with a
   plain `fetch`, carries only the anon key and the refresh token, and is not
   routed through the bridge transport.
@@ -58,6 +68,31 @@ A self-test (`magpie plugin action <lane> self-test`) checks the installation
 offline and prints nothing sensitive, so it is safe to paste into a bug report.
 `magpie plugin action <lane> diagnose` prints the *shape* of a failure
 (status codes, content types) but never a body.
+
+## Challenge pages and CAPTCHAs
+
+The plugin never solves a challenge and never automates a browser. When a
+site answers with a challenge page (Cloudflare, a login wall) instead of the
+API, the request **fails closed**: the transport reports "the endpoint
+answered with a web page" and no credential is sent again. A reCAPTCHA token
+for the Arena lane comes only from the user's own browser, pushed through the
+plugin action or the `recaptchaToken` option — the plugin never mints one.
+
+## Doctor and diagnostics
+
+`npx opencode-multiverse-auth doctor` is a safe pre-flight check: versions,
+entry points, vault permissions, DNS/TLS reachability, stream parsers and
+fallback models. It never prints, reads or rotates a credential, and it
+never sends one — `--auth` only probes whether the auth endpoint demands a
+credential. Paths that contain your username are masked unless `--verbose`
+is given.
+
+Structured diagnostics are **opt-in and disabled by default** (pass
+`diagnostics: true` to the plugin). The sink records only provider,
+operation, a random request id, status class, duration, retry count, cache
+hit/miss, breaker state, stream completion and contract name. It can never
+record a prompt, an answer, tool arguments, a credential, an email, a query
+string or a file path — the allowlist drops every other field.
 
 ## The local callback listener
 
@@ -94,3 +129,15 @@ Open an issue at
 the self-test and a redacted log. Do not paste a credential, a cookie, or a
 session value into an issue — if you think one is required to explain a bug, it
 is not, and the maintainers will ask for the shape instead.
+
+**A lane stopped working after a site change?** Use the *protocol break*
+template: include the doctor output, the name of the failing contract (the
+test suite names it), and the redacted error. Never include a raw upstream
+response — describe the shape that changed instead (for example: "the
+model-catalogue reply now wraps the list in `data.models`").
+
+**A security problem?** Do not file it publicly. Use GitHub's private
+vulnerability reporting on the repository (Security → Report a
+vulnerability). If that is unavailable, open an issue titled
+`security: <short description>` with no details and no credential, and a
+maintainer will contact you for the details privately.

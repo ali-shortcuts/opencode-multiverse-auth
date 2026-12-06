@@ -19,7 +19,9 @@ const SECRETS = {
   "arena chunked cookie": "arena-auth-prod-v1.0=chunkvalue123456",
   "generic session pair": "session=abcdefghijklmnop",
   "openai-style key": "sk-abcdefgh12345678",
-  "arena key": "arena_AbCdEf12345"
+  "arena key": "arena_AbCdEf12345",
+  "email:password paste": "you@example.com:SecretPass123456",
+  "url with userinfo": "https://user:SecretPass123456@arena.ai/chat"
 }
 
 describe("redaction: every secret shape", () => {
@@ -35,6 +37,24 @@ describe("redaction: every secret shape", () => {
     const out = redact('Cookie: arena-auth-prod-v1=SECRETVALUE; Path=/; HttpOnly')
     expect(out).not.toContain("SECRETVALUE")
     expect(out).toContain("Path=/")
+  })
+
+  test("an email:password pair is fully redacted, email included", () => {
+    const out = redact("sign-in failed for you@example.com:SecretPass123456")
+    expect(out).not.toContain("you@example.com")
+    expect(out).not.toContain("SecretPass123456")
+    expect(out).toContain("redacted")
+  })
+
+  test("a URL keeps its host but loses its userinfo", () => {
+    const out = redact("fetch failed for https://user:SecretPass123456@arena.ai/chat")
+    expect(out).not.toContain("user:SecretPass123456")
+    expect(out).toContain("arena.ai/chat")
+  })
+
+  test("a bare host:port is not mistaken for a credential", () => {
+    const line = "listening on http://127.0.0.1:8790/__health"
+    expect(redact(line)).toBe(line)
   })
 
   test("two secrets on one line are both caught", () => {

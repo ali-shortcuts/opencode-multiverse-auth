@@ -3,6 +3,8 @@
 // Discovers an unknown OpenAI-compatible contract once per account,
 // then caches the answer. Costs at most four small GETs, one time.
 
+import { fetchWithRedirects } from "./http.mjs"
+
 const AUTH_SCHEMES = ["bearer", "x-api-key"]
 const BASE_CANDIDATES = ["", "/v1", "/api/v1", "/openai/v1"]
 const MODEL_PATHS = ["/models", "/v1/models", "/model/list"]
@@ -15,8 +17,8 @@ async function tryOnce(url, token, scheme, timeoutMs) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
-    const response = await fetch(url, {
-      method: "GET", headers, redirect: "error", signal: controller.signal
+    const response = await fetchWithRedirects(fetch, url, {
+      method: "GET", headers, signal: controller.signal
     })
     const type = response.headers.get("content-type") || ""
     if (!response.ok) return { ok: false, status: response.status }

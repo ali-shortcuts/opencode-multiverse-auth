@@ -1,0 +1,30 @@
+# CodeQL: static analysis for JavaScript, on pushes, pull requests and a
+# weekly schedule. The plugin talks to private APIs with pasted
+# credentials, so a taint or injection finding here is worth reading.
+name: codeql
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "0 5 * * 1"
+
+permissions:
+  contents: read
+  security-events: write
+  actions: read
+
+jobs:
+  analyze:
+    name: analyze
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: javascript
+
+      - uses: github/codeql-action/analyze@v3

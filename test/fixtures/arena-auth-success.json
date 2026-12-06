@@ -1,0 +1,6 @@
+{
+  "contract": "arena/auth-success",
+  "success": true,
+  "user": { "id": "fake-user-id", "email": "fake@example.com", "emailConfirmed": true },
+  "note": "sign-in/email returns success + a user; the session arrives as Set-Cookie, not in this body"
+}

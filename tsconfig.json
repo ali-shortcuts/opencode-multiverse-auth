@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    // JSDoc type checking for the JavaScript source, without a rewrite:
+    // files opt in with `// @ts-check` at the top. A file without it is
+    // parsed (so a syntax error still fails the check) but not type-checked.
+    "allowJs": true,
+    "checkJs": false,
+    "noEmit": true,
+    "strict": true,
+    "noImplicitAny": true,
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "target": "ES2022",
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true
+  },
+  "include": ["src/**/*.mjs", "bin/**/*.mjs", "opencode.mjs", "opencode2.mjs", "index.mjs", "examples/**/*.mjs", "test/**/*.mjs"],
+  "exclude": ["node_modules"]
+}

@@ -214,7 +214,9 @@ magpie plugin options arena '{ "supabaseAnonKey": "…", "recaptchaToken": "…"
 - The bridge fetch serves **one origin only**: a chat request aimed at any
   other origin is refused with a structured error — no open proxy.
 - Every outbound request passes the same-origin guard, HTTPS enforcement
-  (loopback exempt) and `redirect: "error"`.
+  (loopback exempt) and a manual redirect policy: same-origin only, at most
+  3 hops, no HTTPS-to-HTTP downgrade, loop detection, and no credential
+  header ever forwarded to another origin.
 - Cookies never travel on magpie-facing requests; they live per account in
   the plugin's process state.
 - Log lines run through `redact()` — refresh cookies, `base64-…` sessions,
@@ -249,7 +251,7 @@ restart than keep a second copy of it on disk.
 
 ```bash
 bun install        # dev only; the plugin has no runtime dependencies
-bun test           # 357 tests across 25 files
+bun test           # 471 tests across 34 files
 ```
 
 ### Trying it without an account
@@ -336,6 +338,58 @@ Offline checks of the installation (entry-point shapes, `package.json` wiring,
 zero dependencies, parser fixtures, build identity) rather than the service.
 A failure there means the package is wired wrong — a different problem from a
 lane being down, and otherwise very hard to tell apart from a chat log.
+
+### Doctor
+
+A safe pre-flight check, runnable without an account and without a credential:
+
+```bash
+npx opencode-multiverse-auth doctor            # human-readable
+npx opencode-multiverse-auth doctor --json     # machine-readable report
+npx opencode-multiverse-auth doctor --vault    # the vault path + permissions
+npx opencode-multiverse-auth doctor --auth     # also probe the auth endpoint
+```
+
+It checks that the package and runtime versions agree, that the 1.x/2.x
+entry points load, that the vault is `0600`, that both upstreams resolve
+and answer over TLS, and that the stream parsers agree with their samples.
+It never prints, reads or rotates a credential, and it never sends one —
+`--auth` only reports whether the auth endpoint demands one. Paths that
+contain your username are masked unless `--verbose` is given. Exit code 0
+when every check passes, 1 when any check fails.
+
+### Diagnostics (opt-in)
+
+Structured diagnostics are **disabled by default**. Pass
+`diagnostics: true` to the plugin (or your own sink) and it records only
+provider, operation, a random request id, status class, duration, retry
+count, cache hit/miss, breaker state, stream completion and contract name.
+Prompts, answers, tool arguments, credentials, emails, query strings and
+file paths are dropped by the allowlist and can never reach the sink.
+
+### What is verified
+
+| Feature | Infinall | Arena |
+| --- | --- | --- |
+| Attachments | no (`attachment: false`) — parts are counted and dropped, never lost silently | no (`attachment: false`) |
+| Reasoning | no reasoning channel in the stream | `ag:` reasoning deltas are parsed and forwarded |
+| Citations | no citation channel | `ac:` citations parsed, capped at 64 per turn |
+| Tool calls | text bridge, max 16 calls/turn, 64 KiB of arguments per call, `tool_choice` none/auto/required/named | text bridge (simulation), same limits |
+| Images | no image input or output | image/media payloads (`a2:`/`ak:`) are parsed; oversized payloads (> 256 KiB) are ignored |
+
+Anything not in this table is not verified — do not assume it works. Both
+lanes are private web APIs, not official ones: they can break without
+notice, and "last verified" is only ever updated by a maintainer run
+against the live service, never by a fixture test.
+
+### Reporting a protocol break
+
+If a lane stops working after a site change, open an issue with the
+*protocol break* template: the doctor output, the name of the failing
+contract (the test suite names it), and the redacted error. Never paste a
+credential, a cookie, a session value, or a raw upstream response —
+describe the shape that changed instead. See [CONTRIBUTING.md](CONTRIBUTING.md)
+and [SECURITY.md](SECURITY.md).
 
 ## Known limitations
 

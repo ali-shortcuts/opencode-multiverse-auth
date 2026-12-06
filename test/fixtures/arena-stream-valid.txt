@@ -1,0 +1,5 @@
+a0:"Hello"
+a0:" world"
+ag:"thinking it over"
+ac:[{"url":"https://example.com/a","title":"A"}]
+ad:{"finishReason":"stop"}

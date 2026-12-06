@@ -86,15 +86,25 @@ describe("quota: reset time", () => {
   test("a clock time later today", () => {
     const at = resetFrom("resets at 14:30", { now })
     const d = new Date(at)
-    expect(d.getUTCHours()).toBe(14)
-    expect(d.getUTCMinutes()).toBe(30)
+    // "resets at 14:30" is a wall-clock time in the user's own timezone, so
+    // the assertion must read it back in local time: asserting UTC hours
+    // only holds when the runner's TZ is UTC and fails everywhere else
+    // (the +0430 runner saw 10:00 UTC for a 14:30 local reset).
+    expect(d.getHours()).toBe(14)
+    expect(d.getMinutes()).toBe(30)
     expect(at).toBeGreaterThan(now)
   })
 
   test("a clock time already past belongs to tomorrow", () => {
     const at = resetFrom("resets at 09:00", { now })
+    const d = new Date(at)
+    // Same wall-clock rule as above: 09:00 is already past at 10:00, so the
+    // reset is tomorrow's 09:00 local time — between 0 and 24 h away. The
+    // old "> 20 h" bound only held in UTC (in +0430 it is 18.5 h).
     expect(at).toBeGreaterThan(now)
-    expect(at - now).toBeGreaterThan(20 * 3_600_000)
+    expect(d.getHours()).toBe(9)
+    expect(d.getMinutes()).toBe(0)
+    expect(at - now).toBeLessThanOrEqual(24 * 3_600_000)
   })
 
   test("tomorrow", () => {
