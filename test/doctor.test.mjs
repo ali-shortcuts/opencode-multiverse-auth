@@ -150,6 +150,10 @@ describe("doctor: failure modes are honest", () => {
   })
 
   test("a vault with loose permissions fails the vault check", async () => {
+    // Unix permission bits have no meaning on Windows: the doctor
+    // deliberately treats any mode as OK there (src/doctor.mjs), so this
+    // check cannot fail on win32. Same guard as vault.test.mjs.
+    if (process.platform === "win32") return
     const report = await runDoctor({
       fetchImpl: stubFetch({ default: 200 }),
       dnsLookup: stubDns,
