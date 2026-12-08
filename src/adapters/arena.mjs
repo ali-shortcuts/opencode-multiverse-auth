@@ -294,6 +294,18 @@ export const arenaAdapter = {
 
   // A placeholder that resolves to the account's first chat model at
   // request time; real ids come from the live catalogue.
+  //
+  // The 18 real entries are the chat-arena models from the Bridge's saved
+  // catalogue (lmarena-bridge models.json, snapshot 2026-12-02): the 8
+  // ranked chat models (chat rank 2–139) plus the 10 unranked chat-section
+  // models (rank null / vision-document-only, all text-capable). The other
+  // ~99 entries in that snapshot are image/video/search specialists with
+  // no chat presence and are deliberately NOT here — a chat completion
+  // against them can only fail. Keys are the model UUIDs (what the site
+  // routes by); `name` is the display name and `alias` the publicName, so
+  // a request by either resolves. This is a safety net only: the live
+  // catalogue (fixed parser) refreshes it, and models added after the
+  // snapshot date are NOT in this list.
   fallbackModels: {
     "arena-direct": {
       id: "arena-direct",
@@ -301,6 +313,168 @@ export const arenaAdapter = {
       limit: { context: 256_000, output: 16_000 },
       tool_call: false,
       reasoning: false,
+      attachment: false
+    },
+    "01a141d8-c8f9-710a-bdf4-983605ae330c": {
+      id: "01a141d8-c8f9-710a-bdf4-983605ae330c",
+      name: "gemini-4-argon-high",
+      alias: "gemini-4-argon-high",
+      limit: { context: 256_000, output: 16_000 },
+      tool_call: false,
+      reasoning: true,
+      attachment: false
+    },
+    "01a0681c-b561-76b6-b338-a44ff0cff460": {
+      id: "01a0681c-b561-76b6-b338-a44ff0cff460",
+      name: "gemini-3.8-flash-high",
+      alias: "gemini-3.8-flash-high",
+      limit: { context: 256_000, output: 16_000 },
+      tool_call: false,
+      reasoning: true,
+      attachment: false
+    },
+    "01a0dc86-c4b7-7c3e-812f-891aba9574d1": {
+      id: "01a0dc86-c4b7-7c3e-812f-891aba9574d1",
+      name: "mimo-v2.6-pro",
+      alias: "mimo-v2.6-pro",
+      limit: { context: 256_000, output: 16_000 },
+      tool_call: false,
+      reasoning: false,
+      attachment: false
+    },
+    "01a03a3b-64e3-790c-bdba-bd0e1c04b0f5": {
+      id: "01a03a3b-64e3-790c-bdba-bd0e1c04b0f5",
+      name: "glm-5.3-flash",
+      alias: "anonymous-0825",
+      limit: { context: 256_000, output: 16_000 },
+      tool_call: false,
+      reasoning: false,
+      attachment: false
+    },
+    "01a0c5d1-9000-71c6-9c2c-b1b958c71006": {
+      id: "01a0c5d1-9000-71c6-9c2c-b1b958c71006",
+      name: "mimo-v2.6-flash",
+      alias: "mimo-v2.6-flash",
+      limit: { context: 256_000, output: 16_000 },
+      tool_call: false,
+      reasoning: false,
+      attachment: false
+    },
+    "01a0ca93-91d0-7bb4-843e-02dc64ca64f6": {
+      id: "01a0ca93-91d0-7bb4-843e-02dc64ca64f6",
+      name: "gpt-6-luna-max",
+      alias: "gpt-6-luna-max",
+      limit: { context: 256_000, output: 16_000 },
+      tool_call: false,
+      reasoning: false,
+      attachment: false
+    },
+    "01a01326-36b7-7b0d-8af1-ccba21cf001f": {
+      id: "01a01326-36b7-7b0d-8af1-ccba21cf001f",
+      name: "qwen3.8-27b",
+      alias: "qwen3.8-27b",
+      limit: { context: 256_000, output: 16_000 },
+      tool_call: false,
+      reasoning: false,
+      attachment: false
+    },
+    "01a117ba-842b-76c6-bffb-9ca7bc4a6e45": {
+      id: "01a117ba-842b-76c6-bffb-9ca7bc4a6e45",
+      name: "claude-haiku-5.5-high",
+      alias: "claude-haiku-5.5-high",
+      limit: { context: 256_000, output: 16_000 },
+      tool_call: false,
+      reasoning: true,
+      attachment: false
+    },
+    "01a0e982-1984-7919-9dec-0fef46824d29": {
+      id: "01a0e982-1984-7919-9dec-0fef46824d29",
+      name: "claude-sonnet-5-5-high",
+      alias: "claude-sonnet-5-5-high",
+      limit: { context: 256_000, output: 16_000 },
+      tool_call: false,
+      reasoning: true,
+      attachment: false
+    },
+    "01a14c4a-9269-761f-843d-f047a26d1d6c": {
+      id: "01a14c4a-9269-761f-843d-f047a26d1d6c",
+      name: "deepseek-v4.1-flash-high",
+      alias: "deepseek-v4.1-flash-high",
+      limit: { context: 256_000, output: 16_000 },
+      tool_call: false,
+      reasoning: true,
+      attachment: false
+    },
+    "01a14ae7-0d76-74af-80ac-33cf2b2322aa": {
+      id: "01a14ae7-0d76-74af-80ac-33cf2b2322aa",
+      name: "deepseek-v4.1-flash-max",
+      alias: "deepseek-v4.1-flash-max",
+      limit: { context: 256_000, output: 16_000 },
+      tool_call: false,
+      reasoning: false,
+      attachment: false
+    },
+    "01a17964-d631-70ad-99d5-54f60ed1b6cd": {
+      id: "01a17964-d631-70ad-99d5-54f60ed1b6cd",
+      name: "gpt-6.1-terra-low",
+      alias: "gpt-6.1-terra-low",
+      limit: { context: 256_000, output: 16_000 },
+      tool_call: false,
+      reasoning: true,
+      attachment: false
+    },
+    "019ff69d-0234-7d00-a218-8fefcc9b7a9d": {
+      id: "019ff69d-0234-7d00-a218-8fefcc9b7a9d",
+      name: "grok-4.6-medium",
+      alias: "grok-4.6",
+      limit: { context: 256_000, output: 16_000 },
+      tool_call: false,
+      reasoning: true,
+      attachment: false
+    },
+    "019f722d-f655-7a00-8eb3-24d9be72a104": {
+      id: "019f722d-f655-7a00-8eb3-24d9be72a104",
+      name: "inkling-medium",
+      alias: "inkling-medium",
+      limit: { context: 256_000, output: 16_000 },
+      tool_call: false,
+      reasoning: true,
+      attachment: false
+    },
+    "019f7cb6-9dc5-70ef-aadb-e1287c3384e3": {
+      id: "019f7cb6-9dc5-70ef-aadb-e1287c3384e3",
+      name: "kimi-k3",
+      alias: "kimi-k3",
+      limit: { context: 256_000, output: 16_000 },
+      tool_call: false,
+      reasoning: false,
+      attachment: false
+    },
+    "019b24bb-5caf-71c3-b854-37d0c7086f21": {
+      id: "019b24bb-5caf-71c3-b854-37d0c7086f21",
+      name: "Max",
+      alias: "Max",
+      limit: { context: 256_000, output: 16_000 },
+      tool_call: false,
+      reasoning: false,
+      attachment: false
+    },
+    "01a1c1ad-c7fd-71bb-ae40-b95422e61018": {
+      id: "01a1c1ad-c7fd-71bb-ae40-b95422e61018",
+      name: "muse-ember-max",
+      alias: "muse-ember-max",
+      limit: { context: 256_000, output: 16_000 },
+      tool_call: false,
+      reasoning: false,
+      attachment: false
+    },
+    "01a063c1-adb1-73e2-9c02-10b6e7cfb1eb": {
+      id: "01a063c1-adb1-73e2-9c02-10b6e7cfb1eb",
+      name: "muse-spark-1.3-xhigh",
+      alias: "muse-spark-1.3-xhigh",
+      limit: { context: 256_000, output: 16_000 },
+      tool_call: false,
+      reasoning: true,
       attachment: false
     }
   },
@@ -711,33 +885,34 @@ export const arenaAdapter = {
   // --- models -------------------------------------------------------------
 
   mapModels(payload, defaults) {
-    const list = Array.isArray(payload)
-      ? payload
-      : Array.isArray(payload?.models)
-        ? payload.models
-        : Array.isArray(payload?.data)
-          ? payload.data
-          : []
-    // Entries whose chat rank sits at the sentinel (Number.MAX_SAFE_INTEGER)
-    // are image / video / search specialists, not chat models — a chat
-    // completion against them can only fail, so they stay out of the map.
+    // The wire shape is a top-level ARRAY OF SECTIONS, not a flat model
+    // list: [{arena: "text", models: [...], complete: true}, ...] — the
+    // shape the Bridge's _refresh_public_model_catalog reads
+    // (lmarena-bridge src/main.py) and its test pins
+    // (tests/test_public_model_catalog.py). A section's `arena` is the
+    // leaderboard section ("text", "vision", "document", "code",
+    // "text-to-image", "search", "text-to-video", ...); the chat arena is
+    // the text/vision/document group. The old code treated the top-level
+    // array as models, so every section (no id/uuid) was skipped and the
+    // map came back empty — which is why Magpie showed only the
+    // arena-direct fallback.
+    const CHAT_ARENAS = new Set(["text", "vision", "document"])
     const CHAT_SENTINEL = 900_000_000_000_000
     const models = {}
-    for (const entry of list) {
-      if (!entry || typeof entry !== "object") continue
-      if (entry.userSelectable === false) continue
+
+    const addEntry = (entry) => {
+      if (!entry || typeof entry !== "object") return
+      if (entry.userSelectable === false) return
       const id = String(entry.id || entry.uuid || "").trim()
       const name = String(entry.displayName || entry.publicName || id).trim()
-      if (!id || !name) continue
+      if (!id || !name) return
+      if (models[id]) return // first occurrence wins (one model, many sections)
       // The name a user sees on the site ("claude-opus-5-5") is `publicName`,
       // which differs from both the display name and the UUID. It is kept as
       // an alias so a model id copied from the site — or from this plugin's
       // own fallback list — resolves instead of failing with "not in the
       // catalogue yet".
       const alias = String(entry.publicName || "").trim()
-      const chatRank = Number(entry.rankByModality?.chat)
-      if (Number.isFinite(chatRank) && chatRank > CHAT_SENTINEL) continue
-      const caps = entry.capabilities || {}
       models[id] = {
         id,
         name,
@@ -751,6 +926,43 @@ export const arenaAdapter = {
         // claim it once a real upload workflow exists.
         attachment: false
       }
+    }
+
+    const list = Array.isArray(payload)
+      ? payload
+      : Array.isArray(payload?.models)
+        ? payload.models
+        : Array.isArray(payload?.data)
+          ? payload.data
+          : []
+
+    if (list.some((el) => el && typeof el === "object" && Array.isArray(el.models))) {
+      // Sectioned wire shape: flatten the chat sections only. Models that
+      // appear only in image/search/video/webdev sections are specialists,
+      // not chat models — a chat completion against them can only fail.
+      // Incomplete sections (complete === false) are skipped, not fatal:
+      // a partial list is better than none, and the fallback covers the rest.
+      for (const section of list) {
+        if (!section || typeof section !== "object") continue
+        if (!CHAT_ARENAS.has(String(section.arena || ""))) continue
+        if (section.complete === false) continue
+        if (!Array.isArray(section.models)) continue
+        for (const entry of section.models) addEntry(entry)
+      }
+      return models
+    }
+
+    // Flat shape (the Bridge's merged/saved form and the existing
+    // fixtures): entries carry rankByModality. Entries whose chat rank
+    // sits at the sentinel (Number.MAX_SAFE_INTEGER) are image / video /
+    // search specialists, not chat models — a chat completion against them
+    // can only fail, so they stay out of the map.
+    for (const entry of list) {
+      if (!entry || typeof entry !== "object") continue
+      if (entry.userSelectable === false) continue
+      const chatRank = Number(entry.rankByModality?.chat)
+      if (Number.isFinite(chatRank) && chatRank > CHAT_SENTINEL) continue
+      addEntry(entry)
     }
     return models
   },
@@ -787,6 +999,27 @@ export const arenaAdapter = {
       catalogue[requested]?.id ||
       catalogueByName[String(requested).toLowerCase()]?.id ||
       ""
+    if (!modelId) {
+      // The live catalogue may be empty (the prefetch failed or never
+      // ran); the fallback list still names real models, so resolve
+      // against it by id or by name/alias. The arena-direct placeholder
+      // is excluded here — it is not a real model id and is handled by
+      // the branch below (firstChatModel).
+      const fallback = this.fallbackModels || {}
+      const direct = fallback[requested]
+      if (direct && direct.id && direct.id !== "arena-direct") modelId = direct.id
+      if (!modelId) {
+        const want = String(requested).toLowerCase()
+        const hit = Object.values(fallback).find(
+          (m) =>
+            m && m.id && m.id !== "arena-direct" &&
+            [m.id, m.name, m.alias]
+              .filter(Boolean)
+              .some((k) => String(k).toLowerCase() === want)
+        )
+        if (hit) modelId = hit.id
+      }
+    }
     if (!modelId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requested)) {
       modelId = requested
     }

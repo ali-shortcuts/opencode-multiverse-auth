@@ -96,6 +96,37 @@ All notable changes to this project are documented here, following
   `Date.now()`-based, so two turns in the same millisecond cannot
   collide.
 
+## [2.6.0] - 2026-12-08
+
+### Fixed
+
+- Arena listed only one model (`arena-direct`) in Magpie even though the
+  live catalogue endpoint was configured. Root cause: the catalogue
+  payload is a top-level array of *sections*
+  (`[{arena: "text", models: [...]}, ...]`), but `mapModels` treated it
+  as a flat model list, so every section (no `id`/`uuid`) was skipped and
+  the map came back empty — the prefetch silently fell back to the
+  single-model placeholder. The parser now flattens the chat sections
+  (`text`/`vision`/`document`), skips incomplete sections, dedupes models
+  that appear in several sections, and keeps the flat merged shape (with
+  its chat-rank sentinel) working as before.
+
+### Added
+
+- Arena fallback catalogue expanded from 1 to 19 models: `arena-direct`
+  plus the 18 chat-arena models from the Bridge's saved catalogue
+  (snapshot 2026-12-02) — 8 ranked (gemini-4-argon-high,
+  gemini-3.8-flash-high, mimo-v2.6-pro, glm-5.3-flash, mimo-v2.6-flash,
+  gpt-6-luna-max, qwen3.8-27b, claude-haiku-5.5-high) and 10 unranked
+  chat-section models (claude-sonnet-5-5-high, deepseek-v4.1-flash-high,
+  deepseek-v4.1-flash-max, gpt-6.1-terra-low, grok-4.6, inkling-medium,
+  kimi-k3, Max, muse-ember-max, muse-spark-1.3-xhigh). Image/video/search
+  specialists are deliberately not listed. The live catalogue refreshes
+  this list; models added after the snapshot date are not in the fallback.
+- Chat requests now resolve fallback-listed models by id, display name
+  or publicName even when the live catalogue is empty, so the fallback
+  list is usable, not just cosmetic. `arena-direct` still needs a loaded
+  catalogue (it resolves to the account's first chat model).
 ## [2.5.0] - 2026-12-08
 
 ### Added
