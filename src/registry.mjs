@@ -212,6 +212,12 @@ export function defineProvider(adapter) {
 
     // The fetch magpie calls. Chat completions are translated by the
     // adapter; everything else (rare) is proxied untouched.
+    function visibleModels(models, account) {
+      return adapter.selectCatalogueModels
+        ? adapter.selectCatalogueModels(models, account?.state.get("catalogueModes"), opts)
+        : models
+    }
+
     function bridgeFetch(account) {
       const chatPath = (cfg.chatPath || "/chat/completions").replace(/\/+$/, "")
       const modelsPath = new URL(joinPath(runtime.apiBase, "/models")).pathname
@@ -241,7 +247,7 @@ export function defineProvider(adapter) {
         const method = (init.method || input?.method || "GET").toUpperCase()
         if (cfg.modelsPath && method === "GET" && url.pathname.replace(/\/+$/, "") === modelsPath) {
           await ensureCatalogue(account)
-          const models = account.state.get("catalogue") || adapter.fallbackModels || {}
+          const models = visibleModels(account.state.get("catalogue") || adapter.fallbackModels || {}, account)
           return Response.json({
             object: "list",
             data: Object.values(models).map(({ id }) => ({
@@ -469,7 +475,7 @@ export function defineProvider(adapter) {
           name: cfg.label,
           npm: adapter.sdk || "@ai-sdk/openai-compatible",
           api: cfg.apiBase,
-          models: adapter.fallbackModels
+          models: visibleModels(adapter.fallbackModels)
         }
       },
 
@@ -649,7 +655,7 @@ export function defineProvider(adapter) {
           return { ok: true, message: result.data?.message || "Checked in" }
         },
 
-        async action(name, getAuth) {
+        async action(name, getAuth, payload) {
           const auth = await getAuth?.()
           const token = tokenOf(auth)
 
@@ -713,19 +719,38 @@ export function defineProvider(adapter) {
             }
           }
 
-          if (name === "set-recaptcha-token" && adapter.bridge) {
+          if (name === "arena-chat-readiness" && adapter.chatReadiness) {
+            const credential = adapter.credentialOf(auth)
+            if (!credential) return { ok: false, verification: "not-signed-in", message: "Not signed in. Use arena-open-browser to sign in and test in Arena." }
+            const account = accountFor(credential)
+            const live = await ensureCatalogue(account, { force: true })
+            const models = account.state.get("catalogue")
+            return adapter.chatReadiness(account, {
+              catalogue: live ? "live" : models ? "cached" : "unavailable",
+              modelCount: Object.keys(visibleModels(models || {}, account)).length
+            })
+          }
+
+          if (name === "arena-mode-models" && adapter.mapModelModes) {
             const credential = adapter.credentialOf(auth)
             if (!credential) return { ok: false, message: "Not signed in" }
             const account = accountFor(credential)
-            // The payload arrives through the action system as the second
-            // argument when the host supports it; otherwise the value is
-            // provided via the recaptchaToken option.
-            return {
+            const refreshed = await ensureCatalogue(account)
+            const modes = account.state.get("catalogueModes")
+            return modes ? {
               ok: true,
-              message:
-                "Push the token via the recaptchaToken plugin option " +
-                "(magpie plugin options), then run refresh-usage."
-            }
+              stale: !refreshed,
+              modes,
+              message: "Arena catalogue: Coding " + (modes.coding.sections.length ? modes.coding.models.length : "not listed") +
+                "; Agent " + (modes.agent.sections.length ? modes.agent.models.length : "not listed") +
+                ". Only models also listed for Direct Chat can run in this bridge."
+            } : { ok: false, message: "Arena mode catalogue unavailable." }
+          }
+
+          if (name === "set-recaptcha-token" && adapter.setRecaptchaToken) {
+            const credential = adapter.credentialOf(auth)
+            if (!credential) return { ok: false, message: "Not signed in" }
+            return adapter.setRecaptchaToken(accountFor(credential), typeof payload === "string" ? payload : payload?.token)
           }
 
           if (name === "self-test") {
@@ -805,10 +830,10 @@ export function defineProvider(adapter) {
 
           if (adapter.bridge) {
             const credential = adapter.credentialOf(auth) || capturedCredential()
-            if (!credential) return known
+            if (!credential) return visibleModels(known)
             const account = accountFor(credential)
             await ensureCatalogue(account)
-            return account.state.get("catalogue") || known
+            return visibleModels(account.state.get("catalogue") || known, account)
           }
 
           if (!token) return known
@@ -860,10 +885,13 @@ export function defineProvider(adapter) {
           const models = adapter.mapModels
             ? adapter.mapModels(payload, adapter.modelDefaults)
             : extractModels(payload, adapter.modelDefaults)
-          if (!models || (!Object.keys(models).length && !adapter.isAuthoritativeEmptyCatalogue?.(payload))) {
+          const modes = adapter.mapModelModes?.(payload, models)
+          const hasModeSections = modes && (modes.coding.sections.length || modes.agent.sections.length)
+          if (!models || (!Object.keys(models).length && !hasModeSections && !adapter.isAuthoritativeEmptyCatalogue?.(payload))) {
             throw new Error("No usable catalogue entries")
           }
 
+          if (modes) account.state.set("catalogueModes", modes)
           account.state.set("catalogueByName", indexModelNames(models))
           account.state.set("catalogue", models)
           account.state.set("catalogueUpdatedAt", Date.now())

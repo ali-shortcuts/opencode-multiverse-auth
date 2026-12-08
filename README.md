@@ -174,16 +174,25 @@ Session refresh happens automatically, in this order:
 
 #### reCAPTCHA v3 (Arena)
 
-arena.ai mints a reCAPTCHA Enterprise v3 token (action `chat_submit`,
-~115 s lifetime) inside a real logged-in browser and expects it in the chat
-payload. The bridge **never solves challenges**: it uses a token you give it
-and fails with actionable guidance when it has none.
+Arena verifies each chat submission. Listing models does not require a
+chat verification token, but `Test models` submits chats and can require a
+fresh token for each request. The bridge cannot solve reCAPTCHA or turn a
+successful sign-in into chat verification.
 
-- Set the `recaptchaToken` option, or push fresh tokens with the
-  **set-recaptcha-token** action (a companion userscript in your own
-  logged-in tab can do this continuously).
-- Set `allowMissingRecaptcha: true` to try without a token — works for as
-  long as arena.ai accepts it, and surfaces the site's own error when not.
+Use **Check Arena readiness without sending a chat**
+(`arena-chat-readiness`) before `Test models`. It refreshes the catalogue
+and reports browser verification separately, without consuming a token or
+sending a prompt. **Open Arena to verify or test in the browser**
+(`arena-open-browser`) opens the official site. This is a manual handoff,
+not a transfer of browser verification to the plugin.
+
+If your host passes action payloads, `set-recaptcha-token` accepts a fresh
+browser token (as `{ "token": "…" }`) for one attempt. If the action does
+not accept input, the `recaptchaToken` plugin option is a one-attempt
+fallback for an already available token. Do not store real tokens in a
+shared configuration. If verification is not available or Arena rejects
+the request, test directly in your signed-in Arena browser. The plugin
+returns `428` when it has no fresh token, without running the model.
 
 ## Chat behaviour
 
@@ -233,6 +242,15 @@ Successful lists are refreshed on the next model-list lookup after the cache lif
 10-second cooldown. Hosts that expose provider actions can use
 **Refresh the model catalogue** (`refresh-models`) to retry immediately.
 
+For Arena, **List Arena Coding and Agent models** (`arena-mode-models`)
+reports explicit sections from the live catalogue, including whether a
+model is also available in Direct Chat. Set `arenaModelScope` to `"coding"`
+or `"agent"` to filter the model picker to that section’s Direct Chat
+models. A missing section yields no matches, not a guessed list. Models
+exclusive to a native mode are listed in the report but must be used on
+Arena's website: the bridge only implements Direct Chat, not Arena’s
+native coding or agent protocol.
+
 A model appearing in the catalogue does not guarantee that the site lets
 this account run it. Locked/hidden models, quota and sign-in challenges
 still follow the sites' rules. Image, video, search-only Arena models and
@@ -279,8 +297,9 @@ magpie plugin options arena '{ "supabaseAnonKey": "…", "recaptchaToken": "…"
 | Option (Arena) | Default | Meaning |
 | --- | --- | --- |
 | `supabaseAnonKey` | discovered | public anon key for the refresh grant |
-| `recaptchaToken` | — | static reCAPTCHA v3 token to reuse |
-| `allowMissingRecaptcha` | `false` | attempt chats without a token |
+| `arenaModelScope` | `"chat"` | `"coding"` or `"agent"` shows only models explicitly listed in that section and also available in Direct Chat |
+| `recaptchaToken` | — | user-supplied reCAPTCHA v3 token for one attempt |
+| `allowMissingRecaptcha` | `false` | only for loopback and `.test` fixtures; not accepted for live Arena |
 | `historyFoldBudget` | `24000` | chars budget when folding a fresh conversation |
 | `cfClearance` / `cfBm` / `cfuvid` / `provisionalUserId` | — | Cloudflare cookies to send alongside the session |
 
@@ -326,7 +345,7 @@ restart than keep a second copy of it on disk.
 
 ```bash
 bun install        # dev only; the plugin has no runtime dependencies
-bun test           # 627 tests across 47 files
+bun test           # 637 tests across 47 files
 ```
 
 ### Trying it without an account

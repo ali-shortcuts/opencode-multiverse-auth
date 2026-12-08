@@ -1,3 +1,4 @@
+import { openArenaVerificationBrowser } from "../src/adapters/arena.mjs"
 import { describe, expect, test } from "bun:test"
 import { ArenaAuthPlugin, _internal } from "../index.mjs"
 import { foldPrompt } from "../src/adapters/arena.mjs"
@@ -61,7 +62,7 @@ const CATALOGUE = {
   ]
 }
 
-function installArenaStub({ captures = [], catalogue = CATALOGUE, signIn } = {}) {
+function installArenaStub({ captures = [], catalogue = CATALOGUE, signIn, evaluation } = {}) {
   const original = globalThis.fetch
   globalThis.fetch = async (input, init = {}) => {
     const url = new URL(input instanceof Request ? input.url : String(input))
@@ -93,6 +94,7 @@ function installArenaStub({ captures = [], catalogue = CATALOGUE, signIn } = {})
     }
 
     if (url.pathname.endsWith("/nextjs-api/stream/create-evaluation")) {
+      if (evaluation) return evaluation(record)
       return sseResponse([
         'a0:"Hello from Arena"',
         'ag:"thinking quietly"',
@@ -241,13 +243,49 @@ describe("arena provider", () => {
         })
       })
 
-      expect(res.status).toBe(502)
+      expect(res.status).toBe(428)
       const data = await res.json()
       expect(data.error.message).toContain("reCAPTCHA")
-      expect(data.error.message).toContain("set-recaptcha-token")
+      expect(data.error.message).toContain("arena-chat-readiness")
 
       // No chat request left the process.
       expect(captures.some((c) => c.path.includes("create-evaluation"))).toBe(false)
+    } finally {
+      restore()
+    }
+  })
+
+  test("challenge action consumes one manual token and does not replay a denied POST", async () => {
+    const captures = []
+    const restore = installArenaStub({
+      captures,
+      evaluation: () => new Response("verification required", { status: 403 })
+    })
+    try {
+      const hooks = await ArenaAuthPlugin({}, { apiBase: BASE, vault: false })
+      const getAuth = async () => ({ type: "api", key: "base64-cookie-for-action-test" })
+      const loaded = await hooks.auth.loader(getAuth)
+      const request = () => loaded.fetch(`${BASE}/chat/completions`, {
+        method: "POST",
+        body: JSON.stringify({ model: UUID, messages: [{ role: "user", content: "hi" }] })
+      })
+      expect((await hooks.auth.action("set-recaptcha-token", getAuth)).ok).toBe(false)
+      const check = () => hooks.auth.action("arena-chat-readiness", getAuth)
+      expect(await check()).toMatchObject({ ok: false, catalogue: "live", verification: "browser-verification-required" })
+      expect((await request()).status).toBe(428)
+      const accepted = await hooks.auth.action("set-recaptcha-token", getAuth, { token: "captcha_test_token_123456" })
+      expect(accepted.ok).toBe(true)
+      expect(JSON.stringify(accepted)).not.toContain("captcha_test_token_")
+      const ready = await check()
+      expect(ready).toMatchObject({ ok: true, catalogue: "live", verification: "one-attempt-available" })
+      expect(JSON.stringify(ready)).not.toContain("captcha_test_token_")
+      expect(captures.filter((record) => record.path.includes("create-evaluation"))).toHaveLength(0)
+      expect((await request()).status).toBe(403)
+      expect((await check()).verification).toBe("browser-verification-required")
+      expect((await request()).status).toBe(428)
+      const posts = captures.filter((record) => record.path.includes("create-evaluation"))
+      expect(posts).toHaveLength(1)
+      expect(JSON.parse(posts[0].body).recaptchaV3Token).toBe("captcha_test_token_123456")
     } finally {
       restore()
     }
@@ -542,4 +580,14 @@ describe("arena prompt folding", () => {
     expect(folded).toContain("final")
     expect(folded.length).toBeLessThan(2400)
   })
+})
+
+
+test("Arena's browser action hands off only to the official page and never claims to verify Magpie", async () => {
+  const opened = []
+  const started = await openArenaVerificationBrowser(async (url) => { opened.push(url) })
+  expect(opened).toEqual(["https://arena.ai/"])
+  expect(started.message).toContain("does not verify Magpie")
+  const unavailable = await openArenaVerificationBrowser(async () => { throw new Error("fixture") })
+  expect(unavailable).toMatchObject({ ok: false, url: "https://arena.ai/" })
 })

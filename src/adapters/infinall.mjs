@@ -86,6 +86,10 @@ export function countNonTextParts(messages) {
   return n
 }
 
+function historyToolName(name) {
+  return typeof name === "string" && /^[a-zA-Z0-9_.:-]{1,128}$/.test(name) ? name : ""
+}
+
 export function splitMessages(messages, toolPrompt = "") {
   const systemParts = []
   if (toolPrompt) systemParts.push(toolPrompt)
@@ -102,27 +106,20 @@ export function splitMessages(messages, toolPrompt = "") {
     }
 
     if (role === "assistant") {
-      let rendered = text
-      const calls = raw?.tool_calls
-      if (Array.isArray(calls) && calls.length) {
-        const renderedCalls = calls
-          .map((call) => {
-            const name = call?.function?.name
-            if (!name) return ""
-            if (call?.id) toolNames.set(String(call.id), name)
-            let args = call?.function?.arguments
-            if (typeof args === "string") {
-              const parsed = parseJsonSafe(args)
-              args = parsed && typeof parsed === "object" ? parsed : args
-            }
-            return `${name}(${JSON.stringify(args ?? {})})`
-          })
-          .filter(Boolean)
-          .join("; ")
-        if (renderedCalls) {
-          rendered = rendered ? `${rendered}\n[Called ${renderedCalls}]` : `[Called ${renderedCalls}]`
-        }
+      // The website accepts text roles only. Preserve the tool names and
+      // the assistant's prose, but never serialize old arguments as a
+      // pseudo-call the next model might mistake for its own output.
+      const names = new Set()
+      for (const call of Array.isArray(raw?.tool_calls) ? raw.tool_calls : []) {
+        const name = historyToolName(call?.function?.name)
+        if (!name) continue
+        names.add(name)
+        if (call.id) toolNames.set(String(call.id), name)
       }
+      const oldMarker = isEchoedToolMarker(text)
+      const summary = names.size ? `[Previous tool use: ${[...names].join(", ")}]`
+        : oldMarker ? "[Previous tool use]" : ""
+      const rendered = [oldMarker ? "" : text, summary].filter(Boolean).join("\n")
       if (rendered) convo.push({ role: "assistant", content: rendered })
       continue
     }
@@ -130,7 +127,7 @@ export function splitMessages(messages, toolPrompt = "") {
     if (role === "tool") {
       if (!text.trim()) continue
       const label =
-        String(raw?.name || "") || toolNames.get(String(raw?.tool_call_id || "")) || ""
+        historyToolName(raw?.name) || toolNames.get(String(raw?.tool_call_id || "")) || ""
       convo.push({
         role: "user",
         content: label
@@ -188,12 +185,32 @@ const INFINALL_BASE = "https://api.infinall.ai/api/v1"
 const INFINALL_MAX_TRANSITIONS = 8
 const INFINALL_CONVERSATION_TITLE = "OpenCode / Magpie"
 const INFINALL_CONVERSATION_CACHE_SIZE = 128
+const ECHO_BUFFER_LIMIT = 64 * 1024
+const TOOL_FORMAT_REPAIR = [
+  "The previous reply did not use the tool format. Do not repeat tool-history markers.",
+  "If you still need a tool, use the final fenced need_tool JSON block with a declared tool.",
+  "If no tool is needed and the request permits it, give the answer as ordinary text."
+].join(" ")
+
+const TEXT_FORMAT_REPAIR = "Do not repeat tool-history markers. No tools are available in this turn; answer the user in ordinary text without claiming to run a tool."
+
+// These shapes are only retry signals, never a parser for executing calls.
+function startsWithToolMarker(text) {
+  return /^\[(?:Called\s|Previous tool use(?:[:\]]))/i.test(text.trimStart())
+}
+
+function isEchoedToolMarker(text) {
+  const value = text.trim()
+  return (/^\[Called\s+[a-zA-Z0-9_.:-]+\s*\(/i.test(value) && value.endsWith(")]")) ||
+    /^\[Previous tool use(?::[^\]\r\n]*)?\]$/i.test(value)
+}
 const conversations = new WeakMap()
 
 /**
  * Thrown by a turn function when the run produced NO answer at all and the
  * response has not been committed yet, so chat() can refresh once and retry.
- * `reason` is one of "idle-timeout" | "empty" | "run-error" | "no-run-id".
+ * `reason` is one of "idle-timeout" | "empty" | "run-error" | "no-run-id" |
+ * "tool-format" (an unusable tool response).
  * It is never thrown for a quota refusal (that is a real 429), for an
  * abort (the caller cancelled), or for an HTTP failure (that has a status).
  */
@@ -810,6 +827,7 @@ export const infinallAdapter = {
       : 120_000
     const requested = String(body?.model || "").trim() || "claude-opus-5-5"
     const toolPrompt = renderToolPrompt(body?.tools, body?.tool_choice)
+    const repairInstruction = toolPrompt ? TOOL_FORMAT_REPAIR : TEXT_FORMAT_REPAIR
     const split = splitMessages(body?.messages, toolPrompt)
 
     const dropped = countNonTextParts(body?.messages)
@@ -893,14 +911,19 @@ export const infinallAdapter = {
           })()
         : "UTC")
 
-    const sendChat = async (token) => {
+    const sendChat = async (token, repairToolFormat) => {
+      // Repair instructions are fixed plugin text. Never feed the malformed
+      // model response back into the prompt as instructions.
+      const request = repairToolFormat
+        ? splitMessages(body?.messages, [toolPrompt, repairInstruction].filter(Boolean).join("\n\n"))
+        : split
       // ctx.fetch carries the caller's abort signal.
       const form = new FormData()
-      form.append("message", split.message)
+      form.append("message", request.message)
       // Never allocate a different conversation in chat or on retry.
       form.append("conversation_id", conversationId)
       form.append("model", modelId)
-      form.append("history", JSON.stringify(split.history))
+      form.append("history", JSON.stringify(request.history))
       form.append("doc_ids", "[]")
       form.append("user_seq", String(split.userSeq))
       form.append("brand_id", "")
@@ -924,14 +947,14 @@ export const infinallAdapter = {
     // turnRan }: turnRan is false when the turn never started (HTTP
     // failure), so the caller knows to revert the record to idle instead
     // of leaving it "answering". Throws InfinallNoAnswerError only when
-    // the turn produced no answer at all before the response was
+    // the turn produced no usable answer before the response was
     // committed — that is the one case the caller retries.
-    const attempt = async () => {
-      let response = await sendChat(access)
+    const attempt = async (repairToolFormat) => {
+      let response = await sendChat(access, repairToolFormat)
       if (response.status === 401 || response.status === 403) {
         await response.body?.cancel().catch(() => {})
         access = await this.accessToken(account, { force: true })
-        response = await sendChat(access)
+        response = await sendChat(access, repairToolFormat)
       }
 
       if (!response.ok) {
@@ -995,6 +1018,7 @@ export const infinallAdapter = {
         ? await this.toolTurn(events.body, modelId, body.tools, account, {
             signal: ctx.signal,
             toolChoice: body.tool_choice,
+            stream: body.stream === true,
             idleTimeoutMs,
             progress
           })
@@ -1007,14 +1031,14 @@ export const infinallAdapter = {
     }
 
     // Exactly one refresh retry per request. The refresh re-sends the
-    // SAME conversation and the SAME transcript (message + history), so
-    // the model's memory survives it: a refresh that wiped the memory
-    // would be as bad as a new chat. A second no-answer fails closed with
-    // a precise 502 — never a new chat, never a loop.
+    // SAME conversation and caller transcript; only a malformed tool reply
+    // adds a fixed format reminder. A second failure never opens a new chat
+    // or loops. No tool has been emitted before retrying.
     let refreshed = false
+    let repairToolFormat = false
     for (;;) {
       try {
-        const { response, turnRan } = await attempt()
+        const { response, turnRan } = await attempt(repairToolFormat)
         if (!turnRan) progress?.onDone?.("revert")
         return response
       } catch (error) {
@@ -1024,6 +1048,7 @@ export const infinallAdapter = {
             throw ctx.signal.reason
           }
           refreshed = true
+          repairToolFormat = error.reason === "tool-format"
           if (ownsTurn()) {
             recordInfinallTransition(record, "stuck", error.reason, Date.now(), ctx.log)
             recordInfinallTransition(record, "refreshing", "single-refresh-retry", Date.now(), ctx.log)
@@ -1034,8 +1059,10 @@ export const infinallAdapter = {
           endTurn("dead", `no-answer-after-refresh:${error.reason}`)
           const { status, body: payload } = sseErrorResponse(
             502,
-            `Infinall chat produced no answer (${error.reason}) after one conversation refresh and retry. ` +
-              `The conversation was kept — no new chat was opened. Try the request again using the same conversation.`
+            error.reason === "tool-format"
+              ? "Infinall echoed tool history or returned an invalid tool response after one format retry. No tool call was sent. Retry in the same session or choose another model."
+              : `Infinall chat produced no answer (${error.reason}) after one conversation refresh and retry. ` +
+                `The conversation was kept — no new chat was opened. Try the request again using the same conversation.`
           )
           return new Response(payload, {
             status,
@@ -1056,7 +1083,7 @@ export const infinallAdapter = {
   // The whole turn is buffered here by design (a tool call is only valid
   // once the model has finished writing it), so the buffer is capped: a
   // runaway turn fails with a clear error instead of growing without bound.
-  async toolTurn(upstream, requestedModel, tools, accountRef = null, { signal, toolChoice, idleTimeoutMs, progress } = {}) {
+  async toolTurn(upstream, requestedModel, tools, accountRef = null, { signal, toolChoice, stream = false, idleTimeoutMs, progress } = {}) {
     let text = ""
     let routed = requestedModel
     let failure = ""
@@ -1084,6 +1111,7 @@ export const infinallAdapter = {
         } else if (event.kind === "error") {
           failure = event.message
           failureKind = "run"
+          break
         }
       }
     } catch (error) {
@@ -1092,12 +1120,15 @@ export const infinallAdapter = {
       // reverts the conversation to idle for those.
       if (progress && isInfinallIdleTimeout(error)) {
         throw new InfinallNoAnswerError(
-          "idle-timeout",
+          startsWithToolMarker(text) ? "tool-format" : "idle-timeout",
           `Infinall run went quiet for ${idleTimeoutMs} ms with no chunk.`,
           progress.conversationId
         )
       }
       throw error
+    } finally {
+      // sseLines releases the reader lock but does not cancel on DONE.
+      void upstream?.cancel().catch(() => {})
     }
 
     if (failure) {
@@ -1128,46 +1159,33 @@ export const infinallAdapter = {
     }
 
     const { calls, preamble, error } = parseToolCalls(text, tools, { toolChoice })
-    if (error === "tool-required") {
-      progress?.onDone?.("revert")
-      const { status, body } = sseErrorResponse(
-        502,
-        "The model did not call a tool, but tool_choice required one. " +
-          "The reply was plain text, so there is no tool result to return."
-      )
-      return new Response(body, {
-        status,
-        headers: { "content-type": "application/json" }
+    if (!calls.length && (error === "tool-required" || isEchoedToolMarker(text))) {
+      throw new InfinallNoAnswerError("tool-format", "Infinall did not return a valid tool response.", progress?.conversationId)
+    }
+    const toolCalls = toolCallPayload(calls)
+    const content = toolCalls.length ? preamble || null : text
+    const finish = toolCalls.length ? "tool_calls" : "stop"
+    progress?.onDone?.("complete")
+
+    if (stream) {
+      // Tool calls must be validated in full first, but the wire format
+      // still has to honor stream:true, even for a plain-text answer.
+      const writer = openAiSseWriter()
+      writer.setModel(routed)
+      const frames = [writer.chunk({ role: "assistant" })]
+      if (content) frames.push(writer.chunk({ content }))
+      if (toolCalls.length) {
+        frames.push(writer.chunk({ tool_calls: toolCalls.map((call, index) => ({ index, ...call })) }))
+      }
+      frames.push(writer.chunk({}, finish), writer.done())
+      return new Response(frames.join(""), {
+        headers: { "content-type": "text/event-stream", "cache-control": "no-cache" }
       })
     }
+
     const id = `chatcmpl-${randomId().replace(/-/g, "").slice(0, 24)}`
     const created = Math.floor(Date.now() / 1000)
 
-    if (calls.length) {
-      progress?.onDone?.("complete")
-      const payload = {
-        id,
-        object: "chat.completion",
-        created,
-        model: routed,
-        choices: [
-          {
-            index: 0,
-            message: {
-              role: "assistant",
-              content: preamble || null,
-              tool_calls: toolCallPayload(calls)
-            },
-            finish_reason: "tool_calls"
-          }
-        ]
-      }
-      return new Response(JSON.stringify(payload), {
-        headers: { "content-type": "application/json" }
-      })
-    }
-
-    progress?.onDone?.("complete")
     const payload = {
       id,
       object: "chat.completion",
@@ -1176,8 +1194,8 @@ export const infinallAdapter = {
       choices: [
         {
           index: 0,
-          message: { role: "assistant", content: text },
-          finish_reason: "stop"
+          message: { role: "assistant", content, ...(toolCalls.length ? { tool_calls: toolCalls } : {}) },
+          finish_reason: finish
         }
       ]
     }
@@ -1264,6 +1282,15 @@ export const infinallAdapter = {
         if (event.kind !== "text") continue
 
         pending += event.text
+        if (progress && startsWithToolMarker(pending)) {
+          // Do not commit a marker as prose after the usual 160 chars.
+          // Give it time to terminate, but keep the buffer bounded.
+          if (pending.length > ECHO_BUFFER_LIMIT) {
+            await closeUpstream()
+            throw new InfinallNoAnswerError("tool-format", "Infinall returned an oversized tool-history marker.", progress.conversationId)
+          }
+          continue
+        }
         const hit = classify(pending)
         if (hit.denial) {
           verdict = "quota"
@@ -1282,7 +1309,7 @@ export const infinallAdapter = {
       if (progress && isInfinallIdleTimeout(error)) {
         await closeUpstream()
         throw new InfinallNoAnswerError(
-          "idle-timeout",
+          startsWithToolMarker(pending) ? "tool-format" : "idle-timeout",
           `Infinall run went quiet for ${idleTimeoutMs} ms with no chunk.`,
           progress.conversationId
         )
@@ -1301,6 +1328,11 @@ export const infinallAdapter = {
         "Infinall run ended without any text.",
         progress.conversationId
       )
+    }
+
+    if (progress && !verdict && !failure && isEchoedToolMarker(pending)) {
+      await closeUpstream()
+      throw new InfinallNoAnswerError("tool-format", "Infinall echoed a prior tool-history marker.", progress.conversationId)
     }
 
     if (!verdict && upstreamDone && !failure) {

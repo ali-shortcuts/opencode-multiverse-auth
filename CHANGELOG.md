@@ -6,6 +6,23 @@ All notable changes to this project are documented here, following
 
 ## [Unreleased]
 
+### Fixed
+
+- Infinall tool turns honor `stream: true`. If the model echoes a raw
+  `[Called ...]` marker instead of replying in the tool format, retry once
+  in the same session with a fixed reminder. Never run the raw marker as
+  a tool call. Historical tool calls now preserve names and results
+  without serializing their full arguments into the transcript.
+
+- Arena distinguishes unavailable reCAPTCHA from model failures. The token
+  action accepts user-supplied input, and a rejected request is not replayed.
+
+### Added
+
+- Arena Coding and Agent catalogue inventory, with an optional Direct Chat
+  picker filter based only on explicit mode membership.
+- Arena readiness check and manual browser handoff, separate from model tests.
+
 ### Security
 
 - Account identity no longer depends on a 32-bit FNV-1a hash. Account,

@@ -216,10 +216,18 @@ No native function-calling channel. Tools ride a text convention:
 - The reply is parsed (`parseToolCalls`); unknown names and non-object
   arguments are dropped. `arguments` may be an object **or** a JSON string.
 - Results come back as `role: "tool"` turns, folded in as
-  `[Tool result for <name>]: …`.
+  `[Tool result for <name>]: …`. Historical assistant tool calls are
+  summarized by name only (`[Previous tool use: <name>]`); their
+  arguments are not copied into the history. Actual tool results are
+  still sent to continue the task.
 
-There is no streaming tool-call path: a tool turn is collected in full, then
-emitted as one `chat.completion` with `tool_calls`.
+Tool turns are collected and validated in full, then returned as OpenAI
+SSE chunks when the caller sets `stream: true`, or as one JSON
+`chat.completion` otherwise. A legacy `[Called ...]` or new tool-history
+marker returned as the answer is not an executable call. The bridge retries
+once in the same conversation with fixed formatting guidance, including for
+text-only requests; if the retry is also invalid, it returns a 502 instead
+of emitting an unvalidated call.
 
 ## 8. Attachments
 
