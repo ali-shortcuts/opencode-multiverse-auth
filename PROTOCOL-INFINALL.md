@@ -135,9 +135,49 @@ returns a real `429` with `retry-after` instead of a stream. See
 
 ## 6. Model selection
 
-No catalogue endpoint. `claude-opus-5-5` ships as the verified fallback; any id
-the site serves is accepted verbatim, because the site routes unknown ids
-itself. The `model` event reports the id actually used.
+The live catalogue is `GET /api/v1/chat/api/models` (chat-service path
+on `api.infinall.ai`, Bearer access token). The route is VERIFIED to
+exist: an unauthenticated call answers `401 "No authentication token
+provided"`, not 404. The response shape — `{ models: [{ id, name,
+provider, tag, locked }], access, council }` — is taken from the site's
+own web client, which fetches the same URL and falls back to a hardcoded
+list when the fetch has not answered; the response body itself has never
+been observed live (it needs a real account), so `mapModels` is
+defensive and any failure falls back to the seven-model list, never an
+empty list. Entries with `locked: true` are skipped, exactly as the
+site's picker does (locked means "Part of Infinall Pro").
+
+The fallback list is the site's own hardcoded catalogue, taken verbatim
+from the chat chunk of the web client bundle: `claude-fable-5-2`
+("Claude Fable 5.2", the site's default model), `claude-opus-5-5`,
+`gpt-6.2-astra`, `gpt-6.2-sol`, `claude-sonnet-5-5`, `FW-GLM-5.3`
+("GLM 5.3" — the `FW-` prefix is part of the id) and `Kimi-K3.1-Pro`.
+The site routes any id verbatim, and the `model` event reports the id
+actually used. The `reasoning` flag on these entries is best-effort:
+the site exposes one global Thinking control and the client bundle
+carries no per-model reasoning flag, so the three Claude models
+advertise reasoning and the rest do not.
+
+## 6a. Timeouts — waiting for slow models
+
+Three layers, all of which must hold for a turn to be cut off:
+
+1. **Per-request timeout** (`timeoutMs`, default 600 s): time to first
+   byte on the chat POST and on the events GET. A slow model that takes
+   minutes to start is not cut off here.
+2. **Idle watchdog** (`idleTimeoutMs`, default 120 s, `0` disables):
+   abort only when NO chunk at all arrives for the whole window. The
+   clock resets on every chunk, so a slow-but-alive stream is never
+   killed for being slow; a dead stream still fails fast with
+   `Stream idle timeout after … ms`. Both `toolTurn` and `streamTurn`
+   pass the configured value into `sseLines`.
+3. **AbortSignal**: the caller's cancellation (Magpie / the user) is
+   forwarded to the chat POST and the events GET and stops the run
+   upstream.
+
+Both timeouts are plugin options (`timeoutMs`, `idleTimeoutMs`) and the
+registry clamps them to 600 s. Arena is untouched (180 s per-request,
+120 s idle default).
 
 ## 7. Tools
 
@@ -190,7 +230,8 @@ against the account's quota.
 - Auth moving from a Bearer header to a query parameter.
 - A real server-side thread, which would make `history` redundant and change
   the reuse model.
-- An actual model-catalogue endpoint, which would replace the fallback list.
+- The catalogue endpoint changing shape (the parser falls back to the
+  seven-model list) or requiring different auth.
 
 Each of these fails as a 502 carrying the upstream status, not as silent
 corruption.

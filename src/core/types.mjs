@@ -230,6 +230,7 @@
  * @property {string} [oauthTokenPath]
  * @property {string} chatPath
  * @property {number} timeoutMs
+ * @property {number} idleTimeoutMs
  * @property {number} metaTimeoutMs
  * @property {number} maxRetries
  * @property {number} modelsTtlMs

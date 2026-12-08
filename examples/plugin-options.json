@@ -2,7 +2,9 @@
   "infinall": {
     "debug": false,
     "vault": true,
-    "webSearch": false
+    "webSearch": false,
+    "timeoutMs": 600000,
+    "idleTimeoutMs": 120000
   },
   "arena": {
     "allowMissingRecaptcha": false,

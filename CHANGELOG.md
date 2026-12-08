@@ -96,6 +96,40 @@ All notable changes to this project are documented here, following
   `Date.now()`-based, so two turns in the same millisecond cannot
   collide.
 
+## [2.5.0] - 2026-12-08
+
+### Added
+
+- Infinall model auto-detection: the live catalogue
+  (`GET /api/v1/chat/api/models`) is fetched once per account after
+  sign-in and cached for 10 minutes. The route is verified to exist (it
+  answers 401 without a token, not 404); the response shape
+  (`{ models: [{ id, name, provider, tag, locked }], access, council }`)
+  is taken from the site's own web client, which fetches the same URL,
+  and the parser is defensive — any failure falls back silently. The
+  catalogue fetch authenticates with the account's access token (the
+  adapter now exposes `session()`/`headers()` for the registry's
+  prefetch). Locked (`Infinall Pro`) entries are skipped, as the site's
+  own picker does.
+- Infinall fallback list expanded from one model to the full seven the
+  site's picker shows — Claude Fable 5.2, Claude Opus 5.5, GPT-6.2 Astra,
+  GPT-6.2 Sol, Claude Sonnet 5.5, GLM 5.3 (`FW-GLM-5.3`), Kimi K3.1 Pro
+  (`Kimi-K3.1-Pro`) — taken verbatim from the site's web client bundle,
+  so Magpie lists all seven even when the live fetch is unavailable.
+  The `reasoning` flag on these entries is best-effort (the site exposes
+  one global Thinking control and no per-model flag): the three Claude
+  models advertise reasoning, the rest do not.
+- Slow-model waiting (Infinall): the chat timeout is now 600 s (was
+  120 s) and the idle watchdog is an explicit, configurable layer
+  (`idleTimeoutMs`, default 120 s, `0` disables it). The watchdog fires
+  only when no chunk at all arrives for the whole window — a
+  slow-but-alive stream resets the clock on every chunk and is never
+  killed for being slow — while a dead stream still fails fast. Both
+  timeouts are plugin options; the registry clamps them to 600 s.
+- `idleTimeoutMs` added to the registry's provider config (clamped
+  120 s–600 s, `0` disables); lanes that do not set it keep the shared
+  120 s idle default, so no existing lane changes behaviour.
+
 ## [2.2.0] - 2026-12-05
 
 - Arena lane (direct `arena.ai` calls, `arena-direct` model) and Infinall
