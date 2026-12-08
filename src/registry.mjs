@@ -2,7 +2,7 @@ import { normaliseBaseURL, joinPath } from "./core/url.mjs"
 import { createTransport, createRawTransport, fetchWithRedirects } from "./core/http.mjs"
 import { createCache, createBreaker, credentialIdentity } from "./core/cache.mjs"
 import { readError, isAbsent, safeErrorMessage } from "./core/errors.mjs"
-import { extractModels } from "./core/models.mjs"
+import { extractModels, indexModelNames, readModelCatalogue } from "./core/models.mjs"
 import { normaliseUsage } from "./core/usage.mjs"
 import { makeLogger } from "./core/log.mjs"
 import { probeContract } from "./core/probe.mjs"
@@ -208,6 +208,7 @@ export function defineProvider(adapter) {
     // adapter; everything else (rare) is proxied untouched.
     function bridgeFetch(account) {
       const chatPath = (cfg.chatPath || "/chat/completions").replace(/\/+$/, "")
+      const modelsPath = new URL(joinPath(runtime.apiBase, "/models")).pathname
       return async function bridge(input, init = {}) {
         const url =
           input instanceof Request
@@ -231,9 +232,21 @@ export function defineProvider(adapter) {
 
         // magpie posts chat requests at <apiBase>/chat/completions; the
         // suffix match keeps working whatever path the apiBase carries.
-        const isChat =
-          url.pathname.endsWith(chatPath) &&
-          (init.method || input?.method || "GET").toUpperCase() === "POST"
+        const method = (init.method || input?.method || "GET").toUpperCase()
+        if (cfg.modelsPath && method === "GET" && url.pathname.replace(/\/+$/, "") === modelsPath) {
+          await ensureCatalogue(account)
+          const models = account.state.get("catalogue") || adapter.fallbackModels || {}
+          return Response.json({
+            object: "list",
+            data: Object.values(models).map(({ id }) => ({
+              id,
+              object: "model",
+              created: 0,
+              owned_by: adapter.id
+            }))
+          })
+        }
+        const isChat = url.pathname.endsWith(chatPath) && method === "POST"
 
         if (!isChat) {
           const passthrough = await account.raw(url, {
@@ -269,6 +282,7 @@ export function defineProvider(adapter) {
 
         try {
           const response = await adapter.chat(account, parsed, {
+            ensureCatalogue: () => ensureCatalogue(account),
             opts,
             cfg,
             log,
@@ -475,7 +489,7 @@ export function defineProvider(adapter) {
 
             // Prefetch the model catalogue when the lane publishes one.
             if (cfg.modelsPath) {
-              prefetchCatalogue(account)
+              void ensureCatalogue(account)
             }
 
             return {
@@ -626,14 +640,31 @@ export function defineProvider(adapter) {
               const credential = adapter.credentialOf(auth)
               if (credential) {
                 const account = accountFor(credential)
-                prefetchCatalogue(account)
+                void ensureCatalogue(account, { force: true })
               }
             }
             return { ok: true, message: "Usage will be read again" }
           }
 
+          if (name === "refresh-models" && adapter.bridge) {
+            const credential = adapter.credentialOf(auth) || capturedCredential()
+            if (!credential) return { ok: false, message: "Not signed in" }
+            const account = accountFor(credential)
+            const ok = await ensureCatalogue(account, { force: true })
+            return {
+              ok,
+              message: ok
+                ? `Model catalogue refreshed (${Object.keys(account.state.get("catalogue")).length} models).`
+                : "Live model catalogue unavailable; keeping the last usable list or bundled fallback."
+            }
+          }
+
           if (name === "clear-cache") {
             cache.clear()
+            for (const account of accounts.values()) {
+              account.state.delete("catalogueUpdatedAt")
+              account.state.delete("catalogueRetryAt")
+            }
             return { ok: true, message: "Metadata cache cleared" }
           }
 
@@ -747,16 +778,15 @@ export function defineProvider(adapter) {
         id: cfg.id,
 
         async models(provider, { auth } = {}) {
-          const known = provider?.models || adapter.fallbackModels
+          const known = Object.keys(provider?.models || {}).length ? provider.models : adapter.fallbackModels
           const token = tokenOf(auth)
 
           if (adapter.bridge) {
-            const credential = adapter.credentialOf(auth)
+            const credential = adapter.credentialOf(auth) || capturedCredential()
             if (!credential) return known
             const account = accountFor(credential)
-            const cached = account.state.get("catalogue")
-            if (cached && Object.keys(cached).length) return cached
-            return known
+            await ensureCatalogue(account)
+            return account.state.get("catalogue") || known
           }
 
           if (!token) return known
@@ -781,62 +811,49 @@ export function defineProvider(adapter) {
       }
     }
 
-    // Reads the lane's model catalogue once per account and keeps both the
-    // id -> entry map and a "first chat model" hint for the arena-direct
-    // placeholder.
-    function prefetchCatalogue(account) {
-      if (!cfg.modelsPath) return
-      if (account.state.get("catalogueFetched")) return
-      account.state.set("catalogueFetched", Date.now())
-
-      const run = (async () => {
-        const session = adapter.session ? await adapter.session(account).catch(() => "") : ""
-        const headers = session
-          ? adapter.headers(account, session, { accept: "application/json" })
-          : { accept: "application/json", "user-agent": account.userAgent }
-
-        let response = await account.raw(cfg.modelsPath, { method: "GET", headers }).catch(() => null)
-        if (!response || !response.ok) {
-          // Some lanes publish the catalogue without auth; retry bare.
-          response = await account
-            .raw(cfg.modelsPath, {
-              method: "GET",
-              headers: { accept: "application/json", "user-agent": account.userAgent }
-            })
-            .catch(() => null)
+    // Share a single refresh between startup, the host's model picker and
+    // chat model resolution. A temporary failure must not freeze discovery
+    // until restart or replace a previously useful account-specific list.
+    async function ensureCatalogue(account, { force = false } = {}) {
+      if (!cfg.modelsPath) return false
+      return account.singleFlight("model-catalogue", async () => {
+        const now = Date.now()
+        if (!force && now < (account.state.get("catalogueRetryAt") ?? 0)) return false
+        if (!force && now - (account.state.get("catalogueUpdatedAt") ?? -Infinity) < cfg.modelsTtlMs) {
+          return true
         }
-        if (!response || !response.ok) return
-
-        const payload = parseJsonSafe(await response.text().catch(() => ""))
-        if (!payload) return
-        const models = adapter.mapModels
-          ? adapter.mapModels(payload, adapter.modelDefaults)
-          : extractModels(payload, adapter.modelDefaults)
-        if (!models || !Object.keys(models).length) return
-
-        account.state.set("catalogue", models)
-        // A by-name index lets chat requests accept display names
-        // ("claude-haiku-5.5-high") as well as raw catalogue ids.
-        const byName = {}
-        for (const entry of Object.values(models)) {
-          if (!entry?.id) continue
-          for (const key of new Set(
-            [entry.name, entry.id, entry.alias].filter(Boolean).map((k) => String(k).toLowerCase())
-          )) {
-            byName[key] = entry
+        try {
+          const session = adapter.session ? await adapter.session(account) : ""
+          if (adapter.session && !session) throw new Error("No catalogue session")
+          const headers = session
+            ? adapter.headers(account, session, { accept: "application/json" })
+            : { accept: "application/json", "user-agent": account.userAgent }
+          const signal = AbortSignal.timeout(cfg.metaTimeoutMs)
+          const response = await account.raw(cfg.modelsPath, { method: "GET", headers, signal })
+          if (!response.ok) {
+            void response.body?.cancel().catch(() => {})
+            throw new Error(`Catalogue HTTP ${response.status}`)
           }
-        }
-        account.state.set("catalogueByName", byName)
-        const firstChat = Object.values(models).find(
-          (m) => m && m.limit && m.limit.context
-        )
-        if (firstChat) account.state.set("firstChatModel", firstChat.id)
-        log.debug(
-          `${adapter.id}: catalogue loaded with ${Object.keys(models).length} models`
-        )
-      })()
+          const payload = await readModelCatalogue(response, signal)
+          const models = adapter.mapModels
+            ? adapter.mapModels(payload, adapter.modelDefaults)
+            : extractModels(payload, adapter.modelDefaults)
+          if (!models || (!Object.keys(models).length && !adapter.isAuthoritativeEmptyCatalogue?.(payload))) {
+            throw new Error("No usable catalogue entries")
+          }
 
-      run.catch(() => {})
+          account.state.set("catalogueByName", indexModelNames(models))
+          account.state.set("catalogue", models)
+          account.state.set("catalogueUpdatedAt", Date.now())
+          account.state.delete("catalogueRetryAt")
+          log.debug(`${adapter.id}: catalogue loaded with ${Object.keys(models).length} models`)
+          return true
+        } catch {
+          account.state.set("catalogueRetryAt", Date.now() + 10_000)
+          log.debug(`${adapter.id}: live catalogue unavailable; keeping the last usable list`)
+          return false
+        }
+      })
     }
   }
 }

@@ -96,6 +96,19 @@ All notable changes to this project are documented here, following
   `Date.now()`-based, so two turns in the same millisecond cannot
   collide.
 
+## [2.9.0] - 2026-12-08
+
+- Infinall now sends one fixed conversation ID per configured credential
+  and endpoint, including after a model switch, compacted history, a
+  failed run, and a host restart. It does not create a replacement chat.
+- Both bridge catalogues now load on demand, refresh per account, and keep
+  the last good list on failure. `refresh-models` forces a refresh and the
+  OpenAI-compatible fetch bridge exposes its model list at `GET /models`.
+- Resolve Arena public names and Infinall display names to the real model
+  IDs. Arena's automatic pick now uses the bundled list if live discovery
+  is unavailable. Delayed catalogue results from an old OpenCode 2.x
+  account no longer overwrite the newly selected account's model list.
+
 ## [2.8.0] - 2026-12-08
 
 ### Fixed

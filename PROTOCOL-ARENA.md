@@ -75,8 +75,9 @@ not a stable key).
 GET /nextjs-api/model-catalog
 ```
 
-The endpoint is public (no auth needed — the Bridge fetches it with a
-plain GET). The payload is a top-level JSON **array of sections**, not a
+The reference Bridge fetches this endpoint with a plain GET. This plugin
+sends the account session so model discovery reflects that account's view.
+The documented payload is a top-level JSON **array of sections**, not a
 flat model list:
 
 ```json
@@ -101,15 +102,17 @@ UUID `id`, a display `name`, and `capabilities`. The plugin:
   for the wire shape; the chat-rank sentinel for the flat merged form),
 - reports `tool_call: false` (see §7) and **`attachment: false`** even when the
   catalogue advertises image input, because there is no upload path (§8),
-- treats `arena-direct` as a placeholder resolving to the account's first
-  chat-capable model at request time.
+- rejects entries that explicitly disable text output,
+- resolves `arena-direct` to the first chat-capable model at request time,
+  preferring the account's catalogue over the fallback.
 
 The fallback lists 19 models (`arena-direct` plus the 18 chat-arena
 models from the Bridge's saved catalogue, snapshot 2026-12-02); the live
 catalogue refreshes it. Chat requests resolve fallback models by id,
 display name or publicName even when the live catalogue is empty, so the
-fallback is usable, not just listed. `arena-direct` still needs a loaded
-catalogue (it resolves to the first chat model).
+fallback is usable, not just listed. The list is cached per account for
+15 minutes and refreshed on demand. A failed refresh preserves the last
+good list. `refresh-models` forces an immediate check.
 
 The sectioned shape is verified from the Bridge's catalogue reader and
 its test (`lmarena-bridge` `src/main.py::_refresh_public_model_catalog`,

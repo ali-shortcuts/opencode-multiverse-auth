@@ -190,20 +190,13 @@ and fails with actionable guidance when it has none.
 - **Streaming, unbuffered** — Infinall's `text` events and Arena's
   `a0`/`ag` frames re-emit as OpenAI `content` / `reasoning_content` chunks
   the moment they arrive; the turn ends on the site's own finish rule.
-- **Infinall reuses one conversation per account** — a follow-up stays
-  in the same chat instead of opening a new one: the plugin reuses the
-  conversation when the incoming messages are a strict append of what
-  was already sent (hash-chain match), and the whole transcript rides
-  every request (`history` + `message`). The plugin tracks up to two
-  in-memory conversation slots per account; an unrelated thread can reuse
-  an occupied slot rather than creating another chat. This limit does not
-  delete old sidebar chats. If a turn produces no answer
-  (the stream goes quiet past the idle window, or ends with no text),
-  the same conversation is refreshed once — same chat, same transcript —
-  and the request is retried exactly once; a second failure fails closed
-  with a precise error instead of opening another chat. System prompts
-  fold into the first user turn, tool results return as
-  `[Tool result for <name>]:` user turns.
+- **Infinall uses one sidebar chat** — all bridge requests for the same
+  configured credential and endpoint share a fixed ID, even if you switch
+  models, compact the history, or restart the plugin. The request still
+  carries its own `history` and `message`; the sidebar groups local sessions
+  without the bridge mixing their transcripts. The first use may create
+  one `OpenCode / Magpie` chat and leaves old chats untouched. A no-answer
+  retry uses the same ID and transcript, never a replacement chat.
 - **Arena keeps history server-side** — conversations are reused when the
   incoming messages are a strict append of what was already sent
   (hash-chain match, longest prefix wins); otherwise a fresh conversation
@@ -220,28 +213,29 @@ and fails with actionable guidance when it has none.
 
 ## Models
 
-- **Infinall** — the live catalogue (`GET /api/v1/chat/api/models`) is
-  fetched once per account and cached for 10 minutes; the seven models
-  the site's picker shows are all listed: Claude Fable 5.2, Claude Opus
-  5.5, GPT-6.2 Astra, GPT-6.2 Sol, Claude Sonnet 5.5, GLM 5.3 and Kimi
-  K3.1 Pro. If the live fetch is unavailable, the same seven ship as the
-  fallback list, so Magpie never shows a single model. Any other id the
-  site serves is still accepted verbatim (the site routes it). Entries
-  the site marks `locked` (Infinall Pro) are skipped, as the site's own
-  picker does. The catalogue endpoint is verified to exist (it answers
-  401 without a token, not 404); its response body has not been observed
-  live, so the parser is defensive and any failure falls back silently.
-- **Arena** — the live catalogue (`GET /nextjs-api/model-catalog`) is
-  fetched once per account. The payload is a top-level array of
-  *sections* (`[{arena: "text", models: [...]}, ...]`); only the chat
-  sections (`text`/`vision`/`document`) are listed — image/video/search
-  specialists stay out. UUID ids, display names and publicNames are all
-  accepted as `model` values. The fallback lists 19 models
-  (`arena-direct` plus the 18 chat-arena models from the 2026-12-02
-  snapshot), and chat requests resolve fallback models by id or name
-  even when the live catalogue is empty. The `arena-direct` placeholder
-  always resolves to the account's first chat-capable model, and
-  display names are accepted as model ids.
+The model list is discovered for the signed-in account, not limited to the
+bundled snapshot. The same discovery is used by the host model picker and
+by OpenAI-compatible clients calling `GET /models` through the plugin's
+fetch bridge. Requests share one refresh per account. On failure the plugin
+keeps the last usable list (or the bundled fallback on a cold start).
+
+| Provider | Upstream catalogue | Chat model selection | Bundled fallback |
+| --- | --- | --- | --- |
+| Infinall | `GET /api/v1/chat/api/models` | Unlocked chat models. Use exact IDs or display names; IDs retain their original casing. An unknown ID is passed to Infinall for its own access check. | 7 chat IDs |
+| Arena | `GET /nextjs-api/model-catalog` | Selectable text-output models in the `text`, `vision`, and `document` chat sections, deduplicated by ID. Use UUIDs, display names, or public names. `arena-direct` picks the first eligible live model, or the first bundled model if no live list is available. | 18 chat IDs plus `arena-direct` |
+
+Successful lists are refreshed on the next model-list lookup after the cache lifetime
+(10 minutes for Infinall, 15 minutes for Arena; configurable with
+`modelsTtlMs`). Failed refreshes are retried on a later lookup after a
+10-second cooldown. Hosts that expose provider actions can use
+**Refresh the model catalogue** (`refresh-models`) to retry immediately.
+
+A model appearing in the catalogue does not guarantee that the site lets
+this account run it. Locked/hidden models, quota and sign-in challenges
+still follow the sites' rules. Image, video, search-only Arena models and
+attachment uploads are not wired into this text-chat bridge. The parsers
+and routing are tested with recorded/sanitized contracts and simulated
+responses, not a live run of every model.
 
 Slow models are waited for, not cut off: an Infinall chat gets 10 minutes
 for the first byte and stays alive as long as chunks keep arriving (the
@@ -329,7 +323,7 @@ restart than keep a second copy of it on disk.
 
 ```bash
 bun install        # dev only; the plugin has no runtime dependencies
-bun test           # 619 tests across 46 files
+bun test           # 625 tests across 47 files
 ```
 
 ### Trying it without an account

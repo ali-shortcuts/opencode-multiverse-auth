@@ -29,6 +29,7 @@
 // the `recaptchaToken` option — and fails with actionable guidance when it
 // has none and `allowMissingRecaptcha` is false.
 
+import { resolveCatalogueModel } from "../core/models.mjs"
 import {
   ARENA_COOKIE,
   arenaSessionExpiresAt,
@@ -241,6 +242,7 @@ export const arenaAdapter = {
   actions: [
     { id: "diagnose", label: "Run a self-test" },
     { id: "refresh-usage", label: "Read usage again" },
+    { id: "refresh-models", label: "Refresh the model catalogue" },
     {
       id: "set-recaptcha-token",
       label: "Push a fresh reCAPTCHA token from your browser"
@@ -898,13 +900,13 @@ export const arenaAdapter = {
     // arena-direct fallback.
     const CHAT_ARENAS = new Set(["text", "vision", "document"])
     const CHAT_SENTINEL = 900_000_000_000_000
-    const models = {}
+    const models = Object.create(null)
 
     const addEntry = (entry) => {
       if (!entry || typeof entry !== "object") return
-      if (entry.userSelectable === false) return
-      const id = String(entry.id || entry.uuid || "").trim()
-      const name = String(entry.displayName || entry.publicName || id).trim()
+      if (entry.userSelectable === false || entry.capabilities?.outputCapabilities?.text === false) return
+      const id = [entry.id, entry.uuid].find((value) => typeof value === "string" && value.trim())?.trim()
+      const name = [entry.displayName, entry.publicName, id].find((value) => typeof value === "string" && value.trim())?.trim()
       if (!id || !name) return
       if (models[id]) return // first occurrence wins (one model, many sections)
       // The name a user sees on the site ("claude-opus-5-5") is `publicName`,
@@ -912,7 +914,7 @@ export const arenaAdapter = {
       // an alias so a model id copied from the site — or from this plugin's
       // own fallback list — resolves instead of failing with "not in the
       // catalogue yet".
-      const alias = String(entry.publicName || "").trim()
+      const alias = typeof entry.publicName === "string" ? entry.publicName.trim() : ""
       models[id] = {
         id,
         name,
@@ -944,7 +946,7 @@ export const arenaAdapter = {
       // a partial list is better than none, and the fallback covers the rest.
       for (const section of list) {
         if (!section || typeof section !== "object") continue
-        if (!CHAT_ARENAS.has(String(section.arena || ""))) continue
+        if (!CHAT_ARENAS.has(String(section.arena || "").trim().toLowerCase())) continue
         if (section.complete === false) continue
         if (!Array.isArray(section.models)) continue
         for (const entry of section.models) addEntry(entry)
@@ -992,48 +994,25 @@ export const arenaAdapter = {
       })
     }
 
-    const requested = String(body?.model || "").trim()
-    const catalogue = account.state.get("catalogue") || {}
-    const catalogueByName = account.state.get("catalogueByName") || {}
-    let modelId =
-      catalogue[requested]?.id ||
-      catalogueByName[String(requested).toLowerCase()]?.id ||
-      ""
-    if (!modelId) {
-      // The live catalogue may be empty (the prefetch failed or never
-      // ran); the fallback list still names real models, so resolve
-      // against it by id or by name/alias. The arena-direct placeholder
-      // is excluded here — it is not a real model id and is handled by
-      // the branch below (firstChatModel).
-      const fallback = this.fallbackModels || {}
-      const direct = fallback[requested]
-      if (direct && direct.id && direct.id !== "arena-direct") modelId = direct.id
-      if (!modelId) {
-        const want = String(requested).toLowerCase()
-        const hit = Object.values(fallback).find(
-          (m) =>
-            m && m.id && m.id !== "arena-direct" &&
-            [m.id, m.name, m.alias]
-              .filter(Boolean)
-              .some((k) => String(k).toLowerCase() === want)
-        )
-        if (hit) modelId = hit.id
-      }
+    const requested = String(body?.model || "").trim() || "arena-direct"
+    const direct = requested.toLowerCase() === "arena-direct"
+    const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requested)
+    let modelId = resolveCatalogueModel(account, requested)?.id
+    if (!modelId && !isUUID) {
+      await ctx.ensureCatalogue?.()
+      modelId = resolveCatalogueModel(account, requested, this.fallbackModels)?.id
     }
-    if (!modelId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requested)) {
-      modelId = requested
-    }
-    // The arena-direct placeholder always resolves to the account's first
-    // chat-capable model from the catalogue.
-    if (!modelId && requested === "arena-direct") {
-      modelId = account.state.get("firstChatModel") || ""
+    if (!modelId && isUUID) modelId = requested
+    if (direct) {
+      const catalogue = account.state.get("catalogue") || this.fallbackModels
+      modelId = Object.values(catalogue).find((model) => model.id !== "arena-direct")?.id
     }
     if (!modelId) {
       const { status, body: payload } = sseErrorResponse(
         502,
         `Arena model "${requested || "(default)"}" is not in the account's catalogue yet. ` +
           `Use an id from the catalogue (they look like UUIDs), the "arena-direct" ` +
-          `placeholder, or run the "refresh-usage" action once online.`
+          `placeholder, or run the "refresh-models" action once online.`
       )
       return new Response(payload, {
         status,

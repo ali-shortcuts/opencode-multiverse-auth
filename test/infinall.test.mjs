@@ -116,7 +116,7 @@ describe("infinall provider", () => {
         expect(form.get("message")).toBe("second question")
         expect(form.get("model")).toBe("claude-opus-5-5")
         expect(form.get("user_seq")).toBe("1")
-        expect(form.get("title")).toBe("first question")
+        expect(form.get("title")).toBe("OpenCode / Magpie")
         expect(form.get("doc_ids")).toBe("[]")
         expect(form.get("conversation_id").startsWith("conversation-")).toBe(true)
         const history = JSON.parse(form.get("history"))

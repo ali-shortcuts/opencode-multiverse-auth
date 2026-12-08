@@ -136,17 +136,9 @@ describe("opencode 2.x surface", () => {
   test("the sdk hook swaps the placeholder key and routes through the loader", async () => {
     const { setup } = await import("../opencode2.mjs")
     const { ctx, seen } = mockCtx()
-    await setup(ctx)
-
-    const lane = seen.hooks.find((h) => h.providerID === "infinall")
-    expect(lane).toBeTruthy()
-
-    const opts = { apiKey: "SDK-KEY", baseURL: "https://example.invalid/v1" }
-    await seen.sdkHook({ options: opts })
-    // The key the SDK was built with never goes out: it is replaced per request.
-    expect(opts.apiKey).toBe("opencode2-v1-key")
-    expect(typeof opts.fetch).toBe("function")
-
+    ctx.integration.connection.active = async (id) => id === "infinall"
+      ? { type: "key", key: "refresh_token=test" }
+      : undefined
     const calls = []
     const original = globalThis.fetch
     globalThis.fetch = async (url) => {
@@ -154,6 +146,14 @@ describe("opencode 2.x surface", () => {
       return new Response("{}", { status: 200 })
     }
     try {
+      await setup(ctx)
+
+      const lane = seen.hooks.find((h) => h.providerID === "infinall")
+      expect(lane).toBeTruthy()
+      const opts = { apiKey: "SDK-KEY", baseURL: "https://example.invalid/v1" }
+      await seen.sdkHook({ options: opts })
+      expect(opts.apiKey).toBe("opencode2-v1-key")
+      expect(typeof opts.fetch).toBe("function")
       await opts.fetch(`${opts.baseURL}/chat/completions`, {
         method: "POST",
         headers: { authorization: `Bearer ${opts.apiKey}` },
@@ -163,9 +163,55 @@ describe("opencode 2.x surface", () => {
       globalThis.fetch = original
     }
     // The lane's own base URL replaced the configured one.
-    expect(calls.length).toBe(1)
-    expect(calls[0]).not.toContain("example.invalid")
-    expect(calls[0]).toContain("infinall")
+    expect(calls.length).toBeGreaterThan(0)
+    expect(calls.every((url) => new URL(url).hostname === "api.infinall.ai")).toBe(true)
+  })
+
+  test("a delayed catalogue from the previous credential cannot replace the active one", async () => {
+    const { setup } = await import("../opencode2.mjs")
+    const { ctx } = mockCtx()
+    let credential = "old-fixture"
+    let startedOld
+    const oldStarted = new Promise((resolve) => { startedOld = resolve })
+    let finishOld
+    const oldList = new Promise((resolve) => { finishOld = resolve })
+    let switchAccount
+    const switchSignal = new Promise((resolve) => { switchAccount = resolve })
+    let newPublished
+    const published = new Promise((resolve) => { newPublished = resolve })
+    const ids = []
+    ctx.integration.connection.active = async () => ({ type: "key", key: credential })
+    ctx.event.subscribe = async function* () {
+      await switchSignal
+      yield { type: "credential.switched", data: { integrationID: "fixture" } }
+    }
+    ctx.provider.transform = async (fn) => fn({ add: ({ models }) => {
+      ids.push(...models.map((entry) => entry.id))
+      if (ids.includes("new-model")) newPublished()
+    } })
+    const stop = await setup(ctx, {
+      InfinallAuthPlugin: async () => ({
+        auth: { provider: "fixture" },
+        provider: {
+          async models(_, { auth }) {
+            if (auth.key === "new-fixture") return { "new-model": { id: "new-model" } }
+            startedOld()
+            return oldList
+          }
+        }
+      })
+    })
+    try {
+      await oldStarted
+      credential = "new-fixture"
+      switchAccount()
+      await published
+      finishOld({ "old-model": { id: "old-model" } })
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(ids).toEqual(["new-model"])
+    } finally {
+      stop()
+    }
   })
 
   test("the sdk hook is idempotent for one options object", async () => {

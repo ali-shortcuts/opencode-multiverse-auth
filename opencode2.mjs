@@ -301,40 +301,35 @@ async function setupPlugin(ctx, fn, live, options) {
 
   // The account's own model list, read once the sign-in settles. 2.x has no
   // provider.models hook, so this runs here and reloads on account change.
-  let refreshing = null
-  const refresh = () => {
-    if (refreshing) return refreshing
-    refreshing = (async () => {
-      try {
-        if (!authID || typeof hooks.provider?.models !== "function") return
-        const a = await getAuth()
-        if (!a) return
-        const got = await Promise.resolve()
-          .then(() => hooks.provider.models({ id: authID, models: provider.models ?? {} }, { auth: a }))
-          .catch(() => null)
-        if (!got || typeof got !== "object") return
-        const models = modelsFrom(got)
-        if (!models.length) return
-        await ctx.provider?.transform?.((editor) => {
-          editor.add?.({
-            info: {
-              id: authID,
-              integrationID: authID,
-              name: String(provider.name ?? authID),
-              activation: "auto",
-              package: npm,
-              ...(baseURL ? { settings: { baseURL: String(baseURL) } } : {})
-            },
-            models
-          })
-        })
-        await ctx.provider?.reload?.()
-        await ctx.model?.reload?.()
-      } finally {
-        refreshing = null
-      }
-    })()
-    return refreshing
+  let refreshGeneration = 0
+  const refresh = async () => {
+    const generation = ++refreshGeneration
+    const current = () => live.on && generation === refreshGeneration
+    if (!authID || typeof hooks.provider?.models !== "function") return
+    const a = await getAuth()
+    if (!current() || (!a && generation === 1)) return
+    const got = a
+      ? await hooks.provider.models({ id: authID, models: provider.models ?? {} }, { auth: a })
+      : provider.models ?? {}
+    if (!got || typeof got !== "object" || !current()) return
+    const models = modelsFrom(got)
+    await ctx.provider?.transform?.((editor) => {
+      if (!current()) return
+      editor.add?.({
+        info: {
+          id: authID,
+          integrationID: authID,
+          name: String(provider.name ?? authID),
+          activation: "auto",
+          package: npm,
+          ...(baseURL ? { settings: { baseURL: String(baseURL) } } : {})
+        },
+        models
+      })
+    })
+    if (!current()) return
+    await ctx.provider?.reload?.()
+    if (current()) await ctx.model?.reload?.()
   }
   void refresh().catch(() => {})
 
@@ -347,10 +342,10 @@ async function setupPlugin(ctx, fn, live, options) {
           if (!live.on) return
           if (event?.type === "credential.switched" && event?.data?.integrationID === authID) {
             loaded = null
-            await refresh()
+            void refresh().catch(() => {})
           } else if (event?.type === "credential.updated") {
             loaded = null
-            await refresh()
+            void refresh().catch(() => {})
           }
         }
       } catch {}

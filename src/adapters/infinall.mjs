@@ -11,14 +11,17 @@
 //   GET  /chat/api/runs/{run_id}/events      SSE: text / model / context /
 //                                            error / [DONE]
 //
-// The client keeps no server-side thread: every request carries the whole
-// transcript (`history` + `message`), so the bridge is stateless apart from
-// the access-token cache. Tools ride the honest JSON text convention; tool
+// Every request carries the whole transcript (`history` + `message`),
+// and the bridge uses a single conversation ID per credential and endpoint.
+// Tools ride the honest JSON text convention; tool
 // results are folded back as `[Tool result for <name>]:` user turns, and the
 // system prompt is folded into the first user turn — exactly what the web
 // client's own transcripts look like.
 
-import { fingerprint } from "../core/cache.mjs"
+import { resolveCatalogueModel } from "../core/models.mjs"
+import { createHash } from "node:crypto"
+import { credentialIdentity } from "../core/cache.mjs"
+import { normaliseBaseURL } from "../core/url.mjs"
 import {
   normaliseInfinallRefresh,
   jwtExp,
@@ -180,63 +183,11 @@ export function splitMessages(messages, toolPrompt = "") {
 }
 
 // --- conversation sessions -------------------------------------------------
-//
-// WHY THIS EXISTS — the defect it fixes.
-//
-// Every chat() call used to mint a brand-new `conversation-<random-uuid>`
-// and send it as the `conversation_id` form field, so the site recorded one
-// brand-new sidebar chat per request — 20+ chats in a few minutes when an
-// agent drove the lane. Worse, each of those chats is memory-less on the
-// site: a fresh thread cannot know what is in progress.
-//
-// The protocol doc used to call `conversation_id` "a client-side label, not
-// a server thread". Live evidence from the owner contradicts the second half:
-// the site persists one sidebar chat per distinct `conversation_id`, so the
-// id IS the thread identity as far as the site's UI — and the model's
-// memory — is concerned. The fix therefore treats the id as the thread:
-//
-//   * ONE active conversation per account. A follow-up reuses the active
-//     thread's id, so the site keeps one chat and the model keeps its
-//     context.
-//   * The transcript (`history` + `message`) is sent on every request.
-//     The hash chain matches follow-ups, and the retry resends the exact
-//     same transcript and conversation ID.
-//   * The store tracks at most two in-memory slots per account. When both
-//     are live, unmatched transcripts use an existing slot. Expiry and
-//     replacement can still create new IDs over time.
-//   * EXPLICIT STATE MACHINE per conversation:
-//     idle -> answering -> idle (answered) | stuck (no answer)
-//     stuck -> refreshing (the single refresh retry) -> idle | dead
-//     A record that reaches `dead` is never reused; it is only replaced.
-//   * STUCK DETECTION rides the existing idle watchdog (sseLines throws
-//     `Stream idle timeout after … ms` when no chunk arrives in the
-//     window) plus the empty-answer check: a turn that ends with zero text
-//     is a no-answer, not a tiny reply.
-//   * SINGLE REFRESH RETRY, exactly once per request, same conversation,
-//     same transcript. A second no-answer fails closed with a precise 502
-//     — never a new chat, never a loop.
-//   * FAIL-SAFE: if the per-account store is unavailable (anything throws
-//     while reading it), the lane falls back to the old one-shot behaviour
-//     for that request only — fresh id, no retry — and logs it. The
-//     transcript is still sent whole, so even the fallback preserves the
-//     model's memory; only the site-side thread grouping is lost.
-//
-// The store lives in `account.state` (per-account, keyed by the SHA-256
-// credentialIdentity digest, exactly like Arena's `conversations` map), so
-// two accounts can never share a thread. It is in-memory only: a process
-// restart starts with an empty store and the first request opens one new
-// conversation — the same as the old behaviour for exactly one request.
-//
-// No user content is ever stored in a record or written to a log line: a
-// record holds only the id, the transcript hash chain, the state, the
-// timestamps, the turn count and the transition log. The hash chain uses
-// fingerprint(), which cache.mjs documents as the right hash for exactly
-// this — a conversation hash-chain inside one account's own state.
 
-export const INFINALL_CONVERSATION_LIMIT = 2
-export const INFINALL_CONVERSATION_TTL_MS = 24 * 60 * 60 * 1000
-const INFINALL_CONVERSATION_STORE_KEY = "infinallConversations"
+const INFINALL_BASE = "https://api.infinall.ai/api/v1"
 const INFINALL_MAX_TRANSITIONS = 8
+const INFINALL_CONVERSATION_TITLE = "OpenCode / Magpie"
+const conversations = new WeakMap()
 
 /**
  * Thrown by a turn function when the run produced NO answer at all and the
@@ -281,76 +232,32 @@ export function shortConversationId(id) {
 }
 
 /**
- * hashInfinallTranscript(messages, model) -> string[].
- *
- * The append-only chain over the transcript the site actually receives
- * (the split form: history turns in order, then the newest user turn).
- * A follow-up is the stored chain plus at most one assistant reply and
- * one new user turn; anything else is a different conversation. The seed
- * carries the model, so two models never share a chain.
- *
- * @param {Array<{ role?: string, content?: string }>} messages
- * @param {string} model
- * @returns {string[]}
+ * The account keeps one opaque wire ID even when host history is compacted,
+ * the model switches, a run fails, or the host restarts. Derive it from the
+ * configured credential (not the short-lived access token), scoped to the
+ * endpoint. The one-way name is encoded as an RFC 9562 UUIDv8; neither the
+ * source credential nor the account-context key is sent as the ID.
  */
-export function hashInfinallTranscript(messages, model) {
-  const hashes = []
-  let acc = fingerprint(`infinall:${model}`)
-  for (const message of Array.isArray(messages) ? messages : []) {
-    acc = fingerprint(
-      `${acc}|${String(message?.role || "").toLowerCase()}|${JSON.stringify(message?.content ?? "")}`
-    )
-    hashes.push(acc)
+export function infinallConversationId(account) {
+  if (typeof account?.credential?.value !== "string" || !account.credential.value.trim()) {
+    throw new Error("Infinall needs a configured credential for its fixed conversation.")
   }
-  return hashes
+  const base = normaliseBaseURL(account.opts?.apiBase || INFINALL_BASE, "Infinall")
+  const accountKey = credentialIdentity("infinall", account.credential)
+  const bytes = createHash("sha256").update(`infinall:conversation:v1\0${base}\0${accountKey}`).digest()
+  bytes[6] = (bytes[6] & 0x0f) | 0x80
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = bytes.toString("hex", 0, 16)
+  return `conversation-${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
 }
 
-/**
- * The per-account store, or null when it cannot be read (fail-safe: the
- * caller falls back to one-shot behaviour for that request and logs it).
- * The shape is validated, so a corrupt or foreign value in state can
- * never crash chat() — it is replaced with a fresh store.
- *
- * @param {import("../core/types.mjs").AccountContext} account
- * @returns {{ slots: Array<Object>, activeId: string | null } | null}
- */
-export function getInfinallConversationStore(account) {
-  try {
-    const state = account?.state
-    if (!state || typeof state.get !== "function" || typeof state.set !== "function") {
-      return null
-    }
-    const existing = state.get(INFINALL_CONVERSATION_STORE_KEY)
-    if (existing && typeof existing === "object" && Array.isArray(existing.slots) &&
-        existing.slots.length <= INFINALL_CONVERSATION_LIMIT &&
-        existing.slots.every((slot) => slot && typeof slot.id === "string" &&
-          Array.isArray(slot.hashes) && Array.isArray(slot.transitions) &&
-          Number.isFinite(slot.lastUsedAt) && Number.isInteger(slot.turns))) {
-      return existing
-    }
-    const store = { slots: [], activeId: null }
-    state.set(INFINALL_CONVERSATION_STORE_KEY, store)
-    return store
-  } catch {
-    return null
+export function getInfinallConversation(account) {
+  let record = conversations.get(account)
+  if (!record) {
+    record = { id: infinallConversationId(account), state: "idle", turns: 0, transitions: [], inFlight: null }
+    conversations.set(account, record)
   }
-}
-
-/**
- * Drop expired slots (TTL) and clear pointers at them. Expired means the
- * site has long forgotten the thread; reusing it would post into a dead
- * chat, so it is evicted instead of reused.
- *
- * @param {{ slots: Array<Object>, activeId: string | null }} store
- * @param {number} [now]
- */
-export function pruneInfinallConversations(store, now = Date.now()) {
-  const before = store.slots.length
-  store.slots = store.slots.filter((slot) => slot.inFlight || now - slot.lastUsedAt <= INFINALL_CONVERSATION_TTL_MS)
-  if (before !== store.slots.length) {
-    const live = new Set(store.slots.map((slot) => slot.id))
-    if (store.activeId && !live.has(store.activeId)) store.activeId = null
-  }
+  return record
 }
 
 /**
@@ -380,144 +287,15 @@ export function recordInfinallTransition(record, to, reason, now = Date.now(), l
   return record
 }
 
-/**
- * pickInfinallConversation(store, hashes) -> the reusable live record, or null.
- *
- * A stored thread matches only when its hash chain is a strict prefix of
- * the incoming transcript's chain and the incoming chain adds one or two
- * entries (one assistant reply and one new user turn). A dead record never
- * matches: a dead thread stays dead. An expired record is pruned first.
- * The longest matching chain wins.
- *
- * @param {{ slots: Array<Object>, activeId: string | null }} store
- * @param {string[]} hashes
- * @param {number} [now]
- * @returns {Object | null}
- */
-export function pickInfinallConversation(store, hashes, now = Date.now()) {
-  pruneInfinallConversations(store, now)
-  let best = null
-  for (const entry of store.slots) {
-    if (entry.state === "dead") continue
-    const stored = entry.hashes
-    if (!stored.length) continue
-    const added = hashes.length - stored.length
-    if (added < 1 || added > 2) continue
-    if (hashes[hashes.length - 1] === stored[stored.length - 1]) continue
-    let match = true
-    for (let i = 0; i < stored.length; i += 1) {
-      if (stored[i] !== hashes[i]) {
-        match = false
-        break
-      }
-    }
-    if (match && (!best || stored.length > best.hashes.length)) best = entry
-  }
-  return best
-}
-
-/**
- * resolveInfinallConversation(store, hashes) -> { record, created, replacedId }.
- *
- * THE single allocation point. Every conversation id the lane ever sends
- * comes from here — no other path creates one, so no error path can
- * silently spawn a new empty chat. The policy, in order:
- *
- *   1. a live thread whose chain the transcript extends -> reuse it;
- *   2. a free slot (fewer than 2 conversations) -> create one;
- *   3. a dead slot exists -> replace the OLDEST dead one (exactly one
- *      replacement), carrying the new transcript's memory with it;
- *   4. two live slots and no match -> reuse the ACTIVE one (most
- *      recently used); if it is mid-turn, fall back to the spare. Never
- *      create a third.
- *
- * A new record starts with the incoming transcript's chain, and a
- * reused record's chain advances to it as well: the stored chain is the
- * transcript most recently SENT for this thread. That is what lets a
- * stuck thread heal — a follow-up extending the attempted transcript
- * still matches, so the next request reuses the thread instead of
- * orphaning it. Completion counts the answer but never rewrites the chain,
- * so an older parallel request cannot overwrite a newer transcript.
- *
- * @param {{ slots: Array<Object>, activeId: string | null }} store
- * @param {string[]} hashes
- * @param {number} [now]
- * @returns {{ record: Object, created: boolean, replacedId: string | null }}
- */
-export function resolveInfinallConversation(store, hashes, now = Date.now()) {
-  pruneInfinallConversations(store, now)
-  const reusable = pickInfinallConversation(store, hashes, now)
-  if (reusable) {
-    reusable.hashes = [...hashes]
-    store.activeId = reusable.id
-    return { record: reusable, created: false, replacedId: null }
-  }
-
-  const create = () => {
-    const record = {
-      id: `conversation-${randomId()}`,
-      hashes: [...hashes],
-      state: "idle",
-      createdAt: now,
-      lastUsedAt: now,
-      turns: 0,
-      transitions: []
-    }
-    store.slots.push(record)
-    store.activeId = record.id
-    return record
-  }
-
-  if (store.slots.length < INFINALL_CONVERSATION_LIMIT) {
-    return { record: create(), created: true, replacedId: null }
-  }
-
-  const dead = store.slots
-    .filter((slot) => slot.state === "dead")
-    .sort((a, b) => a.lastUsedAt - b.lastUsedAt || a.createdAt - b.createdAt)
-  if (dead.length) {
-    const victim = dead[0]
-    const replacedId = victim.id
-    store.slots = store.slots.filter((slot) => slot !== victim)
-    return { record: create(), created: true, replacedId }
-  }
-
-  // Two live slots and a transcript that extends neither: reuse the active
-  // thread rather than opening a third chat. The spare is the fallback
-  // when the active one is mid-turn.
-  const active = store.slots.find((slot) => slot.id === store.activeId && slot.state !== "dead")
-  const spare = store.slots.find((slot) => !slot.inFlight)
-  const record = active && !active.inFlight ? active : spare || active || store.slots[0]
-  record.hashes = [...hashes]
-  store.activeId = record.id
-  return { record, created: false, replacedId: null }
-}
-
-/**
- * infinallConversationSnapshot(store) -> redacted state summary. No full
- * ids, no titles, no content: only short id suffixes, states, turn
- * counts, timestamps and transition reasons. This is what "the plugin
- * knows whether it is answering or stuck" looks like from the outside.
- *
- * @param {{ slots: Array<Object>, activeId: string | null } | null} store
- * @returns {{ activeId: string | null, inFlight: Object | null, slots: Array<Object> } | null}
- */
-export function infinallConversationSnapshot(store) {
-  if (!store) return null
-  const active = store.slots.find((slot) => slot.id === store.activeId && slot.inFlight)
-    || store.slots.find((slot) => slot.inFlight)
+/** Redacted session diagnostics: no messages, credentials, or full ID. */
+export function infinallConversationSnapshot(record) {
+  if (!record) return null
   return {
-    activeId: store.activeId ? `…${shortConversationId(store.activeId)}` : null,
-    inFlight: active
-      ? { conversationId: `…${shortConversationId(active.id)}`, ...active.inFlight }
-      : null,
-    slots: store.slots.map((slot) => ({
-      id: `…${shortConversationId(slot.id)}`,
-      state: slot.state,
-      turns: slot.turns,
-      lastUsedAt: slot.lastUsedAt,
-      transitions: slot.transitions.map((t) => ({ ...t }))
-    }))
+    id: `…${shortConversationId(record.id)}`,
+    state: record.state,
+    turns: record.turns,
+    inFlight: record.inFlight ? { ...record.inFlight } : null,
+    transitions: record.transitions.map((transition) => ({ ...transition }))
   }
 }
 
@@ -541,6 +319,7 @@ export const infinallAdapter = {
   actions: [
     { id: "diagnose", label: "Run a self-test" },
     { id: "refresh-usage", label: "Read usage again" },
+    { id: "refresh-models", label: "Refresh the model catalogue" },
     { id: "refresh-session", label: "Exchange the refresh token now" },
     { id: "browser-sign-in", label: "Sign in in your browser" },
     { id: "sign-in-status", label: "Show sign-in status" }
@@ -553,7 +332,7 @@ export const infinallAdapter = {
   },
 
   defaults: {
-    apiBase: "https://api.infinall.ai/api/v1",
+    apiBase: INFINALL_BASE,
     // Live model catalogue: GET /api/v1/chat/api/models (chat-service
     // path, Bearer access token). The route is VERIFIED to exist — an
     // unauthenticated call answers 401 "No authentication token
@@ -619,6 +398,7 @@ export const infinallAdapter = {
     "claude-fable-5-2": {
       id: "claude-fable-5-2",
       name: "Claude Fable 5.2 (Infinall)",
+      alias: "Claude Fable 5.2",
       limit: { context: 200_000, output: 32_000 },
       tool_call: true,
       reasoning: true,
@@ -627,6 +407,7 @@ export const infinallAdapter = {
     "claude-opus-5-5": {
       id: "claude-opus-5-5",
       name: "Claude Opus 5.5 (Infinall)",
+      alias: "Claude Opus 5.5",
       limit: { context: 200_000, output: 32_000 },
       tool_call: true,
       reasoning: true,
@@ -635,6 +416,7 @@ export const infinallAdapter = {
     "gpt-6.2-astra": {
       id: "gpt-6.2-astra",
       name: "GPT-6.2 Astra (Infinall)",
+      alias: "GPT-6.2 Astra",
       limit: { context: 200_000, output: 32_000 },
       tool_call: true,
       reasoning: false,
@@ -643,6 +425,7 @@ export const infinallAdapter = {
     "gpt-6.2-sol": {
       id: "gpt-6.2-sol",
       name: "GPT-6.2 Sol (Infinall)",
+      alias: "GPT-6.2 Sol",
       limit: { context: 200_000, output: 32_000 },
       tool_call: true,
       reasoning: false,
@@ -651,6 +434,7 @@ export const infinallAdapter = {
     "claude-sonnet-5-5": {
       id: "claude-sonnet-5-5",
       name: "Claude Sonnet 5.5 (Infinall)",
+      alias: "Claude Sonnet 5.5",
       limit: { context: 200_000, output: 32_000 },
       tool_call: true,
       reasoning: true,
@@ -659,6 +443,7 @@ export const infinallAdapter = {
     "FW-GLM-5.3": {
       id: "FW-GLM-5.3",
       name: "GLM 5.3 (Infinall)",
+      alias: "GLM 5.3",
       limit: { context: 200_000, output: 32_000 },
       tool_call: true,
       reasoning: false,
@@ -667,6 +452,7 @@ export const infinallAdapter = {
     "Kimi-K3.1-Pro": {
       id: "Kimi-K3.1-Pro",
       name: "Kimi K3.1 Pro (Infinall)",
+      alias: "Kimi K3.1 Pro",
       limit: { context: 200_000, output: 32_000 },
       tool_call: true,
       reasoning: false,
@@ -697,15 +483,16 @@ export const infinallAdapter = {
       : Array.isArray(payload?.models)
         ? payload.models
         : []
-    const models = {}
+    const models = Object.create(null)
     for (const entry of list) {
       if (!entry || typeof entry !== "object") continue
       if (entry.locked === true) continue
-      const id = String(entry.id || "").trim()
-      if (!id) continue
-      const name = String(entry.name || id).trim()
+      const id = typeof entry.id === "string" ? entry.id.trim() : ""
+      if (!id || Object.hasOwn(models, id)) continue
+      const name = (typeof entry.name === "string" && entry.name.trim()) || id
       models[id] = {
         id,
+        alias: name.replace(/ \(Infinall\)$/i, ""),
         name: name.endsWith(" (Infinall)") ? name : `${name} (Infinall)`,
         limit: defaults.limit,
         tool_call: defaults.tool_call,
@@ -714,6 +501,15 @@ export const infinallAdapter = {
       }
     }
     return models
+  },
+
+  // Unlike an unknown response shape, an all-locked list is a valid
+  // account answer. Do not replace it with seemingly selectable defaults.
+  isAuthoritativeEmptyCatalogue(payload) {
+    const list = Array.isArray(payload) ? payload : payload?.models
+    return Array.isArray(list) && list.length > 0 && list.every(
+      (entry) => typeof entry?.id === "string" && entry.id.trim() && entry.locked === true
+    )
   },
 
   /**
@@ -1016,79 +812,45 @@ export const infinallAdapter = {
       })
     }
 
-    // --- conversation session: reuse the thread, preserve its memory ----
-    //
-    // The transcript the caller sent IS the memory: split.history holds
-    // every earlier turn and split.message is the newest one. The hash
-    // chain over that transcript is the reuse key. A follow-up matches
-    // when it strictly extends the stored chain. Even when the cap forces
-    // allocation to reuse an unmatched slot, the request sends its own
-    // transcript rather than depending on server-side memory.
-    const chain = hashInfinallTranscript(
-      [...split.history, { role: "user", content: split.message }],
-      requested
-    )
-    const store = getInfinallConversationStore(account)
-    let record = null
-    const turn = { startedAt: Date.now(), lastChunkAt: Date.now() }
-    let conversationId
-    if (store) {
-      const allocation = resolveInfinallConversation(store, chain)
-      record = allocation.record
-      if (allocation.created) {
-        ctx.log?.warn?.(
-          `infinall: new conversation …${shortConversationId(record.id)}` +
-            (allocation.replacedId
-              ? ` (replaced dead …${shortConversationId(allocation.replacedId)}; at most ${INFINALL_CONVERSATION_LIMIT} conversations per account)`
-              : ` (slot ${store.slots.length} of ${INFINALL_CONVERSATION_LIMIT})`)
-        )
-      } else {
-        ctx.log?.debug?.(`infinall: reusing conversation …${shortConversationId(record.id)}`)
-      }
-      recordInfinallTransition(
-        record,
-        "answering",
-        allocation.created ? "new-conversation" : "reuse",
-        Date.now(),
-        ctx.log
-      )
-      record.inFlight = turn
-      record.lastUsedAt = turn.startedAt
-      conversationId = record.id
-    } else {
-      // Fail-safe: the store is unavailable, so this request is one-shot
-      // (fresh id, no reuse, no refresh retry), exactly as before. The
-      // transcript is still sent whole, so the model keeps its memory;
-      // only the site-side thread grouping is lost for this request.
-      conversationId = `conversation-${randomId()}`
-      ctx.log?.warn?.(
-        "infinall: conversation store unavailable — one-shot conversation (no reuse, no refresh retry)"
-      )
+    let model = resolveCatalogueModel(account, requested, this.fallbackModels)
+    if (model === undefined) {
+      await ctx.ensureCatalogue?.()
+      model = resolveCatalogueModel(account, requested, this.fallbackModels)
     }
+    if (model === null) {
+      const { status, body: payload, headers } = sseErrorResponse(400, "That Infinall model name is ambiguous. Use the exact model ID from the catalogue.")
+      return new Response(payload, { status, headers })
+    }
+    // Unknown IDs can still go straight to Infinall, which decides access.
+    // For known models always keep the provider's original spelling/case.
+    const modelId = model?.id || requested
 
-    // A slot can serve parallel requests when both slots are occupied.
-    // Only its newest request may change the slot's transcript or state.
-    const ownsSlot = () => record?.inFlight === turn
+    const record = getInfinallConversation(account)
+    const conversationId = record.id
+    const turn = { startedAt: Date.now(), lastChunkAt: Date.now() }
+    record.inFlight = turn
+    recordInfinallTransition(record, "answering", "fixed-conversation", turn.startedAt, ctx.log)
+
+    // Parallel runs use the same remote ID. Only the latest turn owns the
+    // displayed state; an older completion cannot clear a newer run.
+    const ownsTurn = () => record.inFlight === turn
     const endTurn = (state, reason) => {
-      if (!ownsSlot()) return
+      if (!ownsTurn()) return
       record.inFlight = null
-      record.lastUsedAt = Date.now()
-      recordInfinallTransition(record, state, reason, record.lastUsedAt, ctx.log)
+      recordInfinallTransition(record, state, reason, Date.now(), ctx.log)
     }
     let turnDone = false
-    const progress = record
-      ? {
-          conversationId: record.id,
-          onChunk: () => { turn.lastChunkAt = Date.now() },
-          onStuck: (reason) => endTurn("stuck", reason),
-          onDone: (outcome) => {
-            if (turnDone) return
-            turnDone = true
-            if (outcome === "complete") record.turns += 1
-            if (outcome !== "error") endTurn("idle", outcome === "complete" ? "answered" : "reverted")
-          }
-        }
-      : null
+    const progress = {
+      conversationId,
+      onChunk: () => { turn.lastChunkAt = Date.now() },
+      onStuck: (reason) => endTurn("stuck", reason),
+      onDone: (outcome) => {
+        if (turnDone) return
+        turnDone = true
+        if (outcome === "complete") record.turns += 1
+        if (outcome !== "error") endTurn("idle", outcome === "complete" ? "answered" : "reverted")
+      }
+    }
 
     const timeZone =
       opts.timeZone ||
@@ -1106,17 +868,15 @@ export const infinallAdapter = {
       // ctx.fetch carries the caller's abort signal.
       const form = new FormData()
       form.append("message", split.message)
-      // The resolved conversation: reused across follow-ups, so the site
-      // keeps one chat and the model keeps its memory. A fresh id is
-      // minted ONLY by resolveInfinallConversation, never here.
+      // Never allocate a different conversation in chat or on retry.
       form.append("conversation_id", conversationId)
-      form.append("model", requested)
+      form.append("model", modelId)
       form.append("history", JSON.stringify(split.history))
       form.append("doc_ids", "[]")
       form.append("user_seq", String(split.userSeq))
       form.append("brand_id", "")
       form.append("web_search", opts.webSearch === true ? "true" : "false")
-      form.append("title", split.title)
+      form.append("title", INFINALL_CONVERSATION_TITLE)
       form.append("time_zone", timeZone)
 
       return (ctx.fetch || account.raw)("/chat/api/chat", {
@@ -1203,13 +963,13 @@ export const infinallAdapter = {
 
       const wantsTools = Array.isArray(body?.tools) && body.tools.length > 0
       const turnResponse = wantsTools
-        ? await this.toolTurn(events.body, requested, body.tools, account, {
+        ? await this.toolTurn(events.body, modelId, body.tools, account, {
             signal: ctx.signal,
             toolChoice: body.tool_choice,
             idleTimeoutMs,
             progress
           })
-        : await this.streamTurn(events.body, requested, account, {
+        : await this.streamTurn(events.body, modelId, account, {
             signal: ctx.signal,
             idleTimeoutMs,
             progress
@@ -1229,13 +989,13 @@ export const infinallAdapter = {
         if (!turnRan) progress?.onDone?.("revert")
         return response
       } catch (error) {
-        if (error?.code === "INFINALL_NO_ANSWER" && progress && !refreshed) {
+        if (error?.code === "INFINALL_NO_ANSWER" && !refreshed) {
           if (ctx.signal?.aborted) {
             endTurn("idle", "aborted")
             throw ctx.signal.reason
           }
           refreshed = true
-          if (ownsSlot()) {
+          if (ownsTurn()) {
             recordInfinallTransition(record, "stuck", error.reason, Date.now(), ctx.log)
             recordInfinallTransition(record, "refreshing", "single-refresh-retry", Date.now(), ctx.log)
           }
@@ -1246,7 +1006,7 @@ export const infinallAdapter = {
           const { status, body: payload } = sseErrorResponse(
             502,
             `Infinall chat produced no answer (${error.reason}) after one conversation refresh and retry. ` +
-              `The conversation was kept — no new chat was opened. Try the request again, or start a new conversation.`
+              `The conversation was kept — no new chat was opened. Try the request again using the same conversation.`
           )
           return new Response(payload, {
             status,
