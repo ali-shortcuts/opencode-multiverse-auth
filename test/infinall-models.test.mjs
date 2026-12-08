@@ -361,8 +361,9 @@ describe("infinall slow-model waiting", () => {
     }
   })
 
-  test("chat fails (not hangs) when the stream stays dead past the window", async () => {
+  test("chat refreshes once and retries when the stream stays dead past the window", async () => {
     const original = globalThis.fetch
+    const chatPosts = []
 
     globalThis.fetch = async (input, init = {}) => {
       const url = new URL(input instanceof Request ? input.url : String(input))
@@ -373,6 +374,13 @@ describe("infinall slow-model waiting", () => {
         })
       }
       if (url.pathname.endsWith("/chat/api/chat")) {
+        const form = init.body
+        chatPosts.push({
+          conversationId: form.get("conversation_id"),
+          message: form.get("message"),
+          history: form.get("history"),
+          model: form.get("model")
+        })
         return new Response(JSON.stringify({ run_id: "run_dead" }), {
           status: 200,
           headers: { "content-type": "application/json" }
@@ -396,12 +404,25 @@ describe("infinall slow-model waiting", () => {
           messages: [{ role: "user", content: "answer, if you can" }]
         })
       })
-      // Phase 1 fails before any header is committed, so the idle
-      // timeout surfaces inside the stream as an error event, not as a
-      // hung request.
-      expect(chatRes.status).toBe(200)
-      const joined = await readAll(chatRes)
-      expect(joined).toContain("Stream idle timeout after 100 ms")
+      // v2.8.0: a stuck turn refreshes the SAME conversation once and
+      // retries it exactly once; when the retry also stays dead, the lane
+      // fails closed with a precise 502 — never a new chat, never a loop.
+      expect(chatRes.status).toBe(502)
+      const data = await chatRes.json()
+      expect(data.error.message).toContain("produced no answer")
+      expect(data.error.message).toContain("idle-timeout")
+      expect(data.error.message).toContain("one conversation refresh and retry")
+      expect(data.error.message).toContain("no new chat was opened")
+      // Exactly one refresh retry: two chat POSTs, no more.
+      expect(chatPosts).toHaveLength(2)
+      // The refresh preserves the conversation AND its memory: same
+      // conversation id, same message, same history, same model on both
+      // attempts — a refresh that wiped the memory would be as bad as a
+      // new chat.
+      expect(chatPosts[1].conversationId).toBe(chatPosts[0].conversationId)
+      expect(chatPosts[1].message).toBe(chatPosts[0].message)
+      expect(chatPosts[1].history).toBe(chatPosts[0].history)
+      expect(chatPosts[1].model).toBe(chatPosts[0].model)
     } finally {
       globalThis.fetch = original
     }

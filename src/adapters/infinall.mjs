@@ -18,6 +18,7 @@
 // system prompt is folded into the first user turn — exactly what the web
 // client's own transcripts look like.
 
+import { fingerprint } from "../core/cache.mjs"
 import {
   normaliseInfinallRefresh,
   jwtExp,
@@ -175,6 +176,348 @@ export function splitMessages(messages, toolPrompt = "") {
     history,
     userSeq: history.filter((m) => m.role === "user").length,
     title
+  }
+}
+
+// --- conversation sessions -------------------------------------------------
+//
+// WHY THIS EXISTS — the defect it fixes.
+//
+// Every chat() call used to mint a brand-new `conversation-<random-uuid>`
+// and send it as the `conversation_id` form field, so the site recorded one
+// brand-new sidebar chat per request — 20+ chats in a few minutes when an
+// agent drove the lane. Worse, each of those chats is memory-less on the
+// site: a fresh thread cannot know what is in progress.
+//
+// The protocol doc used to call `conversation_id` "a client-side label, not
+// a server thread". Live evidence from the owner contradicts the second half:
+// the site persists one sidebar chat per distinct `conversation_id`, so the
+// id IS the thread identity as far as the site's UI — and the model's
+// memory — is concerned. The fix therefore treats the id as the thread:
+//
+//   * ONE active conversation per account. A follow-up reuses the active
+//     thread's id, so the site keeps one chat and the model keeps its
+//     context.
+//   * The transcript (`history` + `message`) is sent on every request.
+//     The hash chain matches follow-ups, and the retry resends the exact
+//     same transcript and conversation ID.
+//   * The store tracks at most two in-memory slots per account. When both
+//     are live, unmatched transcripts use an existing slot. Expiry and
+//     replacement can still create new IDs over time.
+//   * EXPLICIT STATE MACHINE per conversation:
+//     idle -> answering -> idle (answered) | stuck (no answer)
+//     stuck -> refreshing (the single refresh retry) -> idle | dead
+//     A record that reaches `dead` is never reused; it is only replaced.
+//   * STUCK DETECTION rides the existing idle watchdog (sseLines throws
+//     `Stream idle timeout after … ms` when no chunk arrives in the
+//     window) plus the empty-answer check: a turn that ends with zero text
+//     is a no-answer, not a tiny reply.
+//   * SINGLE REFRESH RETRY, exactly once per request, same conversation,
+//     same transcript. A second no-answer fails closed with a precise 502
+//     — never a new chat, never a loop.
+//   * FAIL-SAFE: if the per-account store is unavailable (anything throws
+//     while reading it), the lane falls back to the old one-shot behaviour
+//     for that request only — fresh id, no retry — and logs it. The
+//     transcript is still sent whole, so even the fallback preserves the
+//     model's memory; only the site-side thread grouping is lost.
+//
+// The store lives in `account.state` (per-account, keyed by the SHA-256
+// credentialIdentity digest, exactly like Arena's `conversations` map), so
+// two accounts can never share a thread. It is in-memory only: a process
+// restart starts with an empty store and the first request opens one new
+// conversation — the same as the old behaviour for exactly one request.
+//
+// No user content is ever stored in a record or written to a log line: a
+// record holds only the id, the transcript hash chain, the state, the
+// timestamps, the turn count and the transition log. The hash chain uses
+// fingerprint(), which cache.mjs documents as the right hash for exactly
+// this — a conversation hash-chain inside one account's own state.
+
+export const INFINALL_CONVERSATION_LIMIT = 2
+export const INFINALL_CONVERSATION_TTL_MS = 24 * 60 * 60 * 1000
+const INFINALL_CONVERSATION_STORE_KEY = "infinallConversations"
+const INFINALL_MAX_TRANSITIONS = 8
+
+/**
+ * Thrown by a turn function when the run produced NO answer at all and the
+ * response has not been committed yet, so chat() can refresh once and retry.
+ * `reason` is one of "idle-timeout" | "empty" | "run-error" | "no-run-id".
+ * It is never thrown for a quota refusal (that is a real 429), for an
+ * abort (the caller cancelled), or for an HTTP failure (that has a status).
+ */
+export class InfinallNoAnswerError extends Error {
+  /**
+   * @param {string} reason
+   * @param {string} [message]
+   * @param {string} [conversationId]
+   */
+  constructor(reason, message, conversationId = "") {
+    super(
+      message ||
+        `Infinall chat produced no answer (${reason}). ` +
+          `Refresh the conversation once and retry; if the retry also ` +
+          `produces no answer, fail closed.`
+    )
+    this.name = "InfinallNoAnswerError"
+    this.code = "INFINALL_NO_ANSWER"
+    this.reason = reason
+    this.conversationId = conversationId
+  }
+}
+
+/** @param {unknown} error @returns {boolean} */
+export function isInfinallIdleTimeout(error) {
+  return /^Stream idle timeout after \d+ ms$/.test(String(error?.message || ""))
+}
+
+/** @param {unknown} error @param {unknown} [signal] @returns {boolean} */
+export function isInfinallAbort(error, signal) {
+  return signal?.aborted === true || error?.name === "AbortError"
+}
+
+/** Short, content-free label for a conversation id in log lines. */
+export function shortConversationId(id) {
+  return String(id || "").slice(-8) || "?"
+}
+
+/**
+ * hashInfinallTranscript(messages, model) -> string[].
+ *
+ * The append-only chain over the transcript the site actually receives
+ * (the split form: history turns in order, then the newest user turn).
+ * A follow-up is the stored chain plus at most one assistant reply and
+ * one new user turn; anything else is a different conversation. The seed
+ * carries the model, so two models never share a chain.
+ *
+ * @param {Array<{ role?: string, content?: string }>} messages
+ * @param {string} model
+ * @returns {string[]}
+ */
+export function hashInfinallTranscript(messages, model) {
+  const hashes = []
+  let acc = fingerprint(`infinall:${model}`)
+  for (const message of Array.isArray(messages) ? messages : []) {
+    acc = fingerprint(
+      `${acc}|${String(message?.role || "").toLowerCase()}|${JSON.stringify(message?.content ?? "")}`
+    )
+    hashes.push(acc)
+  }
+  return hashes
+}
+
+/**
+ * The per-account store, or null when it cannot be read (fail-safe: the
+ * caller falls back to one-shot behaviour for that request and logs it).
+ * The shape is validated, so a corrupt or foreign value in state can
+ * never crash chat() — it is replaced with a fresh store.
+ *
+ * @param {import("../core/types.mjs").AccountContext} account
+ * @returns {{ slots: Array<Object>, activeId: string | null } | null}
+ */
+export function getInfinallConversationStore(account) {
+  try {
+    const state = account?.state
+    if (!state || typeof state.get !== "function" || typeof state.set !== "function") {
+      return null
+    }
+    const existing = state.get(INFINALL_CONVERSATION_STORE_KEY)
+    if (existing && typeof existing === "object" && Array.isArray(existing.slots) &&
+        existing.slots.length <= INFINALL_CONVERSATION_LIMIT &&
+        existing.slots.every((slot) => slot && typeof slot.id === "string" &&
+          Array.isArray(slot.hashes) && Array.isArray(slot.transitions) &&
+          Number.isFinite(slot.lastUsedAt) && Number.isInteger(slot.turns))) {
+      return existing
+    }
+    const store = { slots: [], activeId: null }
+    state.set(INFINALL_CONVERSATION_STORE_KEY, store)
+    return store
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Drop expired slots (TTL) and clear pointers at them. Expired means the
+ * site has long forgotten the thread; reusing it would post into a dead
+ * chat, so it is evicted instead of reused.
+ *
+ * @param {{ slots: Array<Object>, activeId: string | null }} store
+ * @param {number} [now]
+ */
+export function pruneInfinallConversations(store, now = Date.now()) {
+  const before = store.slots.length
+  store.slots = store.slots.filter((slot) => slot.inFlight || now - slot.lastUsedAt <= INFINALL_CONVERSATION_TTL_MS)
+  if (before !== store.slots.length) {
+    const live = new Set(store.slots.map((slot) => slot.id))
+    if (store.activeId && !live.has(store.activeId)) store.activeId = null
+  }
+}
+
+/**
+ * Record one state transition on the record (bounded log) and, when a
+ * logger is passed, emit the same line there. A transition to the state
+ * the record already holds is a no-op: it is not a transition and it is
+ * not logged. No user content ever reaches either log: only the short id,
+ * the two states and the reason.
+ *
+ * @param {Object} record
+ * @param {string} to
+ * @param {string} reason
+ * @param {number} [now]
+ * @param {{ warn?: function(...unknown): void, debug?: function(...unknown): void } | null} [log]
+ * @returns {Object} the record
+ */
+export function recordInfinallTransition(record, to, reason, now = Date.now(), log = null) {
+  const from = record.state
+  if (from === to) return record
+  record.state = to
+  record.transitions.push({ from, to, at: now, reason })
+  while (record.transitions.length > INFINALL_MAX_TRANSITIONS) record.transitions.shift()
+  const line =
+    `infinall: conversation …${shortConversationId(record.id)} ${from} -> ${to} (${reason})`
+  if (to === "stuck" || to === "refreshing" || to === "dead") log?.warn?.(line)
+  else log?.debug?.(line)
+  return record
+}
+
+/**
+ * pickInfinallConversation(store, hashes) -> the reusable live record, or null.
+ *
+ * A stored thread matches only when its hash chain is a strict prefix of
+ * the incoming transcript's chain and the incoming chain adds one or two
+ * entries (one assistant reply and one new user turn). A dead record never
+ * matches: a dead thread stays dead. An expired record is pruned first.
+ * The longest matching chain wins.
+ *
+ * @param {{ slots: Array<Object>, activeId: string | null }} store
+ * @param {string[]} hashes
+ * @param {number} [now]
+ * @returns {Object | null}
+ */
+export function pickInfinallConversation(store, hashes, now = Date.now()) {
+  pruneInfinallConversations(store, now)
+  let best = null
+  for (const entry of store.slots) {
+    if (entry.state === "dead") continue
+    const stored = entry.hashes
+    if (!stored.length) continue
+    const added = hashes.length - stored.length
+    if (added < 1 || added > 2) continue
+    if (hashes[hashes.length - 1] === stored[stored.length - 1]) continue
+    let match = true
+    for (let i = 0; i < stored.length; i += 1) {
+      if (stored[i] !== hashes[i]) {
+        match = false
+        break
+      }
+    }
+    if (match && (!best || stored.length > best.hashes.length)) best = entry
+  }
+  return best
+}
+
+/**
+ * resolveInfinallConversation(store, hashes) -> { record, created, replacedId }.
+ *
+ * THE single allocation point. Every conversation id the lane ever sends
+ * comes from here — no other path creates one, so no error path can
+ * silently spawn a new empty chat. The policy, in order:
+ *
+ *   1. a live thread whose chain the transcript extends -> reuse it;
+ *   2. a free slot (fewer than 2 conversations) -> create one;
+ *   3. a dead slot exists -> replace the OLDEST dead one (exactly one
+ *      replacement), carrying the new transcript's memory with it;
+ *   4. two live slots and no match -> reuse the ACTIVE one (most
+ *      recently used); if it is mid-turn, fall back to the spare. Never
+ *      create a third.
+ *
+ * A new record starts with the incoming transcript's chain, and a
+ * reused record's chain advances to it as well: the stored chain is the
+ * transcript most recently SENT for this thread. That is what lets a
+ * stuck thread heal — a follow-up extending the attempted transcript
+ * still matches, so the next request reuses the thread instead of
+ * orphaning it. Completion counts the answer but never rewrites the chain,
+ * so an older parallel request cannot overwrite a newer transcript.
+ *
+ * @param {{ slots: Array<Object>, activeId: string | null }} store
+ * @param {string[]} hashes
+ * @param {number} [now]
+ * @returns {{ record: Object, created: boolean, replacedId: string | null }}
+ */
+export function resolveInfinallConversation(store, hashes, now = Date.now()) {
+  pruneInfinallConversations(store, now)
+  const reusable = pickInfinallConversation(store, hashes, now)
+  if (reusable) {
+    reusable.hashes = [...hashes]
+    store.activeId = reusable.id
+    return { record: reusable, created: false, replacedId: null }
+  }
+
+  const create = () => {
+    const record = {
+      id: `conversation-${randomId()}`,
+      hashes: [...hashes],
+      state: "idle",
+      createdAt: now,
+      lastUsedAt: now,
+      turns: 0,
+      transitions: []
+    }
+    store.slots.push(record)
+    store.activeId = record.id
+    return record
+  }
+
+  if (store.slots.length < INFINALL_CONVERSATION_LIMIT) {
+    return { record: create(), created: true, replacedId: null }
+  }
+
+  const dead = store.slots
+    .filter((slot) => slot.state === "dead")
+    .sort((a, b) => a.lastUsedAt - b.lastUsedAt || a.createdAt - b.createdAt)
+  if (dead.length) {
+    const victim = dead[0]
+    const replacedId = victim.id
+    store.slots = store.slots.filter((slot) => slot !== victim)
+    return { record: create(), created: true, replacedId }
+  }
+
+  // Two live slots and a transcript that extends neither: reuse the active
+  // thread rather than opening a third chat. The spare is the fallback
+  // when the active one is mid-turn.
+  const active = store.slots.find((slot) => slot.id === store.activeId && slot.state !== "dead")
+  const spare = store.slots.find((slot) => !slot.inFlight)
+  const record = active && !active.inFlight ? active : spare || active || store.slots[0]
+  record.hashes = [...hashes]
+  store.activeId = record.id
+  return { record, created: false, replacedId: null }
+}
+
+/**
+ * infinallConversationSnapshot(store) -> redacted state summary. No full
+ * ids, no titles, no content: only short id suffixes, states, turn
+ * counts, timestamps and transition reasons. This is what "the plugin
+ * knows whether it is answering or stuck" looks like from the outside.
+ *
+ * @param {{ slots: Array<Object>, activeId: string | null } | null} store
+ * @returns {{ activeId: string | null, inFlight: Object | null, slots: Array<Object> } | null}
+ */
+export function infinallConversationSnapshot(store) {
+  if (!store) return null
+  const active = store.slots.find((slot) => slot.id === store.activeId && slot.inFlight)
+    || store.slots.find((slot) => slot.inFlight)
+  return {
+    activeId: store.activeId ? `…${shortConversationId(store.activeId)}` : null,
+    inFlight: active
+      ? { conversationId: `…${shortConversationId(active.id)}`, ...active.inFlight }
+      : null,
+    slots: store.slots.map((slot) => ({
+      id: `…${shortConversationId(slot.id)}`,
+      state: slot.state,
+      turns: slot.turns,
+      lastUsedAt: slot.lastUsedAt,
+      transitions: slot.transitions.map((t) => ({ ...t }))
+    }))
   }
 }
 
@@ -673,6 +1016,80 @@ export const infinallAdapter = {
       })
     }
 
+    // --- conversation session: reuse the thread, preserve its memory ----
+    //
+    // The transcript the caller sent IS the memory: split.history holds
+    // every earlier turn and split.message is the newest one. The hash
+    // chain over that transcript is the reuse key. A follow-up matches
+    // when it strictly extends the stored chain. Even when the cap forces
+    // allocation to reuse an unmatched slot, the request sends its own
+    // transcript rather than depending on server-side memory.
+    const chain = hashInfinallTranscript(
+      [...split.history, { role: "user", content: split.message }],
+      requested
+    )
+    const store = getInfinallConversationStore(account)
+    let record = null
+    const turn = { startedAt: Date.now(), lastChunkAt: Date.now() }
+    let conversationId
+    if (store) {
+      const allocation = resolveInfinallConversation(store, chain)
+      record = allocation.record
+      if (allocation.created) {
+        ctx.log?.warn?.(
+          `infinall: new conversation …${shortConversationId(record.id)}` +
+            (allocation.replacedId
+              ? ` (replaced dead …${shortConversationId(allocation.replacedId)}; at most ${INFINALL_CONVERSATION_LIMIT} conversations per account)`
+              : ` (slot ${store.slots.length} of ${INFINALL_CONVERSATION_LIMIT})`)
+        )
+      } else {
+        ctx.log?.debug?.(`infinall: reusing conversation …${shortConversationId(record.id)}`)
+      }
+      recordInfinallTransition(
+        record,
+        "answering",
+        allocation.created ? "new-conversation" : "reuse",
+        Date.now(),
+        ctx.log
+      )
+      record.inFlight = turn
+      record.lastUsedAt = turn.startedAt
+      conversationId = record.id
+    } else {
+      // Fail-safe: the store is unavailable, so this request is one-shot
+      // (fresh id, no reuse, no refresh retry), exactly as before. The
+      // transcript is still sent whole, so the model keeps its memory;
+      // only the site-side thread grouping is lost for this request.
+      conversationId = `conversation-${randomId()}`
+      ctx.log?.warn?.(
+        "infinall: conversation store unavailable — one-shot conversation (no reuse, no refresh retry)"
+      )
+    }
+
+    // A slot can serve parallel requests when both slots are occupied.
+    // Only its newest request may change the slot's transcript or state.
+    const ownsSlot = () => record?.inFlight === turn
+    const endTurn = (state, reason) => {
+      if (!ownsSlot()) return
+      record.inFlight = null
+      record.lastUsedAt = Date.now()
+      recordInfinallTransition(record, state, reason, record.lastUsedAt, ctx.log)
+    }
+    let turnDone = false
+    const progress = record
+      ? {
+          conversationId: record.id,
+          onChunk: () => { turn.lastChunkAt = Date.now() },
+          onStuck: (reason) => endTurn("stuck", reason),
+          onDone: (outcome) => {
+            if (turnDone) return
+            turnDone = true
+            if (outcome === "complete") record.turns += 1
+            if (outcome !== "error") endTurn("idle", outcome === "complete" ? "answered" : "reverted")
+          }
+        }
+      : null
+
     const timeZone =
       opts.timeZone ||
       (globalThis.Intl?.DateTimeFormat
@@ -689,7 +1106,10 @@ export const infinallAdapter = {
       // ctx.fetch carries the caller's abort signal.
       const form = new FormData()
       form.append("message", split.message)
-      form.append("conversation_id", `conversation-${randomId()}`)
+      // The resolved conversation: reused across follow-ups, so the site
+      // keeps one chat and the model keeps its memory. A fresh id is
+      // minted ONLY by resolveInfinallConversation, never here.
+      form.append("conversation_id", conversationId)
       form.append("model", requested)
       form.append("history", JSON.stringify(split.history))
       form.append("doc_ids", "[]")
@@ -710,63 +1130,135 @@ export const infinallAdapter = {
       })
     }
 
-    let response = await sendChat(access)
-    if (response.status === 401 || response.status === 403) {
-      await response.body?.cancel().catch(() => {})
-      access = await this.accessToken(account, { force: true })
-      response = await sendChat(access)
-    }
+    // One attempt: chat POST (with the auth retry that already existed),
+    // run_id, events GET, and the turn itself. Returns { response,
+    // turnRan }: turnRan is false when the turn never started (HTTP
+    // failure), so the caller knows to revert the record to idle instead
+    // of leaving it "answering". Throws InfinallNoAnswerError only when
+    // the turn produced no answer at all before the response was
+    // committed — that is the one case the caller retries.
+    const attempt = async () => {
+      let response = await sendChat(access)
+      if (response.status === 401 || response.status === 403) {
+        await response.body?.cancel().catch(() => {})
+        access = await this.accessToken(account, { force: true })
+        response = await sendChat(access)
+      }
 
-    if (!response.ok) {
-      const detail = (await response.text().catch(() => "")).slice(0, 300)
-      const { status, body: payload, headers: errorHeaders } = sseErrorResponse(
-        response.status === 429 ? 429 : 502,
-        `Infinall chat failed (HTTP ${response.status}): ${detail || "no body"}`,
-        response
-      )
-      return new Response(payload, { status, headers: errorHeaders })
-    }
+      if (!response.ok) {
+        const detail = (await response.text().catch(() => "")).slice(0, 300)
+        const { status, body: payload, headers: errorHeaders } = sseErrorResponse(
+          response.status === 429 ? 429 : 502,
+          `Infinall chat failed (HTTP ${response.status}): ${detail || "no body"}`,
+          response
+        )
+        return { response: new Response(payload, { status, headers: errorHeaders }), turnRan: false }
+      }
 
-    const start = parseJsonSafe(await response.text().catch(() => ""))
-    const runId = String(start?.run_id || "")
-    if (!runId) {
-      const { status, body: payload } = sseErrorResponse(
-        502,
-        "Infinall chat answered without a run_id."
-      )
-      return new Response(payload, {
-        status,
-        headers: { "content-type": "application/json" }
-      })
-    }
-
-    const events = await (ctx.fetch || account.raw)(
-      `/chat/api/runs/${encodeURIComponent(runId)}/events?after=0`,
-      {
-        method: "GET",
-        headers: {
-          accept: "text/event-stream",
-          authorization: `Bearer ${access}`,
-          "user-agent": account.userAgent
+      const start = parseJsonSafe(await response.text().catch(() => ""))
+      const runId = String(start?.run_id || "")
+      if (!runId) {
+        // A 200 with no run means the run never started: no answer.
+        if (progress) {
+          throw new InfinallNoAnswerError(
+            "no-run-id",
+            "Infinall chat answered without a run_id.",
+            progress.conversationId
+          )
+        }
+        const { status, body: payload } = sseErrorResponse(
+          502,
+          "Infinall chat answered without a run_id."
+        )
+        return {
+          response: new Response(payload, {
+            status,
+            headers: { "content-type": "application/json" }
+          }),
+          turnRan: false
         }
       }
-    )
 
-    if (!events.ok) {
-      const detail = (await events.text().catch(() => "")).slice(0, 300)
-      const { status, body: payload, headers: errorHeaders } = sseErrorResponse(
-        events.status === 429 ? 429 : 502,
-        `Infinall event stream failed (HTTP ${events.status}): ${detail || "no body"}`,
-        events
+      const events = await (ctx.fetch || account.raw)(
+        `/chat/api/runs/${encodeURIComponent(runId)}/events?after=0`,
+        {
+          method: "GET",
+          headers: {
+            accept: "text/event-stream",
+            authorization: `Bearer ${access}`,
+            "user-agent": account.userAgent
+          }
+        }
       )
-      return new Response(payload, { status, headers: errorHeaders })
+
+      if (!events.ok) {
+        const detail = (await events.text().catch(() => "")).slice(0, 300)
+        const { status, body: payload, headers: errorHeaders } = sseErrorResponse(
+          events.status === 429 ? 429 : 502,
+          `Infinall event stream failed (HTTP ${events.status}): ${detail || "no body"}`,
+          events
+        )
+        return { response: new Response(payload, { status, headers: errorHeaders }), turnRan: false }
+      }
+
+      const wantsTools = Array.isArray(body?.tools) && body.tools.length > 0
+      const turnResponse = wantsTools
+        ? await this.toolTurn(events.body, requested, body.tools, account, {
+            signal: ctx.signal,
+            toolChoice: body.tool_choice,
+            idleTimeoutMs,
+            progress
+          })
+        : await this.streamTurn(events.body, requested, account, {
+            signal: ctx.signal,
+            idleTimeoutMs,
+            progress
+          })
+      return { response: turnResponse, turnRan: true }
     }
 
-    const wantsTools = Array.isArray(body?.tools) && body.tools.length > 0
-    if (wantsTools) {
-      return this.toolTurn(events.body, requested, body.tools, account, { signal: ctx.signal, toolChoice: body.tool_choice, idleTimeoutMs })
+    // Exactly one refresh retry per request. The refresh re-sends the
+    // SAME conversation and the SAME transcript (message + history), so
+    // the model's memory survives it: a refresh that wiped the memory
+    // would be as bad as a new chat. A second no-answer fails closed with
+    // a precise 502 — never a new chat, never a loop.
+    let refreshed = false
+    for (;;) {
+      try {
+        const { response, turnRan } = await attempt()
+        if (!turnRan) progress?.onDone?.("revert")
+        return response
+      } catch (error) {
+        if (error?.code === "INFINALL_NO_ANSWER" && progress && !refreshed) {
+          if (ctx.signal?.aborted) {
+            endTurn("idle", "aborted")
+            throw ctx.signal.reason
+          }
+          refreshed = true
+          if (ownsSlot()) {
+            recordInfinallTransition(record, "stuck", error.reason, Date.now(), ctx.log)
+            recordInfinallTransition(record, "refreshing", "single-refresh-retry", Date.now(), ctx.log)
+          }
+          continue
+        }
+        if (error?.code === "INFINALL_NO_ANSWER") {
+          endTurn("dead", `no-answer-after-refresh:${error.reason}`)
+          const { status, body: payload } = sseErrorResponse(
+            502,
+            `Infinall chat produced no answer (${error.reason}) after one conversation refresh and retry. ` +
+              `The conversation was kept — no new chat was opened. Try the request again, or start a new conversation.`
+          )
+          return new Response(payload, {
+            status,
+            headers: { "content-type": "application/json" }
+          })
+        }
+        // Any other failure: the thread itself is fine, so revert it to
+        // idle (the next request can reuse it) and propagate as today.
+        endTurn("idle", isInfinallAbort(error, ctx.signal) ? "aborted" : "error")
+        throw error
+      }
     }
-    return this.streamTurn(events.body, requested, account, { signal: ctx.signal, idleTimeoutMs })
   },
 
   // Full transcript collected, parsed for the need_tool convention, and
@@ -775,27 +1267,61 @@ export const infinallAdapter = {
   // The whole turn is buffered here by design (a tool call is only valid
   // once the model has finished writing it), so the buffer is capped: a
   // runaway turn fails with a clear error instead of growing without bound.
-  async toolTurn(upstream, requestedModel, tools, accountRef = null, { signal, toolChoice, idleTimeoutMs } = {}) {
+  async toolTurn(upstream, requestedModel, tools, accountRef = null, { signal, toolChoice, idleTimeoutMs, progress } = {}) {
     let text = ""
     let routed = requestedModel
     let failure = ""
+    let failureKind = "" // "run" (upstream error event) | "overflow" (local 1 MiB bound)
     const MAX_TOOL_TEXT_BYTES = 1024 * 1024
 
-    for await (const line of sseLines(upstream, { signal, idleTimeoutMs })) {
-      const event = parseInfinallEvent(line.replace(/^data:\s?/, ""))
-      if (event.kind === "done") break
-      if (event.kind === "text") {
-        text += event.text
-        if (text.length > MAX_TOOL_TEXT_BYTES) {
-          failure = "Infinall turn exceeded the 1 MiB tool-turn buffer"
-          break
+    try {
+      for await (const line of sseLines(upstream, { signal, idleTimeoutMs })) {
+        const event = parseInfinallEvent(line.replace(/^data:\s?/, ""))
+        if (event.kind === "done") break
+        if (event.kind === "text") {
+          text += event.text
+          progress?.onChunk?.()
+          if (text.length > MAX_TOOL_TEXT_BYTES) {
+            failure = "Infinall turn exceeded the 1 MiB tool-turn buffer"
+            failureKind = "overflow"
+            break
+          }
+        } else if (event.kind === "model") {
+          routed = event.model
+          progress?.onChunk?.()
+        } else if (event.kind === "context") {
+          recordContext(accountRef, event.context)
+          progress?.onChunk?.()
+        } else if (event.kind === "error") {
+          failure = event.message
+          failureKind = "run"
         }
-      } else if (event.kind === "model") routed = event.model
-      else if (event.kind === "context") recordContext(accountRef, event.context)
-      else if (event.kind === "error") failure = event.message
+      }
+    } catch (error) {
+      // The idle watchdog firing means the run went quiet: no answer.
+      // Anything else (abort, network) propagates as today; chat()
+      // reverts the conversation to idle for those.
+      if (progress && isInfinallIdleTimeout(error)) {
+        throw new InfinallNoAnswerError(
+          "idle-timeout",
+          `Infinall run went quiet for ${idleTimeoutMs} ms with no chunk.`,
+          progress.conversationId
+        )
+      }
+      throw error
     }
 
     if (failure) {
+      // An upstream error event is a run that produced no answer: the
+      // single refresh retry applies. A local bound breach is not.
+      if (progress && failureKind === "run") {
+        throw new InfinallNoAnswerError(
+          "run-error",
+          `Infinall run error: ${failure}`,
+          progress.conversationId
+        )
+      }
+      progress?.onDone?.("revert")
       const { status, body } = sseErrorResponse(502, `Infinall run error: ${failure}`)
       return new Response(body, {
         status,
@@ -803,8 +1329,18 @@ export const infinallAdapter = {
       })
     }
 
+    // No text at all is no answer at all — not a tiny reply.
+    if (progress && !text.trim()) {
+      throw new InfinallNoAnswerError(
+        "empty",
+        "Infinall run ended without any text.",
+        progress.conversationId
+      )
+    }
+
     const { calls, preamble, error } = parseToolCalls(text, tools, { toolChoice })
     if (error === "tool-required") {
+      progress?.onDone?.("revert")
       const { status, body } = sseErrorResponse(
         502,
         "The model did not call a tool, but tool_choice required one. " +
@@ -819,6 +1355,7 @@ export const infinallAdapter = {
     const created = Math.floor(Date.now() / 1000)
 
     if (calls.length) {
+      progress?.onDone?.("complete")
       const payload = {
         id,
         object: "chat.completion",
@@ -841,6 +1378,7 @@ export const infinallAdapter = {
       })
     }
 
+    progress?.onDone?.("complete")
     const payload = {
       id,
       object: "chat.completion",
@@ -866,7 +1404,7 @@ export const infinallAdapter = {
   // before any header is committed. A refusal then becomes a real 429 that
   // magpie can rest the account on; a genuine reply starts streaming at that
   // same moment, so a real answer is not buffered to the end.
-  async streamTurn(upstream, requestedModel, accountRef = null, { signal, idleTimeoutMs } = {}) {
+  async streamTurn(upstream, requestedModel, accountRef = null, { signal, idleTimeoutMs, progress } = {}) {
     const writer = openAiSseWriter()
     writer.setModel(requestedModel)
     let routed = requestedModel
@@ -876,7 +1414,7 @@ export const infinallAdapter = {
     let verdict = null // "prose" | "quota"
     let failure = ""
     let upstreamDone = false
-    let iterator = sseLines(upstream, { signal, idleTimeoutMs })[Symbol.asyncIterator]()
+    const iterator = sseLines(upstream, { signal, idleTimeoutMs })[Symbol.asyncIterator]()
 
     const readOne = async () => {
       const step = await iterator.next()
@@ -884,15 +1422,43 @@ export const infinallAdapter = {
         upstreamDone = true
         return null
       }
+      // Any event proves the stream is alive: the stuck detector watches
+      // this clock (see noteInfinallChunk).
+      progress?.onChunk?.()
       return parseInfinallEvent(String(step.value).replace(/^data:\s?/, ""))
+    }
+
+    // Close the upstream iterator before throwing out of phase 1: leaving
+    // it suspended would leave its idle timer armed and its reader locked.
+    const closeUpstream = async () => {
+      try {
+        await iterator.return?.()
+      } catch {
+        // Already finished.
+      }
+      // sseLines releases its lock on an early exit but doesn't cancel.
+      await upstream?.cancel().catch(() => {})
     }
 
     try {
       while (!verdict) {
         const event = await readOne()
         if (!event) break
-        if (event.kind === "done") break
+        if (event.kind === "done") {
+          upstreamDone = true
+          break
+        }
         if (event.kind === "error") {
+          // An upstream error event before commit is a run that produced
+          // no answer: the single refresh retry applies.
+          if (progress) {
+            await closeUpstream()
+            throw new InfinallNoAnswerError(
+              "run-error",
+              `Infinall run error: ${event.message}`,
+              progress.conversationId
+            )
+          }
           failure = event.message
           break
         }
@@ -918,15 +1484,36 @@ export const infinallAdapter = {
         if (pending.length >= 160) verdict = "prose"
       }
     } catch (error) {
+      // A NoAnswerError thrown by the loop body (run-error event) must
+      // propagate: catching it here would swallow the retry signal.
+      if (error?.code === "INFINALL_NO_ANSWER") throw error
+      // The idle watchdog firing means the run went quiet: no answer.
+      // Anything else (abort, network, bounds) keeps today's path — an
+      // error frame in the stream — and the conversation reverts to idle.
+      if (progress && isInfinallIdleTimeout(error)) {
+        await closeUpstream()
+        throw new InfinallNoAnswerError(
+          "idle-timeout",
+          `Infinall run went quiet for ${idleTimeoutMs} ms with no chunk.`,
+          progress.conversationId
+        )
+      }
       failure = error?.message || "Infinall stream failed"
+      progress?.onDone?.("revert")
     }
 
-    // A short stream that said nothing at all is finished here, not streamed.
-    if (!verdict && !upstreamDone && !failure) {
-      // No verdict and not finished = the stream ended. Empty or short text
-      // that is not a notice is still a real (if tiny) answer.
-      verdict = "prose"
+    // A turn that ends with zero text is no answer at all — not a tiny
+    // reply. (Without session tracking this stays the old behaviour: an
+    // empty stream is returned as an empty prose completion.)
+    if (progress && !verdict && !failure && pending === "") {
+      await closeUpstream()
+      throw new InfinallNoAnswerError(
+        "empty",
+        "Infinall run ended without any text.",
+        progress.conversationId
+      )
     }
+
     if (!verdict && upstreamDone && !failure) {
       const hit = classify(pending)
       if (hit.denial) {
@@ -939,6 +1526,9 @@ export const infinallAdapter = {
 
     // Phase 2a: a refusal is a 429 before a single byte of stream goes out.
     if (verdict === "quota") {
+      await closeUpstream()
+      // A refusal is not a stuck conversation: the thread is fine.
+      progress?.onDone?.("revert")
       const limit = asRateLimit(quotaHit, { label: "Infinall" })
       return new Response(JSON.stringify(limit.body), {
         status: limit.status,
@@ -958,7 +1548,7 @@ export const infinallAdapter = {
         if (pending) push(writer.chunk({ content: pending }))
 
         try {
-          for (;;) {
+          while (!upstreamDone && !failure) {
             const event = await readOne()
             if (!event) break
             if (event.kind === "done") break
@@ -966,10 +1556,21 @@ export const infinallAdapter = {
             else if (event.kind === "model") {
               routed = event.model
               writer.setModel(routed)
-            } else if (event.kind === "error") failure = event.message
+            } else if (event.kind === "error") {
+              // The response is already committed, so no retry is
+              // possible — but the conversation must be marked stuck so
+              // the next request knows it is not answering.
+              failure = event.message
+              progress?.onStuck?.("run-error")
+            }
           }
         } catch (error) {
           failure = error?.message || "Infinall stream failed"
+          if (isInfinallAbort(error, signal)) progress?.onDone?.("revert")
+          else if (isInfinallIdleTimeout(error)) progress?.onStuck?.("idle-timeout")
+          else progress?.onStuck?.("stream-error")
+        } finally {
+          await closeUpstream()
         }
 
         if (failure) {
@@ -982,6 +1583,9 @@ export const infinallAdapter = {
         push(writer.chunk({}, "stop"))
         push(writer.done())
         controller.close()
+        // The turn is over: complete means the answer arrived (the chain
+        // advances), error means it died after commit (already stuck).
+        progress?.onDone?.(failure ? "error" : "complete")
       }
     })
 
