@@ -221,9 +221,15 @@ and fails with actionable guidance when it has none.
   401 without a token, not 404); its response body has not been observed
   live, so the parser is defensive and any failure falls back silently.
 - **Arena** — the live catalogue (`GET /nextjs-api/model-catalog`) is
-  fetched once per account: UUID ids and display names. Image/video/search-only
-  entries (chat-rank sentinel) are excluded from chat. The `arena-direct`
-  placeholder always resolves to the account's first chat-capable model, and
+  fetched once per account. The payload is a top-level array of
+  *sections* (`[{arena: "text", models: [...]}, ...]`); only the chat
+  sections (`text`/`vision`/`document`) are listed — image/video/search
+  specialists stay out. UUID ids, display names and publicNames are all
+  accepted as `model` values. The fallback lists 19 models
+  (`arena-direct` plus the 18 chat-arena models from the 2026-12-02
+  snapshot), and chat requests resolve fallback models by id or name
+  even when the live catalogue is empty. The `arena-direct` placeholder
+  always resolves to the account's first chat-capable model, and
   display names are accepted as model ids.
 
 Slow models are waited for, not cut off: an Infinall chat gets 10 minutes
@@ -312,7 +318,7 @@ restart than keep a second copy of it on disk.
 
 ```bash
 bun install        # dev only; the plugin has no runtime dependencies
-bun test           # 593 tests across 44 files
+bun test           # 600 tests across 45 files
 ```
 
 ### Trying it without an account

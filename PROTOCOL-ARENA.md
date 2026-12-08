@@ -75,14 +75,49 @@ not a stable key).
 GET /nextjs-api/model-catalog
 ```
 
-Entries carry a UUID `id`, a display `name`, and `capabilities`. The plugin:
+The endpoint is public (no auth needed — the Bridge fetches it with a
+plain GET). The payload is a top-level JSON **array of sections**, not a
+flat model list:
 
-- accepts **UUID ids** and **display names** as `model` values,
-- excludes image/video/search specialists (chat-rank sentinel) from chat,
+```json
+[
+  { "arena": "text", "models": [{ "id": "…", "publicName": "…", "rank": 2, "userSelectable": true, "capabilities": { "outputCapabilities": { "text": true } } }], "complete": true },
+  { "arena": "vision", "models": [ … ], "complete": true },
+  { "arena": "search", "models": [ … ], "complete": true }
+]
+```
+
+A section's `arena` is the leaderboard section (`text`, `vision`,
+`document`, `code`, `text-to-image`, `search`, `text-to-video`, …). The
+plugin flattens only the **chat sections** (`text`/`vision`/`document`);
+models that appear only in image/search/video/webdev sections are
+specialists, not chat models, and stay out. Incomplete sections
+(`complete: false`) are skipped, not fatal. Models appearing in several
+sections are deduped by UUID (first occurrence wins). Entries carry a
+UUID `id`, a display `name`, and `capabilities`. The plugin:
+
+- accepts **UUID ids**, **display names** and **publicNames** as `model` values,
+- excludes image/video/search specialists from chat (section membership
+  for the wire shape; the chat-rank sentinel for the flat merged form),
 - reports `tool_call: false` (see §7) and **`attachment: false`** even when the
   catalogue advertises image input, because there is no upload path (§8),
 - treats `arena-direct` as a placeholder resolving to the account's first
   chat-capable model at request time.
+
+The fallback lists 19 models (`arena-direct` plus the 18 chat-arena
+models from the Bridge's saved catalogue, snapshot 2026-12-02); the live
+catalogue refreshes it. Chat requests resolve fallback models by id,
+display name or publicName even when the live catalogue is empty, so the
+fallback is usable, not just listed. `arena-direct` still needs a loaded
+catalogue (it resolves to the first chat model).
+
+The sectioned shape is verified from the Bridge's catalogue reader and
+its test (`lmarena-bridge` `src/main.py::_refresh_public_model_catalog`,
+`tests/test_public_model_catalog.py`) and its saved catalogue
+(`models.json`, 2026-12-02) — not from a live fetch, which this VM
+cannot reach (Cloudflare). The live catalogue body shape has never been
+seen with a real token from this plugin; the parser is defensive (unknown
+arenas are skipped, incomplete sections are skipped, failures fall back).
 
 ## 5. Chat
 
