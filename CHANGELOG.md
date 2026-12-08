@@ -6,6 +6,8 @@ All notable changes to this project are documented here, following
 
 ## [Unreleased]
 
+## [2.10.0] - 2026-12-08
+
 ### Fixed
 
 - Infinall tool turns honor `stream: true`. If the model echoes a raw
