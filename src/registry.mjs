@@ -37,6 +37,11 @@ export function defineProvider(adapter) {
       oauthTokenPath: opts.oauthTokenPath,
       chatPath: opts.chatPath || "/chat/completions",
       timeoutMs: positiveInt(opts.timeoutMs, 120_000, 600_000),
+      // Idle watchdog for a stream that goes quiet: abort only when no
+      // chunk arrives for this long (0 disables it). Lanes that do not
+      // set it get the shared STREAM_LIMITS default (120s), so adding
+      // this field changes no existing lane's behaviour.
+      idleTimeoutMs: positiveInt(opts.idleTimeoutMs, 120_000, 600_000),
       metaTimeoutMs: positiveInt(opts.metaTimeoutMs, 20_000, 120_000),
       maxRetries: positiveInt(opts.maxRetries, 2, 5),
       modelsTtlMs: positiveInt(opts.modelsTtlMs, 600_000, 86_400_000),

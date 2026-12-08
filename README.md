@@ -209,13 +209,27 @@ and fails with actionable guidance when it has none.
 
 ## Models
 
-- **Infinall** — `claude-opus-5-5` ships as the verified fallback; any
-  model id the site serves is accepted verbatim (the site routes it).
+- **Infinall** — the live catalogue (`GET /api/v1/chat/api/models`) is
+  fetched once per account and cached for 10 minutes; the seven models
+  the site's picker shows are all listed: Claude Fable 5.2, Claude Opus
+  5.5, GPT-6.2 Astra, GPT-6.2 Sol, Claude Sonnet 5.5, GLM 5.3 and Kimi
+  K3.1 Pro. If the live fetch is unavailable, the same seven ship as the
+  fallback list, so Magpie never shows a single model. Any other id the
+  site serves is still accepted verbatim (the site routes it). Entries
+  the site marks `locked` (Infinall Pro) are skipped, as the site's own
+  picker does. The catalogue endpoint is verified to exist (it answers
+  401 without a token, not 404); its response body has not been observed
+  live, so the parser is defensive and any failure falls back silently.
 - **Arena** — the live catalogue (`GET /nextjs-api/model-catalog`) is
   fetched once per account: UUID ids and display names. Image/video/search-only
   entries (chat-rank sentinel) are excluded from chat. The `arena-direct`
   placeholder always resolves to the account's first chat-capable model, and
   display names are accepted as model ids.
+
+Slow models are waited for, not cut off: an Infinall chat gets 10 minutes
+for the first byte and stays alive as long as chunks keep arriving (the
+idle watchdog only fires after 2 minutes with no chunk at all). See
+`timeoutMs` / `idleTimeoutMs` in Options.
 
 ### Attachments
 
@@ -236,7 +250,8 @@ magpie plugin options arena '{ "supabaseAnonKey": "…", "recaptchaToken": "…"
 | --- | --- | --- |
 | `apiBase` | lane default | override the upstream origin (HTTPS only, loopback exempt) |
 | `debug` | `false` | verbose logging (always redacted) |
-| `timeoutMs` | `120000` / `180000` | chat request header timeout |
+| `timeoutMs` | `600000` / `180000` | chat request header timeout (Infinall / Arena) |
+| `idleTimeoutMs` | `120000` | abort a stream only after this long with no chunk at all; `0` disables it (slow-but-alive streams reset the clock on every chunk) |
 | `maxRetries` | `1` | network-level retries only; HTTP statuses reach magpie untouched |
 | `vault` | `true` | keep rotated refresh tokens across restarts (see below) |
 | `vaultPath` | per-user data dir | where that store lives; also `MAGPIE_MULTIVERSE_VAULT` |
@@ -297,7 +312,7 @@ restart than keep a second copy of it on disk.
 
 ```bash
 bun install        # dev only; the plugin has no runtime dependencies
-bun test           # 581 tests across 43 files
+bun test           # 593 tests across 44 files
 ```
 
 ### Trying it without an account

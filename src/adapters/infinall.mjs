@@ -211,13 +211,28 @@ export const infinallAdapter = {
 
   defaults: {
     apiBase: "https://api.infinall.ai/api/v1",
-    // Internal API: no public model catalogue and no usage endpoint.
-    modelsPath: "",
+    // Live model catalogue: GET /api/v1/chat/api/models (chat-service
+    // path, Bearer access token). The route is VERIFIED to exist — an
+    // unauthenticated call answers 401 "No authentication token
+    // provided", not 404 — but the response SHAPE is not live-verified
+    // (it needs a real account): mapModels parses the shape the site's
+    // own web client expects ({ models: [{ id, name, provider, tag,
+    // locked }], access, council }), and any failure falls back to the
+    // seven-model list below, never an empty list.
+    modelsPath: "/chat/api/models",
     usagePath: "",
     checkinPath: "",
     oauthTokenPath: "/auth/refresh",
     chatPath: "/chat/completions",
-    timeoutMs: 120_000,
+    // Slow models answer late: the per-request budget (time to first
+    // byte on the chat POST and on the events GET) is 10 minutes. A
+    // dead stream is still cut off by the idle watchdog below, so a
+    // long timeout does not mean a hung request waits forever.
+    timeoutMs: 600_000,
+    // Idle watchdog: abort only when NO chunk at all arrives for this
+    // long. A slow-but-alive stream resets the clock on every chunk, so
+    // it is never killed for being slow. 0 disables the watchdog.
+    idleTimeoutMs: 120_000,
     metaTimeoutMs: 20_000,
     maxRetries: 1,
     modelsTtlMs: 600_000,
@@ -240,9 +255,32 @@ export const infinallAdapter = {
     attachment: false
   },
 
-  // Only ids observed on the live protocol ship as fallbacks; anything else
-  // the account can serve is accepted verbatim (the site routes it).
+  // The full chat catalogue the site offers, taken VERBATIM from the
+  // site's own web client bundle (app.infinall.ai chat chunk, the
+  // hardcoded catalogue the picker falls back to when the live fetch has
+  // not answered yet). It matches the seven models the picker shows on
+  // the site, all "Unlimited" for the account that reported them.
+  // - ids are the exact strings the site sends as `model` (note the
+  //   "FW-" prefix on GLM and the capitalised Kimi id — they are part of
+  //   the id, not display decoration);
+  // - `name` is the site's display name, with " (Infinall)" appended so
+  //   the lane is visible in a host that lists several providers;
+  // - `reasoning` is best-effort, not a verified per-model flag: the
+  //   site exposes one global Thinking control and the client bundle
+  //   carries no per-model reasoning flag, so the three Claude models
+  //   (the thinking family, and Fable 5.2 is the model the Thinking
+  //   control was seen active on) advertise reasoning and the rest use
+  //   the adapter default (false). The live catalogue fetch, when it
+  //   answers, applies the same rule in mapModels.
   fallbackModels: {
+    "claude-fable-5-2": {
+      id: "claude-fable-5-2",
+      name: "Claude Fable 5.2 (Infinall)",
+      limit: { context: 200_000, output: 32_000 },
+      tool_call: true,
+      reasoning: true,
+      attachment: false
+    },
     "claude-opus-5-5": {
       id: "claude-opus-5-5",
       name: "Claude Opus 5.5 (Infinall)",
@@ -250,6 +288,123 @@ export const infinallAdapter = {
       tool_call: true,
       reasoning: true,
       attachment: false
+    },
+    "gpt-6.2-astra": {
+      id: "gpt-6.2-astra",
+      name: "GPT-6.2 Astra (Infinall)",
+      limit: { context: 200_000, output: 32_000 },
+      tool_call: true,
+      reasoning: false,
+      attachment: false
+    },
+    "gpt-6.2-sol": {
+      id: "gpt-6.2-sol",
+      name: "GPT-6.2 Sol (Infinall)",
+      limit: { context: 200_000, output: 32_000 },
+      tool_call: true,
+      reasoning: false,
+      attachment: false
+    },
+    "claude-sonnet-5-5": {
+      id: "claude-sonnet-5-5",
+      name: "Claude Sonnet 5.5 (Infinall)",
+      limit: { context: 200_000, output: 32_000 },
+      tool_call: true,
+      reasoning: true,
+      attachment: false
+    },
+    "FW-GLM-5.3": {
+      id: "FW-GLM-5.3",
+      name: "GLM 5.3 (Infinall)",
+      limit: { context: 200_000, output: 32_000 },
+      tool_call: true,
+      reasoning: false,
+      attachment: false
+    },
+    "Kimi-K3.1-Pro": {
+      id: "Kimi-K3.1-Pro",
+      name: "Kimi K3.1 Pro (Infinall)",
+      limit: { context: 200_000, output: 32_000 },
+      tool_call: true,
+      reasoning: false,
+      attachment: false
+    }
+  },
+
+  /**
+   * mapModels(payload, defaults) -> { [id]: model entry }
+   *
+   * Parses the live catalogue the site's web client fetches from
+   * GET /api/v1/chat/api/models: `{ models: [{ id, name, provider, tag,
+   * locked }], access, council }` (a bare array is accepted too). The
+   * envelope shape comes from the client code, not from a live call —
+   * the endpoint answers 401 without a token and the response body has
+   * never been observed from this machine — so the parser is defensive:
+   * anything unrecognised yields {} and the caller falls back to
+   * fallbackModels. Entries with `locked: true` are skipped, exactly as
+   * the site's own picker does (locked means "Part of Infinall Pro").
+   *
+   * @param {unknown} payload
+   * @param {Object} defaults
+   * @returns {Object}
+   */
+  mapModels(payload, defaults) {
+    const list = Array.isArray(payload)
+      ? payload
+      : Array.isArray(payload?.models)
+        ? payload.models
+        : []
+    const models = {}
+    for (const entry of list) {
+      if (!entry || typeof entry !== "object") continue
+      if (entry.locked === true) continue
+      const id = String(entry.id || "").trim()
+      if (!id) continue
+      const name = String(entry.name || id).trim()
+      models[id] = {
+        id,
+        name: name.endsWith(" (Infinall)") ? name : `${name} (Infinall)`,
+        limit: defaults.limit,
+        tool_call: defaults.tool_call,
+        reasoning: /^claude-/i.test(id),
+        attachment: false
+      }
+    }
+    return models
+  },
+
+  /**
+   * session(account) -> access token.
+   *
+   * The registry's catalogue prefetch (and the refresh-session action)
+   * ask the adapter for a session value and then build auth headers from
+   * it via headers(). Infinall has no cookie session: the session value
+   * IS the Bearer access token, minted by accessToken() (single-flighted
+   * there, so a prefetch never pays for a second refresh).
+   *
+   * @param {import("../core/types.mjs").AccountContext} account
+   * @param {{ force?: boolean }} [options]
+   * @returns {Promise<string>}
+   */
+  async session(account, { force = false } = {}) {
+    return this.accessToken(account, { force })
+  },
+
+  /**
+   * headers(account, sessionValue, extra) -> auth headers for the
+   * catalogue prefetch. The session value is the access token (see
+   * session()), so this is a Bearer header, not a cookie.
+   *
+   * @param {import("../core/types.mjs").AccountContext} account
+   * @param {string} sessionValue
+   * @param {Object} [extra]
+   * @returns {Object}
+   */
+  headers(account, sessionValue, extra = {}) {
+    return {
+      "user-agent": account.userAgent,
+      authorization: `Bearer ${sessionValue}`,
+      ...extra
     }
   },
 
@@ -476,6 +631,15 @@ export const infinallAdapter = {
 
   async chat(account, body, ctx) {
     const opts = ctx.opts
+    // Idle watchdog for the event stream, from the clamped registry
+    // config (default 120s, 0 disables). A slow-but-alive stream resets
+    // the clock on every chunk, so it is never killed for being slow;
+    // only a stream that goes quiet for the whole window is cut off. The
+    // per-request timeout (cfg.timeoutMs, default 600s) still bounds
+    // time-to-first-byte on the chat POST and the events GET.
+    const idleTimeoutMs = Number.isInteger(ctx.cfg?.idleTimeoutMs)
+      ? ctx.cfg.idleTimeoutMs
+      : 120_000
     const requested = String(body?.model || "").trim() || "claude-opus-5-5"
     const toolPrompt = renderToolPrompt(body?.tools, body?.tool_choice)
     const split = splitMessages(body?.messages, toolPrompt)
@@ -600,9 +764,9 @@ export const infinallAdapter = {
 
     const wantsTools = Array.isArray(body?.tools) && body.tools.length > 0
     if (wantsTools) {
-      return this.toolTurn(events.body, requested, body.tools, account, { signal: ctx.signal, toolChoice: body.tool_choice })
+      return this.toolTurn(events.body, requested, body.tools, account, { signal: ctx.signal, toolChoice: body.tool_choice, idleTimeoutMs })
     }
-    return this.streamTurn(events.body, requested, account, { signal: ctx.signal })
+    return this.streamTurn(events.body, requested, account, { signal: ctx.signal, idleTimeoutMs })
   },
 
   // Full transcript collected, parsed for the need_tool convention, and
@@ -611,13 +775,13 @@ export const infinallAdapter = {
   // The whole turn is buffered here by design (a tool call is only valid
   // once the model has finished writing it), so the buffer is capped: a
   // runaway turn fails with a clear error instead of growing without bound.
-  async toolTurn(upstream, requestedModel, tools, accountRef = null, { signal, toolChoice } = {}) {
+  async toolTurn(upstream, requestedModel, tools, accountRef = null, { signal, toolChoice, idleTimeoutMs } = {}) {
     let text = ""
     let routed = requestedModel
     let failure = ""
     const MAX_TOOL_TEXT_BYTES = 1024 * 1024
 
-    for await (const line of sseLines(upstream, { signal })) {
+    for await (const line of sseLines(upstream, { signal, idleTimeoutMs })) {
       const event = parseInfinallEvent(line.replace(/^data:\s?/, ""))
       if (event.kind === "done") break
       if (event.kind === "text") {
@@ -702,7 +866,7 @@ export const infinallAdapter = {
   // before any header is committed. A refusal then becomes a real 429 that
   // magpie can rest the account on; a genuine reply starts streaming at that
   // same moment, so a real answer is not buffered to the end.
-  async streamTurn(upstream, requestedModel, accountRef = null, { signal } = {}) {
+  async streamTurn(upstream, requestedModel, accountRef = null, { signal, idleTimeoutMs } = {}) {
     const writer = openAiSseWriter()
     writer.setModel(requestedModel)
     let routed = requestedModel
@@ -712,7 +876,7 @@ export const infinallAdapter = {
     let verdict = null // "prose" | "quota"
     let failure = ""
     let upstreamDone = false
-    let iterator = sseLines(upstream, { signal })[Symbol.asyncIterator]()
+    let iterator = sseLines(upstream, { signal, idleTimeoutMs })[Symbol.asyncIterator]()
 
     const readOne = async () => {
       const step = await iterator.next()
