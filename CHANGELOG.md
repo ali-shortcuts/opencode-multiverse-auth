@@ -96,6 +96,61 @@ All notable changes to this project are documented here, following
   `Date.now()`-based, so two turns in the same millisecond cannot
   collide.
 
+## [2.8.0] - 2026-12-08
+
+### Fixed
+
+- Infinall no longer opens a new sidebar chat per request. Every
+  `chat()` call used to mint a fresh `conversation-<random>` id, so the
+  site recorded one brand-new chat per agent request (20+ in a few
+  minutes) and each of those chats was memory-less. The lane now keeps
+  ONE active conversation per account: a follow-up reuses the active
+  thread's id when the incoming messages are a strict append of what
+  was already sent (hash-chain match, same rule as the Arena lane), so
+  the site keeps one chat and the model keeps its context.
+- The conversation's MEMORY is preserved across reuse and across the
+  refresh retry, by construction: every request sends the FULL
+  transcript (`history` + `message`), reuse happens only when the
+  incoming transcript strictly extends the stored chain (so the stored
+  memory is always a prefix of the request's memory), and the single
+  refresh retry re-sends the IDENTICAL message + history +
+  conversation_id. A refresh that wiped the memory would be as bad as a
+  new chat; this one cannot.
+
+### Added
+
+- Hard cap of 2 conversations per account (one active + one spare). A
+  third distinct thread reuses the active one instead of opening a
+  third chat; a dead slot is replaced exactly once. No path — including
+  error paths — silently spawns a new empty chat: every conversation id
+  the lane ever sends comes from the single allocation point
+  (`resolveInfinallConversation`).
+- Explicit per-conversation state machine (`idle` → `answering` →
+  `idle` | `stuck` → `refreshing` → `idle` | `dead`), with every
+  transition recorded on the record and logged (redacted: short id
+  only, no content). The plugin now knows whether a request is
+  answering or stuck, instead of leaving it hanging.
+- Stuck detection + single refresh retry: a turn that goes quiet past
+  the idle window, ends with no text, or fails with a run error
+  refreshes the SAME conversation once and retries the request exactly
+  once. A second no-answer fails closed with a precise 502 (naming the
+  reason) — never a new chat, never a loop. A stream that stalls after
+  the response was committed cannot be retried; it is marked stuck so
+  the next request knows. Quota refusals (429) and aborts are not
+  retried.
+- Fail-safe: if the per-account conversation store is unavailable, the
+  lane falls back to the old one-shot behaviour for that request only
+  (fresh id, no retry) and logs it. The transcript is still sent whole,
+  so even the fallback preserves the model's memory.
+
+### Changed
+
+- PROTOCOL-INFINALL.md §3 is corrected: `conversation_id` is not "a
+  client-side label, not a server thread" — live evidence shows the
+  site records one sidebar chat per distinct id, so the id IS the
+  thread identity for the site's UI. A new §6b documents the session
+  lifecycle, the cap, the state machine and the refresh retry.
+
 ## [2.6.0] - 2026-12-08
 
 ### Fixed

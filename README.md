@@ -190,9 +190,20 @@ and fails with actionable guidance when it has none.
 - **Streaming, unbuffered** — Infinall's `text` events and Arena's
   `a0`/`ag` frames re-emit as OpenAI `content` / `reasoning_content` chunks
   the moment they arrive; the turn ends on the site's own finish rule.
-- **Infinall keeps no server-side thread** — the whole transcript rides
-  every request (`history` + `message`), system prompts fold into the first
-  user turn, tool results return as `[Tool result for <name>]:` user turns.
+- **Infinall reuses one conversation per account** — a follow-up stays
+  in the same chat instead of opening a new one: the plugin reuses the
+  conversation when the incoming messages are a strict append of what
+  was already sent (hash-chain match), and the whole transcript rides
+  every request (`history` + `message`), so the model always sees what
+  is in progress — the memory is never lost by reuse. At most 2
+  conversations exist per account; a third thread reuses the active one,
+  and a dead one is replaced exactly once. If a turn produces no answer
+  (the stream goes quiet past the idle window, or ends with no text),
+  the same conversation is refreshed once — same chat, same transcript —
+  and the request is retried exactly once; a second failure fails closed
+  with a precise error instead of opening another chat. System prompts
+  fold into the first user turn, tool results return as
+  `[Tool result for <name>]:` user turns.
 - **Arena keeps history server-side** — conversations are reused when the
   incoming messages are a strict append of what was already sent
   (hash-chain match, longest prefix wins); otherwise a fresh conversation
@@ -318,7 +329,7 @@ restart than keep a second copy of it on disk.
 
 ```bash
 bun install        # dev only; the plugin has no runtime dependencies
-bun test           # 600 tests across 45 files
+bun test           # 619 tests across 46 files
 ```
 
 ### Trying it without an account
