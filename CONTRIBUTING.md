@@ -71,7 +71,8 @@ npx opencode-multiverse-auth doctor   # the pre-flight check
 
 ## Releases
 
-Releases are made by tagging a commit (`git tag vX.Y.Z`), which runs
-the release workflow: it packs the tarball, runs the full verification
-against it, attaches an SBOM, and publishes to npm with provenance.
-Maintainers only — do not tag a commit yourself.
+Publish a GitHub release with a `vX.Y.Z` tag pointing to the verified
+commit on `main`. The release workflow checks that the tag matches
+`package.json`, tests and packs the package, attaches the tarball and
+SBOM, then publishes the tested tarball to npm with provenance if npm
+authentication is configured. Maintainers only.

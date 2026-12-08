@@ -4,6 +4,7 @@
 // Each fake account has the same shape as a registry account context.
 
 import { describe, expect, test } from "bun:test"
+import { InfinallAuthPlugin } from "../index.mjs"
 import {
   infinallAdapter,
   infinallConversationId,
@@ -13,6 +14,7 @@ import {
 } from "../src/adapters/infinall.mjs"
 
 const BASE = "https://api.infinall.test/api/v1"
+const SESSION = "fixture-session"
 
 function sseResponse(lines) {
   const encoder = new TextEncoder()
@@ -121,6 +123,7 @@ function makeCtx(fetchFn, { idleTimeoutMs = 120_000 } = {}) {
   return {
     ctx: {
       opts: {},
+      conversationSession: SESSION,
       cfg: { idleTimeoutMs },
       log: {
         warn: (...parts) => logs.push(["warn", parts.join(" ")]),
@@ -138,7 +141,7 @@ async function chat(account, ctx, messages, model = "claude-opus-5-5") {
 }
 
 function recordOf(account) {
-  return getInfinallConversation(account)
+  return getInfinallConversation(account, SESSION)
 }
 
 describe("infinall conversation sessions: reuse + memory", () => {
@@ -197,7 +200,8 @@ describe("infinall conversation sessions: reuse + memory", () => {
 
     expect(world.posts).toHaveLength(3)
     expect(new Set(world.posts.map((post) => post.conversationId)).size).toBe(1)
-    expect(new Set(world.posts.map((post) => post.title))).toEqual(new Set(["OpenCode / Magpie"]))
+    expect(new Set(world.posts.map((post) => post.title)).size).toBe(1)
+    expect(world.posts[0].title).toMatch(/^OpenCode \/ Magpie · [a-f0-9]{8}$/)
     expect(world.posts[1].model).toBe("Kimi-K3.1-Pro")
     expect(JSON.parse(world.posts[1].history)).toEqual([])
     expect(world.posts[2].message).toContain("Compacted history")
@@ -451,7 +455,7 @@ describe("infinall conversation sessions: reuse + memory", () => {
   })
 })
 
-describe("Infinall fixed conversation identity", () => {
+describe("Infinall scoped conversation identity", () => {
   test("a recreated account context and newly exchanged token preserve the wire ID", async () => {
     const world = makeFakeWorld({ events: () => sseResponse(['data: "ok"', "data: [DONE]"]) })
     const { ctx } = makeCtx(world.fetch)
@@ -468,13 +472,13 @@ describe("Infinall fixed conversation identity", () => {
     const first = makeAccount(null)
     const different = makeAccount(null)
     different.credential = { ...different.credential, value: "rt_other_account_456" }
-    const firstId = infinallConversationId(first)
+    const firstId = infinallConversationId(first, SESSION)
     expect(firstId).toMatch(/^conversation-[a-f0-9]{8}-[a-f0-9]{4}-8[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/)
-    expect(firstId).not.toBe(infinallConversationId(different))
+    expect(firstId).not.toBe(infinallConversationId(different, SESSION))
     first.opts.apiBase = "https://API.INFINALL.AI/api/v1/"
-    expect(firstId).toBe(infinallConversationId(first))
+    expect(firstId).toBe(infinallConversationId(first, SESSION))
     first.opts.apiBase = BASE
-    expect(firstId).not.toBe(infinallConversationId(first))
+    expect(firstId).not.toBe(infinallConversationId(first, SESSION))
   })
 
   test("the snapshot does not expose the full ID or credential", () => {
@@ -491,5 +495,73 @@ describe("Infinall fixed conversation identity", () => {
     expect(error.code).toBe("INFINALL_NO_ANSWER")
     expect(error.reason).toBe("empty")
     expect(error).toBeInstanceOf(Error)
+  })
+})
+
+
+describe("Infinall multi-agent routing", () => {
+  test("the host session hook separates agents even with identical input and keeps each retry in its own chat", async () => {
+    const world = makeFakeWorld({ events: (id) => id === "run_3"
+      ? sseResponse(["data: [DONE]"])
+      : sseResponse(['data: "ok"', "data: [DONE]"]) })
+    const original = globalThis.fetch
+    globalThis.fetch = async (input, init) => {
+      if (String(input).endsWith("/chat/api/models")) return Response.json({ models: [{ id: "claude-opus-5-5" }] })
+      const headers = new Headers(init.headers)
+      expect(headers.has("x-multiverse-conversation-id")).toBe(false)
+      expect(headers.has("x-opencode-session")).toBe(false)
+      return world.fetch(input, init)
+    }
+    try {
+      const hooks = await InfinallAuthPlugin({}, { apiBase: BASE, vault: false })
+      const loaded = await hooks.auth.loader(async () => ({ type: "api", key: "rt_session_123456" }))
+      const run = async (sessionID, prompt, useHook = true) => {
+        const output = { headers: {} }
+        if (useHook) {
+          await hooks["chat.headers"]({ sessionID, model: { providerID: "infinall" } }, output)
+          expect(output.headers["x-multiverse-conversation-id"]).toBe(sessionID)
+        } else output.headers["x-opencode-session"] = sessionID
+        const url = `${BASE}/chat/completions`
+        const request = new Request(url, {
+          method: "POST", headers: output.headers,
+          body: JSON.stringify({ messages: [{ role: "user", content: prompt }] })
+        })
+        expect(await readAll(await loaded.fetch(request))).toContain("ok")
+      }
+      const other = { headers: {} }
+      await hooks["chat.headers"]({ sessionID: "agent-a", model: { providerID: "arena" } }, other)
+      expect(other.headers).toEqual({})
+      await run("agent-a", "same input")
+      await run("agent-b", "same input")
+      await run("agent-a", "compacted follow-up", false)
+      expect(world.posts).toHaveLength(4)
+      const [a, b, firstAttempt, retry] = world.posts
+      expect(a.conversationId).not.toBe(b.conversationId)
+      expect(a.title).not.toBe(b.title)
+      expect(firstAttempt.conversationId).toBe(a.conversationId)
+      expect(retry.conversationId).toBe(a.conversationId)
+      expect(JSON.parse(b.history)).toEqual([])
+    } finally {
+      globalThis.fetch = original
+    }
+  })
+
+  test("without a session hint, only unambiguous transcript extensions reuse a chat", async () => {
+    const world = makeFakeWorld({ events: () => sseResponse(['data: "ok"', "data: [DONE]"]) })
+    const account = makeAccount(world.fetch)
+    const { ctx } = makeCtx(world.fetch)
+    delete ctx.conversationSession
+    const user = (content) => ({ role: "user", content })
+    const run = async (messages, model) => readAll(await chat(account, ctx, messages, model))
+    await run([user("task A")])
+    await run([user("task B")])
+    await run([{ role: "system", content: "new instructions" }, user("task A"),
+      { role: "assistant", content: "ok" }, user("follow up")], "Kimi-K3.1-Pro")
+    await run([user("task B")])
+    await run([user("task B"), { role: "assistant", content: "ok" }, user("ambiguous follow-up")])
+    const [a, b, extendedA, duplicateB, ambiguous] = world.posts.map((post) => post.conversationId)
+    expect(a).not.toBe(b)
+    expect(extendedA).toBe(a)
+    expect(new Set([a, b, duplicateB, ambiguous]).size).toBe(4)
   })
 })

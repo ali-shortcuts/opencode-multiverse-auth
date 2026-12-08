@@ -78,14 +78,14 @@ The body is `FormData`, not JSON. Fields:
 | Field | Value |
 | --- | --- |
 | `message` | the newest user turn, rendered as text |
-| `conversation_id` | `conversation-<uuid>` — a fixed opaque thread ID for the configured credential and endpoint (§6b). |
+| `conversation_id` | `conversation-<uuid>` — an opaque thread ID scoped to the local session, credential, and endpoint (§6b). |
 | `model` | requested model id (verbatim; the site routes it) |
 | `history` | JSON array of the earlier turns |
 | `doc_ids` | `"[]"` (attachments are not supported) |
 | `user_seq` | index of the newest turn |
 | `brand_id` | `""` |
 | `web_search` | `"true"` / `"false"` (option `webSearch`) |
-| `title` | `OpenCode / Magpie` |
+| `title` | `OpenCode / Magpie · <short opaque ID>` |
 | `time_zone` | IANA zone (option `timeZone`, else host) |
 
 **Response**
@@ -181,26 +181,30 @@ Both timeouts are plugin options (`timeoutMs`, `idleTimeoutMs`) and the
 registry clamps them to 600 s. Arena is untouched (180 s per-request,
 120 s idle default).
 
-## 6b. One sidebar chat for the bridge
+## 6b. One sidebar chat per local session
 
-Earlier versions allocated new IDs when the host rewrote or compacted
-history, switched models, or replaced a failed/expired slot. The bridge
-now sends one fixed `conversation_id` for a given configured Infinall
-credential and endpoint. The ID is derived locally and is stable across
-plugin restarts and internal token refreshes; no conversation file is
-required. Changing the saved credential or endpoint can change the ID.
+The bridge prefers a host session ID. The OpenCode 1.x / Magpie
+`chat.headers` hook supplies it for Infinall requests. A bridge caller can
+also use `X-Multiverse-Conversation-Id`, or forward `X-OpenCode-Session`.
+Use a distinct stable value for each independent agent conversation, not
+for each request. Values are case-sensitive and accept 1–256 ASCII letters,
+digits, or `._:-`. The raw session identifier is never forwarded to
+Infinall; the bridge derives an opaque UUID scoped to the configured
+credential and endpoint. The same session can change models, compact
+history, or restart the plugin without changing its remote ID.
 
-Each request still carries its own `message`, `history`, and model ID.
-Separate local sessions are therefore grouped in the same remote sidebar
-chat, but the bridge does not append one session's prompt history to
-another. Existing remote chats are not merged or deleted. The first use
-of the fixed ID can create one new sidebar item, titled `OpenCode / Magpie`.
+If neither header carries a usable ID, the bridge compares a rolling
+transcript digest to its recent in-memory chats. It reuses a chat only
+when the new transcript strictly extends exactly one previous transcript.
+Identical first prompts or ambiguous matches are not combined. History
+rewrites, eviction, or a restart can prevent a match without a host ID.
+The OpenCode 2.x SDK hook itself does not expose a session ID.
 
-If a run goes quiet, returns no answer, or fails before a response is
-committed, the bridge can retry once with exactly the same ID and request
-content. A second failure returns an error; it does not replace the chat.
-Quota refusals and aborts are not retried. A failure after streaming has
-started is surfaced in that stream and is not retried.
+Each request sends its own `message`, `history`, and model ID; the bridge
+never merges transcripts or deletes existing remote chats. A no-answer
+retry uses the same ID and same request content. A second failure returns
+an error without replacing the chat. Quota refusals and aborts are not
+retried, and a failure after streaming starts is surfaced in that stream.
 
 ## 7. Tools
 

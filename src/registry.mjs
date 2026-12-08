@@ -22,6 +22,12 @@ function positiveInt(value, fallback, maximum) {
   return Math.min(n, maximum)
 }
 
+const CONVERSATION_HEADER = "x-multiverse-conversation-id"
+
+function sessionKey(value) {
+  return typeof value === "string" && /^[a-zA-Z0-9._:-]{1,256}$/.test(value) ? value : undefined
+}
+
 export function defineProvider(adapter) {
   return async function plugin(_input, options = {}) {
     const opts = { ...adapter.defaults, ...(options || {}) }
@@ -281,7 +287,12 @@ export function defineProvider(adapter) {
         const started = Date.now()
 
         try {
+          const headers = adapter.conversationSessions
+            ? new Headers(init.headers ?? (input instanceof Request ? input.headers : undefined))
+            : null
           const response = await adapter.chat(account, parsed, {
+            conversationSession: sessionKey(headers?.get(CONVERSATION_HEADER)) ??
+              sessionKey(headers?.get("x-opencode-session")),
             ensureCatalogue: () => ensureCatalogue(account),
             opts,
             cfg,
@@ -440,6 +451,17 @@ export function defineProvider(adapter) {
       // The diagnostics sink, when the host opted in (diagnostics: true).
       // null when diagnostics are off, so a host can tell at a glance.
       diagnostics: diag,
+
+      // OpenCode 1.x / Magpie provide the actual session on this hook. Keep
+      // the hint on the local bridge request; the adapter builds fresh
+      // headers and never forwards it to the provider.
+      ...(adapter.conversationSessions ? {
+        async "chat.headers"(input, output) {
+          const providerId = input?.model?.providerID ?? input?.provider?.id
+          const id = sessionKey(input?.sessionID)
+          if (providerId === cfg.id && id && output?.headers) output.headers[CONVERSATION_HEADER] = id
+        }
+      } : {}),
 
       config: async (config) => {
         config.provider ??= {}

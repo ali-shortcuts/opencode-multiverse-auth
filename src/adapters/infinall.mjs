@@ -12,7 +12,7 @@
 //                                            error / [DONE]
 //
 // Every request carries the whole transcript (`history` + `message`),
-// and the bridge uses a single conversation ID per credential and endpoint.
+// and the bridge uses a separate conversation ID per logical session.
 // Tools ride the honest JSON text convention; tool
 // results are folded back as `[Tool result for <name>]:` user turns, and the
 // system prompt is folded into the first user turn — exactly what the web
@@ -187,6 +187,7 @@ export function splitMessages(messages, toolPrompt = "") {
 const INFINALL_BASE = "https://api.infinall.ai/api/v1"
 const INFINALL_MAX_TRANSITIONS = 8
 const INFINALL_CONVERSATION_TITLE = "OpenCode / Magpie"
+const INFINALL_CONVERSATION_CACHE_SIZE = 128
 const conversations = new WeakMap()
 
 /**
@@ -231,32 +232,59 @@ export function shortConversationId(id) {
   return String(id || "").slice(-8) || "?"
 }
 
-/**
- * The account keeps one opaque wire ID even when host history is compacted,
- * the model switches, a run fails, or the host restarts. Derive it from the
- * configured credential (not the short-lived access token), scoped to the
- * endpoint. The one-way name is encoded as an RFC 9562 UUIDv8; neither the
- * source credential nor the account-context key is sent as the ID.
- */
-export function infinallConversationId(account) {
-  if (typeof account?.credential?.value !== "string" || !account.credential.value.trim()) {
-    throw new Error("Infinall needs a configured credential for its fixed conversation.")
+/** Turn a local session key into an opaque, account-scoped wire UUID. */
+export function infinallConversationId(account, session) {
+  if (typeof account?.credential?.value !== "string" || !account.credential.value.trim() || !session) {
+    throw new Error("Infinall needs a credential and session key for conversation routing.")
   }
   const base = normaliseBaseURL(account.opts?.apiBase || INFINALL_BASE, "Infinall")
   const accountKey = credentialIdentity("infinall", account.credential)
-  const bytes = createHash("sha256").update(`infinall:conversation:v1\0${base}\0${accountKey}`).digest()
+  const bytes = createHash("sha256").update(`infinall:conversation:v2\0${base}\0${accountKey}\0${session}`).digest()
   bytes[6] = (bytes[6] & 0x0f) | 0x80
   bytes[8] = (bytes[8] & 0x3f) | 0x80
   const hex = bytes.toString("hex", 0, 16)
   return `conversation-${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
 }
 
-export function getInfinallConversation(account) {
-  let record = conversations.get(account)
-  if (!record) {
-    record = { id: infinallConversationId(account), state: "idle", turns: 0, transitions: [], inFlight: null }
-    conversations.set(account, record)
+// The fallback keeps only a prefix length and rolling digest per chat. Do
+// not fold in the model or system/tool instructions: those can change within
+// a session. Real user, assistant and tool-result turns still delimit it.
+function conversationChain(messages) {
+  const chain = []
+  let previous = ""
+  for (const message of Array.isArray(messages) ? messages : []) {
+    const role = String(message?.role || "").toLowerCase()
+    if (!["user", "assistant", "tool"].includes(role)) continue
+    previous = createHash("sha256").update(JSON.stringify([
+      previous, role, message.content, message.tool_calls, message.tool_call_id, message.name
+    ])).digest("hex")
+    chain.push(previous)
   }
+  return chain
+}
+
+export function getInfinallConversation(account, session, messages) {
+  let records = conversations.get(account)
+  if (!records) conversations.set(account, records = new Map())
+
+  let id
+  let chain
+  if (session) {
+    id = infinallConversationId(account, `host:${session}`)
+  } else {
+    chain = conversationChain(messages)
+    // Identical initial prompts can belong to different agents. Only a
+    // strict extension of exactly one prior transcript identifies a chat.
+    const matches = [...records.values()].filter((record) => record.prefix &&
+      record.prefix.length < chain.length && chain[record.prefix.length - 1] === record.prefix.digest)
+    id = matches.length === 1 ? matches[0].id : infinallConversationId(account, `inferred:${randomId()}`)
+  }
+
+  const record = records.get(id) ?? { id, state: "idle", turns: 0, transitions: [], inFlight: null }
+  if (chain?.length) record.prefix = { length: chain.length, digest: chain.at(-1) }
+  records.delete(id)
+  records.set(id, record)
+  if (records.size > INFINALL_CONVERSATION_CACHE_SIZE) records.delete(records.keys().next().value)
   return record
 }
 
@@ -300,6 +328,7 @@ export function infinallConversationSnapshot(record) {
 }
 
 export const infinallAdapter = {
+  conversationSessions: true,
   id: "infinall",
   label: "Infinall",
   sdk: "@ai-sdk/openai-compatible",
@@ -825,13 +854,13 @@ export const infinallAdapter = {
     // For known models always keep the provider's original spelling/case.
     const modelId = model?.id || requested
 
-    const record = getInfinallConversation(account)
+    const record = getInfinallConversation(account, ctx.conversationSession, body?.messages)
     const conversationId = record.id
     const turn = { startedAt: Date.now(), lastChunkAt: Date.now() }
     record.inFlight = turn
-    recordInfinallTransition(record, "answering", "fixed-conversation", turn.startedAt, ctx.log)
+    recordInfinallTransition(record, "answering", "selected-conversation", turn.startedAt, ctx.log)
 
-    // Parallel runs use the same remote ID. Only the latest turn owns the
+    // Parallel runs within a session use its remote ID. Only the latest turn owns the
     // displayed state; an older completion cannot clear a newer run.
     const ownsTurn = () => record.inFlight === turn
     const endTurn = (state, reason) => {
@@ -876,7 +905,7 @@ export const infinallAdapter = {
       form.append("user_seq", String(split.userSeq))
       form.append("brand_id", "")
       form.append("web_search", opts.webSearch === true ? "true" : "false")
-      form.append("title", INFINALL_CONVERSATION_TITLE)
+      form.append("title", `${INFINALL_CONVERSATION_TITLE} · ${shortConversationId(conversationId)}`)
       form.append("time_zone", timeZone)
 
       return (ctx.fetch || account.raw)("/chat/api/chat", {

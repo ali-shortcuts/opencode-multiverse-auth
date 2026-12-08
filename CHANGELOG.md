@@ -96,6 +96,13 @@ All notable changes to this project are documented here, following
   `Date.now()`-based, so two turns in the same millisecond cannot
   collide.
 
+## [2.9.1] - 2026-12-08
+
+- Infinall now scopes sidebar chats to host sessions instead of grouping
+  all agents on one credential into the same chat. Without a session ID,
+  only an unambiguous transcript extension reuses a prior chat. Retries
+  keep the selected conversation ID.
+
 ## [2.9.0] - 2026-12-08
 
 - Infinall now sends one fixed conversation ID per configured credential
