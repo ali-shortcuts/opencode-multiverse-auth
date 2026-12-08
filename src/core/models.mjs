@@ -76,3 +76,58 @@ export function extractModels(payload, defaults = {}) {
     list.map((raw) => normaliseModel(raw, defaults)).filter(Boolean)
   )
 }
+
+// IDs take precedence over labels. Ambiguous labels are not silently routed
+// to whichever model happened to be listed last by the upstream catalogue.
+export function indexModelNames(models) {
+  const names = new Map()
+  for (const entry of Object.values(models || {})) {
+    for (const value of [entry.id, entry.alias, entry.name]) {
+      if (!value) continue
+      const key = value.trim().toLowerCase()
+      if (!names.has(key)) names.set(key, entry)
+      else if (names.get(key) !== entry) names.set(key, null)
+    }
+  }
+  return names
+}
+
+export function resolveCatalogueModel(account, requested, fallback) {
+  const models = account.state.get("catalogue")
+  const names = account.state.get("catalogueByName")
+  const key = requested.toLowerCase()
+  if (models && Object.hasOwn(models, requested)) return models[requested]
+  if (names?.has(key)) return names.get(key)
+  if (!fallback) return undefined
+  if (Object.hasOwn(fallback, requested)) return fallback[requested]
+  return indexModelNames(fallback).get(key)
+}
+
+// Read only a bounded catalogue, including when upstream stalls after headers.
+export async function readModelCatalogue(response, signal, maxBytes = 4 * 1024 * 1024) {
+  if (!response.body) return null
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  const onAbort = () => { void reader.cancel().catch(() => {}) }
+  signal.addEventListener("abort", onAbort, { once: true })
+  let size = 0
+  let text = ""
+  let done = false
+  try {
+    while (!done) {
+      signal.throwIfAborted()
+      const chunk = await reader.read()
+      signal.throwIfAborted()
+      done = chunk.done
+      if (done) break
+      size += chunk.value.byteLength
+      if (size > maxBytes) return null
+      text += decoder.decode(chunk.value, { stream: true })
+    }
+    return JSON.parse(text + decoder.decode())
+  } finally {
+    signal.removeEventListener("abort", onAbort)
+    if (!done) onAbort()
+    reader.releaseLock()
+  }
+}

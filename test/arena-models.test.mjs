@@ -238,8 +238,9 @@ describe("arena model auto-detection", () => {
     }
   })
 
-  test("arena-direct with an empty catalogue still fails (no first chat model)", async () => {
-    const restore = installArenaStub({ catalogue: [] })
+  test("arena-direct with an empty catalogue uses the first bundled chat model", async () => {
+    const captures = []
+    const restore = installArenaStub({ captures, catalogue: [] })
     try {
       const hooks = await ArenaAuthPlugin({}, { apiBase: BASE, allowMissingRecaptcha: true })
       const loaded = await hooks.auth.loader(async () => ({
@@ -256,9 +257,10 @@ describe("arena model auto-detection", () => {
           messages: [{ role: "user", content: "hi" }]
         })
       })
-      expect(res.status).toBe(502)
-      const data = await res.json()
-      expect(data.error.message).toContain("not in the account's catalogue yet")
+      expect(res.status).toBe(200)
+      await res.text()
+      const chat = captures.find((c) => c.path.endsWith("/nextjs-api/stream/create-evaluation"))
+      expect(JSON.parse(chat.body).modelAId).toBe(EIGHTEEN_IDS[0])
     } finally {
       restore()
     }

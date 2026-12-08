@@ -40,8 +40,8 @@ export function uuid7(now = Date.now()) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
 }
 
-// The bridge needs plain random ids too (Infinall conversation labels,
-// OpenAI completion ids) where the timestamp ordering does not matter.
+// The bridge also needs random OpenAI completion IDs, where timestamp
+// ordering does not matter.
 export function randomId() {
   return globalThis.crypto?.randomUUID
     ? globalThis.crypto.randomUUID()

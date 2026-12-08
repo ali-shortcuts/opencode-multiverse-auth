@@ -1,27 +1,15 @@
 // test/infinall-sessions.test.mjs
-//
-// Infinall conversation sessions (v2.8.0): one active conversation per
-// account, full-history memory preserved across reuse and across the
-// single refresh retry, a hard cap of 2 conversations, stuck detection,
-// and exactly one refresh retry. The defect: every chat() call used to
-// mint a fresh `conversation-<random>` id, so the site recorded one
-// brand-new sidebar chat per request — 20+ in a few minutes — and each
-// of those chats was memory-less.
-//
-// These tests call infinallAdapter.chat directly with a hand-built fake
-// account (the registry's AccountContext shape), so the per-account
-// store in account.state is observable after each turn.
+
+// Test the wire ID, caller transcript, and bounded retry independently.
+// Each fake account has the same shape as a registry account context.
 
 import { describe, expect, test } from "bun:test"
 import {
   infinallAdapter,
-  hashInfinallTranscript,
-  getInfinallConversationStore,
-  resolveInfinallConversation,
-  pickInfinallConversation,
+  infinallConversationId,
+  getInfinallConversation,
   infinallConversationSnapshot,
-  InfinallNoAnswerError,
-  INFINALL_CONVERSATION_LIMIT
+  InfinallNoAnswerError
 } from "../src/adapters/infinall.mjs"
 
 const BASE = "https://api.infinall.test/api/v1"
@@ -86,7 +74,7 @@ function makeFakeWorld({ events }) {
     const url = new URL(String(input instanceof Request ? input.url : input), BASE)
     if (url.pathname.endsWith("/auth/refresh")) {
       refreshCount += 1
-      return new Response(JSON.stringify({ data: { accessToken: "acc_test_1" } }), {
+      return new Response(JSON.stringify({ data: { accessToken: `acc_test_${refreshCount}` } }), {
         status: 200,
         headers: { "content-type": "application/json" }
       })
@@ -149,8 +137,8 @@ async function chat(account, ctx, messages, model = "claude-opus-5-5") {
   return infinallAdapter.chat(account, { model, messages }, ctx)
 }
 
-function storeOf(account) {
-  return getInfinallConversationStore(account)
+function recordOf(account) {
+  return getInfinallConversation(account)
 }
 
 describe("infinall conversation sessions: reuse + memory", () => {
@@ -187,71 +175,49 @@ describe("infinall conversation sessions: reuse + memory", () => {
     ])
     expect(world.posts[1].message).toBe("second question")
 
-    // One slot, idle, two completed turns; the token was exchanged once.
-    const snapshot = infinallConversationSnapshot(storeOf(account))
-    expect(snapshot.slots).toHaveLength(1)
-    expect(snapshot.slots[0].state).toBe("idle")
-    expect(snapshot.slots[0].turns).toBe(2)
+    // One conversation, idle, two completed turns; the token was exchanged once.
+    const snapshot = infinallConversationSnapshot(recordOf(account))
+    expect(snapshot.state).toBe("idle")
+    expect(snapshot.turns).toBe(2)
     expect(snapshot.inFlight).toBeNull()
     expect(world.refreshCount()).toBe(1)
   })
 
-  test("an unrelated question opens a second conversation, and a third reuses the active one (cap 2)", async () => {
-    const world = makeFakeWorld({
-      events: () => sseResponse(['data: "ok"', "data: [DONE]"])
-    })
+  test("switching models, unrelated prompts, and compacted history keep one sidebar chat", async () => {
+    const world = makeFakeWorld({ events: () => sseResponse(['data: "ok"', "data: [DONE]"]) })
     const account = makeAccount(world.fetch)
     const { ctx } = makeCtx(world.fetch)
 
-    for (const question of ["alpha", "beta", "gamma"]) {
-      const res = await chat(account, ctx, [{ role: "user", content: question }])
-      expect(res.status).toBe(200)
-      await readAll(res)
-    }
+    await readAll(await chat(account, ctx, [{ role: "user", content: "first task" }]))
+    await readAll(await chat(account, ctx, [{ role: "user", content: "an unrelated task" }], "Kimi-K3.1-Pro"))
+    await readAll(await chat(account, ctx, [
+      { role: "system", content: "Compacted history" },
+      { role: "user", content: "pick up from the checkpoint" }
+    ]))
 
     expect(world.posts).toHaveLength(3)
-    const ids = world.posts.map((post) => post.conversationId)
-    // Two distinct conversations at most — never a third chat.
-    expect(new Set(ids).size).toBe(2)
-    expect(ids[0]).not.toBe(ids[1])
-    // The third distinct thread reuses the ACTIVE one (most recently used).
-    expect(ids[2]).toBe(ids[1])
-    expect(storeOf(account).slots).toHaveLength(2)
-    expect(INFINALL_CONVERSATION_LIMIT).toBe(2)
+    expect(new Set(world.posts.map((post) => post.conversationId)).size).toBe(1)
+    expect(new Set(world.posts.map((post) => post.title))).toEqual(new Set(["OpenCode / Magpie"]))
+    expect(world.posts[1].model).toBe("Kimi-K3.1-Pro")
+    expect(JSON.parse(world.posts[1].history)).toEqual([])
+    expect(world.posts[2].message).toContain("Compacted history")
   })
 
-  test("a follow-up to a dead thread replaces the oldest dead one (exactly one replacement)", async () => {
-    const world = makeFakeWorld({ events: () => hangingSseResponse() })
+  test("two failed attempts do not replace the conversation on the next request", async () => {
+    const world = makeFakeWorld({ events: (id) => id === "run_3"
+      ? sseResponse(['data: "recovered"', "data: [DONE]"])
+      : sseResponse(["data: [DONE]"]) })
     const account = makeAccount(world.fetch)
-    const { ctx } = makeCtx(world.fetch, { idleTimeoutMs: 50 })
+    const { ctx } = makeCtx(world.fetch)
 
-    // Two threads, both driven dead (stuck turn + failed refresh retry).
-    for (const question of ["alpha", "beta"]) {
-      const res = await chat(account, ctx, [{ role: "user", content: question }])
-      expect(res.status).toBe(502)
-    }
-    const deadIds = world.posts.map((post) => post.conversationId)
-    expect(new Set(deadIds).size).toBe(2)
-    const store = storeOf(account)
-    expect(store.slots).toHaveLength(2)
-    expect(store.slots.every((slot) => slot.state === "dead")).toBe(true)
-    const oldestDead = store.slots[0].id
-
-    // A follow-up to the oldest dead thread: it is replaced, not reused.
-    const retry = await chat(account, ctx, [
-      { role: "user", content: "alpha" },
-      { role: "assistant", content: "alpha answer" },
-      { role: "user", content: "alpha again" }
-    ])
-    expect(retry.status).toBe(502)
-    const thirdIds = world.posts.slice(4).map((post) => post.conversationId)
-    expect(thirdIds).toHaveLength(2)
-    expect(thirdIds[0]).not.toBe(deadIds[0])
-    expect(thirdIds[0]).not.toBe(deadIds[1])
-    // Still exactly 2 slots: the oldest dead one is gone, one new one in.
-    expect(store.slots).toHaveLength(2)
-    expect(store.slots.map((slot) => slot.id)).not.toContain(oldestDead)
-    expect(store.slots.map((slot) => slot.id)).toContain(thirdIds[0])
+    const failed = await chat(account, ctx, [{ role: "user", content: "first request" }])
+    expect(failed.status).toBe(502)
+    expect(recordOf(account).state).toBe("dead")
+    const recovered = await chat(account, ctx, [{ role: "user", content: "another request" }])
+    expect(await readAll(recovered)).toContain("recovered")
+    expect(world.posts).toHaveLength(3)
+    expect(new Set(world.posts.map((post) => post.conversationId)).size).toBe(1)
+    expect(recordOf(account).state).toBe("idle")
   })
 
   test("a dead stream marks the conversation stuck, refreshes once, then dies (exactly 2 posts)", async () => {
@@ -272,7 +238,7 @@ describe("infinall conversation sessions: reuse + memory", () => {
     expect(world.posts[1].conversationId).toBe(world.posts[0].conversationId)
 
     // The state machine ran the whole path and ended dead.
-    const slot = storeOf(account).slots[0]
+    const slot = recordOf(account)
     expect(slot.state).toBe("dead")
     const path = slot.transitions.map((t) => `${t.from}->${t.to}`)
     expect(path).toContain("idle->answering")
@@ -280,7 +246,7 @@ describe("infinall conversation sessions: reuse + memory", () => {
     expect(path).toContain("stuck->refreshing")
     expect(path).toContain("refreshing->dead")
     expect(slot.transitions.find((t) => t.to === "stuck").reason).toBe("idle-timeout")
-    expect(infinallConversationSnapshot(storeOf(account)).inFlight).toBeNull()
+    expect(infinallConversationSnapshot(recordOf(account)).inFlight).toBeNull()
     // The transitions were logged (redacted: short id only, no content).
     const warned = logs.filter(([level]) => level === "warn").map(([, line]) => line)
     expect(warned.some((line) => line.includes("-> stuck"))).toBe(true)
@@ -313,7 +279,7 @@ describe("infinall conversation sessions: reuse + memory", () => {
     expect(world.posts[1].history).toBe(world.posts[0].history)
     expect(world.posts[1].model).toBe(world.posts[0].model)
 
-    const slot = storeOf(account).slots[0]
+    const slot = recordOf(account)
     expect(slot.state).toBe("idle")
     expect(slot.turns).toBe(1)
     const path = slot.transitions.map((t) => `${t.from}->${t.to}`)
@@ -340,7 +306,7 @@ describe("infinall conversation sessions: reuse + memory", () => {
 
     expect(world.posts).toHaveLength(2)
     expect(world.posts[1].conversationId).toBe(world.posts[0].conversationId)
-    expect(storeOf(account).slots[0].state).toBe("dead")
+    expect(recordOf(account).state).toBe("dead")
   })
 
   test("a run error event refreshes once, then fails closed", async () => {
@@ -358,7 +324,7 @@ describe("infinall conversation sessions: reuse + memory", () => {
 
     expect(world.posts).toHaveLength(2)
     expect(world.posts[1].conversationId).toBe(world.posts[0].conversationId)
-    expect(storeOf(account).slots[0].state).toBe("dead")
+    expect(recordOf(account).state).toBe("dead")
   })
 
   test("a stream that stalls after the verdict marks the conversation stuck (no retry after commit)", async () => {
@@ -378,10 +344,10 @@ describe("infinall conversation sessions: reuse + memory", () => {
     // No retry after commit: exactly one chat POST.
     expect(world.posts).toHaveLength(1)
     // …but the conversation is honestly stuck for the next request.
-    const slot = storeOf(account).slots[0]
+    const slot = recordOf(account)
     expect(slot.state).toBe("stuck")
     expect(slot.transitions.find((t) => t.to === "stuck").reason).toBe("idle-timeout")
-    expect(infinallConversationSnapshot(storeOf(account)).inFlight).toBeNull()
+    expect(infinallConversationSnapshot(recordOf(account)).inFlight).toBeNull()
   })
 
   test("a stuck conversation heals when its next turn answers", async () => {
@@ -397,7 +363,7 @@ describe("infinall conversation sessions: reuse + memory", () => {
     const first = await chat(account, ctx, [{ role: "user", content: "long answer please" }])
     expect(first.status).toBe(200)
     await readAll(first)
-    expect(storeOf(account).slots[0].state).toBe("stuck")
+    expect(recordOf(account).state).toBe("stuck")
 
     // The follow-up reuses the stuck thread (same id) and heals it.
     const second = await chat(account, ctx, [
@@ -408,12 +374,12 @@ describe("infinall conversation sessions: reuse + memory", () => {
     expect(second.status).toBe(200)
     expect(await readAll(second)).toContain("recovered")
     expect(world.posts[1].conversationId).toBe(world.posts[0].conversationId)
-    const slot = storeOf(account).slots[0]
+    const slot = recordOf(account)
     expect(slot.state).toBe("idle")
     expect(slot.turns).toBe(1)
   })
 
-  test("a late answer cannot overwrite the newer transcript for the same slot", async () => {
+  test("a late answer does not affect the completed state of a newer run", async () => {
     let startOlder
     const olderStarted = new Promise((resolve) => { startOlder = resolve })
     let finishOlder
@@ -440,9 +406,8 @@ describe("infinall conversation sessions: reuse + memory", () => {
     expect(await readAll(await chat(account, ctx, next))).toContain("new reply")
     finishOlder()
     expect(await readAll(await older)).toContain("older reply")
-    const slot = storeOf(account).slots[0]
+    const slot = recordOf(account)
     expect(world.posts[0].conversationId).toBe(world.posts[1].conversationId)
-    expect(slot.hashes).toEqual(hashInfinallTranscript(next, "claude-opus-5-5"))
     expect(slot.state).toBe("idle")
     expect(slot.turns).toBe(2)
   })
@@ -463,10 +428,10 @@ describe("infinall conversation sessions: reuse + memory", () => {
     expect(payload).toContain("short reply")
     expect(payload).not.toContain("upstream_error")
     expect(cancelled).toBe(true)
-    expect(storeOf(account).slots[0].state).toBe("idle")
+    expect(recordOf(account).state).toBe("idle")
   })
 
-  test("concurrent turns share the active conversation (cap holds)", async () => {
+  test("concurrent turns all use exactly one conversation", async () => {
     const world = makeFakeWorld({
       events: () => sseResponse(['data: "ok"', "data: [DONE]"])
     })
@@ -482,155 +447,43 @@ describe("infinall conversation sessions: reuse + memory", () => {
     await readAll(a)
     await readAll(b)
 
-    expect(new Set(world.posts.map((post) => post.conversationId)).size).toBeLessThanOrEqual(2)
-    expect(storeOf(account).slots.length).toBeLessThanOrEqual(2)
+    expect(new Set(world.posts.map((post) => post.conversationId)).size).toBe(1)
   })
 })
 
-describe("infinall conversation sessions: allocation (pure)", () => {
-  function freshStore() {
-    return { slots: [], activeId: null }
-  }
-
-  function chainOf(...texts) {
-    return hashInfinallTranscript(
-      texts.map((text) => ({ role: "user", content: text })),
-      "claude-opus-5-5"
-    )
-  }
-
-  test("the hash chain is deterministic and model-scoped", () => {
-    const a = chainOf("one", "two")
-    const b = chainOf("one", "two")
-    expect(a).toEqual(b)
-    expect(chainOf("one", "three")).not.toEqual(a)
-    expect(
-      hashInfinallTranscript(
-        [{ role: "user", content: "one" }],
-        "gpt-6.2-astra"
-      )
-    ).not.toEqual(
-      hashInfinallTranscript(
-        [{ role: "user", content: "one" }],
-        "claude-opus-5-5"
-      )
-    )
+describe("Infinall fixed conversation identity", () => {
+  test("a recreated account context and newly exchanged token preserve the wire ID", async () => {
+    const world = makeFakeWorld({ events: () => sseResponse(['data: "ok"', "data: [DONE]"]) })
+    const { ctx } = makeCtx(world.fetch)
+    const before = makeAccount(world.fetch)
+    const after = makeAccount(world.fetch)
+    await readAll(await chat(before, ctx, [{ role: "user", content: "before restart" }]))
+    await readAll(await chat(after, ctx, [{ role: "user", content: "after restart" }]))
+    expect(world.refreshCount()).toBe(2)
+    expect(world.posts[1].conversationId).toBe(world.posts[0].conversationId)
+    expect(recordOf(before)).not.toBe(recordOf(after))
   })
 
-  test("pick matches only a strict append of one or two turns", () => {
-    const store = freshStore()
-    const first = resolveInfinallConversation(store, chainOf("q1"))
-    const stored = first.record
-    stored.hashes = chainOf("q1")
-
-    // A follow-up: stored [q1] + assistant reply + new question.
-    const followUp = hashInfinallTranscript(
-      [
-        { role: "user", content: "q1" },
-        { role: "assistant", content: "a1" },
-        { role: "user", content: "q2" }
-      ],
-      "claude-opus-5-5"
-    )
-    expect(pickInfinallConversation(store, followUp)?.id).toBe(stored.id)
-
-    // The same transcript again is not a follow-up (nothing was added).
-    expect(pickInfinallConversation(store, chainOf("q1"))).toBeNull()
-    // A second user turn with no assistant reply in between IS still an
-    // append (added = 1): it extends the thread.
-    expect(pickInfinallConversation(store, chainOf("q1", "another"))?.id).toBe(stored.id)
-    // A divergent history — the first turn differs — is a different
-    // conversation.
-    expect(pickInfinallConversation(store, chainOf("different-first", "q2"))).toBeNull()
-    // Four added turns are not a follow-up to this thread.
-    const long = hashInfinallTranscript(
-      [
-        { role: "user", content: "q1" },
-        { role: "assistant", content: "a1" },
-        { role: "user", content: "q2" },
-        { role: "assistant", content: "a2" },
-        { role: "user", content: "q3" }
-      ],
-      "claude-opus-5-5"
-    )
-    expect(pickInfinallConversation(store, long)).toBeNull()
+  test("the ID is stable across URL normalization and isolated by credential and endpoint", () => {
+    const first = makeAccount(null)
+    const different = makeAccount(null)
+    different.credential = { ...different.credential, value: "rt_other_account_456" }
+    const firstId = infinallConversationId(first)
+    expect(firstId).toMatch(/^conversation-[a-f0-9]{8}-[a-f0-9]{4}-8[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/)
+    expect(firstId).not.toBe(infinallConversationId(different))
+    first.opts.apiBase = "https://API.INFINALL.AI/api/v1/"
+    expect(firstId).toBe(infinallConversationId(first))
+    first.opts.apiBase = BASE
+    expect(firstId).not.toBe(infinallConversationId(first))
   })
 
-  test("a dead record never matches, and an expired one is pruned", () => {
-    const store = freshStore()
-    const first = resolveInfinallConversation(store, chainOf("q1"))
-    first.record.hashes = chainOf("q1")
-    first.record.state = "dead"
-    const followUp = hashInfinallTranscript(
-      [
-        { role: "user", content: "q1" },
-        { role: "assistant", content: "a1" },
-        { role: "user", content: "q2" }
-      ],
-      "claude-opus-5-5"
-    )
-    expect(pickInfinallConversation(store, followUp)).toBeNull()
-
-    const second = resolveInfinallConversation(store, chainOf("fresh"))
-    second.record.hashes = chainOf("fresh")
-    second.record.lastUsedAt = Date.now() - 25 * 60 * 60 * 1000
-    expect(pickInfinallConversation(store, chainOf("fresh", "more"))).toBeNull()
-    expect(store.slots).toHaveLength(1)
-  })
-
-  test("resolve replaces a dead slot before reusing a live one for a new thread", () => {
-    const store = freshStore()
-    const a = resolveInfinallConversation(store, chainOf("a"))
-    a.record.hashes = chainOf("a")
-    a.record.state = "dead"
-    const b = resolveInfinallConversation(store, chainOf("b"))
-    b.record.hashes = chainOf("b")
-
-    const out = resolveInfinallConversation(store, chainOf("c"))
-    expect(out.created).toBe(true)
-    expect(out.replacedId).toBe(a.record.id)
-    expect(store.slots).toHaveLength(2)
-    expect(store.slots.map((slot) => slot.id)).not.toContain(a.record.id)
-  })
-
-  test("resolve reuses the active slot when both are live and nothing matches", () => {
-    const store = freshStore()
-    const a = resolveInfinallConversation(store, chainOf("a"))
-    a.record.hashes = chainOf("a")
-    const b = resolveInfinallConversation(store, chainOf("b"))
-    b.record.hashes = chainOf("b")
-
-    const out = resolveInfinallConversation(store, chainOf("c"))
-    expect(out.created).toBe(false)
-    expect(out.replacedId).toBeNull()
-    expect(out.record.id).toBe(b.record.id)
-    expect(store.activeId).toBe(b.record.id)
-  })
-
-  test("the snapshot is redacted: short ids only, no content", () => {
-    const store = freshStore()
-    const a = resolveInfinallConversation(store, chainOf("secret question"))
-    a.record.hashes = chainOf("secret question")
-    const snapshot = infinallConversationSnapshot(store)
-    expect(JSON.stringify(snapshot)).not.toContain("secret question")
-    expect(JSON.stringify(snapshot)).not.toContain(a.record.id)
-    expect(snapshot.slots[0].id).toMatch(/^…[0-9a-f-]{8}$/)
-    expect(snapshot.activeId).toBe(snapshot.slots[0].id)
-  })
-
-  test("getInfinallConversationStore fails safe on a broken or corrupt store", () => {
-    expect(getInfinallConversationStore(null)).toBeNull()
-    expect(getInfinallConversationStore({})).toBeNull()
-    expect(
-      getInfinallConversationStore({ state: { get() { throw new Error("boom") }, set() {} } })
-    ).toBeNull()
-
-    // A corrupt value under the key is replaced with a fresh store.
-    const state = new Map()
-    state.set("infinallConversations", { slots: "not-an-array" })
-    const store = getInfinallConversationStore({ state })
-    expect(store).not.toBeNull()
-    expect(store.slots).toEqual([])
+  test("the snapshot does not expose the full ID or credential", () => {
+    const account = makeAccount(null)
+    const record = recordOf(account)
+    const snapshot = infinallConversationSnapshot(record)
+    expect(snapshot.id).toMatch(/^…[0-9a-f]{8}$/)
+    expect(JSON.stringify(snapshot)).not.toContain(record.id)
+    expect(JSON.stringify(snapshot)).not.toContain(account.credential.value)
   })
 
   test("InfinallNoAnswerError carries its reason and code", () => {
@@ -638,25 +491,5 @@ describe("infinall conversation sessions: allocation (pure)", () => {
     expect(error.code).toBe("INFINALL_NO_ANSWER")
     expect(error.reason).toBe("empty")
     expect(error).toBeInstanceOf(Error)
-  })
-})
-
-describe("infinall conversation sessions: fail-safe", () => {
-  test("a corrupt store value is replaced and the chat still works", async () => {
-    const world = makeFakeWorld({
-      events: () => sseResponse(['data: "hi"', "data: [DONE]"])
-    })
-    const account = makeAccount(world.fetch)
-    account.state.set("infinallConversations", { slots: [null] })
-    const { ctx, logs } = makeCtx(world.fetch)
-
-    const res = await chat(account, ctx, [{ role: "user", content: "hello" }])
-    expect(res.status).toBe(200)
-    expect(await readAll(res)).toContain("hi")
-    expect(world.posts).toHaveLength(1)
-    expect(world.posts[0].conversationId.startsWith("conversation-")).toBe(true)
-    // The store was rebuilt and now holds the conversation.
-    expect(storeOf(account).slots).toHaveLength(1)
-    expect(logs.map(([, line]) => line).join(" ")).not.toContain("store unavailable")
   })
 })

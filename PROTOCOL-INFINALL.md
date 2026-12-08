@@ -78,14 +78,14 @@ The body is `FormData`, not JSON. Fields:
 | Field | Value |
 | --- | --- |
 | `message` | the newest user turn, rendered as text |
-| `conversation_id` | `conversation-<random>` — the thread identity the site records: one sidebar chat per distinct id. The lane reuses the active thread's id across follow-ups (§6b); a fresh id is minted only for a genuinely new conversation or as the single replacement of a dead one. |
+| `conversation_id` | `conversation-<uuid>` — a fixed opaque thread ID for the configured credential and endpoint (§6b). |
 | `model` | requested model id (verbatim; the site routes it) |
 | `history` | JSON array of the earlier turns |
 | `doc_ids` | `"[]"` (attachments are not supported) |
 | `user_seq` | index of the newest turn |
 | `brand_id` | `""` |
 | `web_search` | `"true"` / `"false"` (option `webSearch`) |
-| `title` | first 60 runes of the first user turn |
+| `title` | `OpenCode / Magpie` |
 | `time_zone` | IANA zone (option `timeZone`, else host) |
 
 **Response**
@@ -143,17 +143,19 @@ provider, tag, locked }], access, council }` — is taken from the site's
 own web client, which fetches the same URL and falls back to a hardcoded
 list when the fetch has not answered; the response body itself has never
 been observed live (it needs a real account), so `mapModels` is
-defensive and any failure falls back to the seven-model list, never an
-empty list. Entries with `locked: true` are skipped, exactly as the
-site's picker does (locked means "Part of Infinall Pro").
+defensive. An unsuccessful refresh preserves the account's last good
+catalogue, or the seven-model fallback on a cold start. The list refreshes
+on demand after 10 minutes (or immediately with `refresh-models`). Entries
+with `locked: true` are skipped, as in the site's picker.
 
 The fallback list is the site's own hardcoded catalogue, taken verbatim
 from the chat chunk of the web client bundle: `claude-fable-5-2`
 ("Claude Fable 5.2", the site's default model), `claude-opus-5-5`,
 `gpt-6.2-astra`, `gpt-6.2-sol`, `claude-sonnet-5-5`, `FW-GLM-5.3`
 ("GLM 5.3" — the `FW-` prefix is part of the id) and `Kimi-K3.1-Pro`.
-The site routes any id verbatim, and the `model` event reports the id
-actually used. The `reasoning` flag on these entries is best-effort:
+The plugin resolves known display names to their exact provider IDs,
+including case, and passes unknown IDs unchanged so the site can decide
+whether to accept them. The `model` event reports the id actually used. The `reasoning` flag on these entries is best-effort:
 the site exposes one global Thinking control and the client bundle
 carries no per-model reasoning flag, so the three Claude models
 advertise reasoning and the rest do not.
@@ -179,55 +181,26 @@ Both timeouts are plugin options (`timeoutMs`, `idleTimeoutMs`) and the
 registry clamps them to 600 s. Arena is untouched (180 s per-request,
 120 s idle default).
 
-## 6b. Conversation sessions — one chat, memory preserved
+## 6b. One sidebar chat for the bridge
 
-Every request used to mint a fresh `conversation-<random>` id, so the
-site recorded one brand-new sidebar chat per request (20+ in a few
-minutes when an agent drove the lane) and each of those chats was
-memory-less. Since 2.8.0 the lane keeps ONE active conversation per
-account:
+Earlier versions allocated new IDs when the host rewrote or compacted
+history, switched models, or replaced a failed/expired slot. The bridge
+now sends one fixed `conversation_id` for a given configured Infinall
+credential and endpoint. The ID is derived locally and is stable across
+plugin restarts and internal token refreshes; no conversation file is
+required. Changing the saved credential or endpoint can change the ID.
 
-- **Reuse.** A follow-up reuses the active thread's id when the
-  incoming transcript is a strict append of the stored one (hash-chain
-  match: the stored chain is a prefix, the incoming chain adds one or
-  two turns — one assistant reply and one new user turn; the longest
-  matching chain wins). Anything else is a different conversation.
-- **Memory.** Every request includes the caller's transcript as `history`
-  and `message`, including when allocation falls back to an existing slot.
-  The stored chain describes the most recently submitted transcript for
-  that slot; a late completion does not overwrite a newer request's chain.
-- **Cap.** The process tracks at most two slots per account. With both
-  slots live, an unmatched transcript uses an existing slot, preferring
-  the active one when it is free and the spare when only it is free.
-  Expiry and dead-slot replacement can create new remote chat IDs over
-  time; the cap does not delete existing chats from the site's sidebar.
-- **State machine.** Each conversation is `idle` → `answering` →
-  `idle` (answered) | `stuck` (no answer) → `refreshing` (the single
-  refresh retry) → `idle` | `dead`. A `dead` thread is never reused,
-  only replaced. Every transition is recorded on the record and logged
-  (redacted: short id suffix only, no content, no titles). The store
-  also tracks the in-flight turn (conversation, started at, last chunk
-  at), so the plugin knows whether a request is answering or stuck.
-- **Stuck detection.** A turn is stuck when the idle watchdog fires
-  (`Stream idle timeout after … ms` — no chunk at all in the window),
-  when the run ends with zero text, when the run fails with an
-  `error` event, or when the chat POST answers 200 with no `run_id`.
-  A quota refusal (429) is not stuck, and an abort is not stuck.
-- **Single refresh retry.** On a stuck turn detected before the
-  response is committed, the SAME conversation is refreshed once — same
-  id, same message, same history — and the request is retried exactly
-  once. A second no-answer fails closed with a precise 502 naming the
-  reason. A stream that stalls AFTER the response was committed cannot
-  be retried (the host is already reading it); it is marked `stuck`
-  for the next request.
-- **Fail-safe.** If the per-account store is unavailable, the lane
-  falls back to one-shot behaviour for that request only (fresh id, no
-  retry) and logs it. The transcript is still sent whole, so even the
-  fallback preserves the model's memory.
-- **Lifetime.** Threads expire after 24 h of disuse (TTL, same as the
-  Arena lane) and are pruned, not reused. The store is in-memory only
-  (per-account, in `account.state`): a process restart starts empty
-  and the first request opens one new conversation.
+Each request still carries its own `message`, `history`, and model ID.
+Separate local sessions are therefore grouped in the same remote sidebar
+chat, but the bridge does not append one session's prompt history to
+another. Existing remote chats are not merged or deleted. The first use
+of the fixed ID can create one new sidebar item, titled `OpenCode / Magpie`.
+
+If a run goes quiet, returns no answer, or fails before a response is
+committed, the bridge can retry once with exactly the same ID and request
+content. A second failure returns an error; it does not replace the chat.
+Quota refusals and aborts are not retried. A failure after streaming has
+started is surfaced in that stream and is not retried.
 
 ## 7. Tools
 
@@ -278,11 +251,9 @@ against the account's quota.
 - A JSON (rather than multipart) chat body.
 - `run_id` renamed, or events moved to a different path.
 - Auth moving from a Bearer header to a query parameter.
-- The site threading a `conversation_id` differently (e.g. expiring
-  threads quickly, or ignoring the id): the lane's TTL and
-  dead-replacement handle expiry, and the full transcript is re-sent on
-  every request — including the refresh retry — so the model keeps its
-  memory either way.
+- The site changing how it threads `conversation_id` or rejecting the
+  fixed ID after deleting or expiring the conversation. In that case
+  the bridge surfaces the failure instead of allocating a new ID.
 - The catalogue endpoint changing shape (the parser falls back to the
   seven-model list) or requiring different auth.
 
