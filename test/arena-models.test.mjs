@@ -266,3 +266,63 @@ describe("arena model auto-detection", () => {
     }
   })
 })
+
+const CODING_CHAT = "00000000-0000-4000-8000-000000000010"
+const CODING_ONLY = "00000000-0000-4000-8000-000000000011"
+const AGENT_CHAT = "00000000-0000-4000-8000-000000000012"
+const OTHER_CHAT = "00000000-0000-4000-8000-000000000013"
+const AGENT_ONLY = "00000000-0000-4000-8000-000000000014"
+const modeModels = [
+  { arena: "text", models: [
+    { id: OTHER_CHAT, publicName: "agent-looking-name-but-chat-only" },
+    { id: CODING_CHAT, publicName: "listed-coding-chat" },
+    { id: AGENT_CHAT, publicName: "listed-agent-chat" }
+  ] },
+  { arena: "code", complete: true, models: [{ id: CODING_CHAT }, { id: CODING_ONLY }] },
+  { arena: "agent-mode", complete: true, models: [{ id: AGENT_CHAT }, { id: AGENT_ONLY }] },
+  { arena: "webdev", models: [{ id: OTHER_CHAT }] }
+]
+
+test("Arena reports explicit mode membership and the Coding picker lists only Direct Chat-compatible members", async () => {
+  const captures = []
+  const restore = installArenaStub({ captures, catalogue: modeModels })
+  try {
+    const auth = { type: "api", key: "base64-cookie-for-mode-catalogue" }
+    const hooks = await ArenaAuthPlugin({}, { apiBase: BASE, arenaModelScope: "coding", allowMissingRecaptcha: true, vault: false })
+    const loaded = await hooks.auth.loader(async () => auth)
+    const result = await hooks.auth.action("arena-mode-models", async () => auth)
+    expect(result.ok).toBe(true)
+    expect(result.modes.coding.sections).toEqual(["code"])
+    expect(result.modes.agent.sections).toEqual(["agent-mode"])
+    expect(result.modes.coding.models.map(({ id, directChat }) => [id, directChat])).toEqual([[CODING_CHAT, true], [CODING_ONLY, false]])
+    expect(result.modes.agent.models.map(({ id, directChat }) => [id, directChat])).toEqual([[AGENT_CHAT, true], [AGENT_ONLY, false]])
+    expect(Object.keys(await hooks.provider.models({}, { auth }))).toEqual([CODING_CHAT])
+    expect((await (await loaded.fetch(`${BASE}/models`)).json()).data.map(({ id }) => id)).toEqual([CODING_CHAT])
+    const chat = (model) => loaded.fetch(`${BASE}/chat/completions`, {
+      method: "POST",
+      body: JSON.stringify({ model, messages: [{ role: "user", content: "hi" }] })
+    })
+    expect((await chat(CODING_ONLY)).status).toBe(400)
+    expect((await chat(AGENT_CHAT)).status).toBe(400)
+    expect((await (await chat("arena-direct")).text())).toContain("Hello from Arena")
+    const sent = captures.filter((record) => record.path.endsWith("/create-evaluation"))
+    expect(sent).toHaveLength(1)
+    expect(JSON.parse(sent[0].body)).toMatchObject({ modelAId: CODING_CHAT, modality: "text" })
+  } finally {
+    restore()
+  }
+})
+
+test("Arena does not infer Agent membership from a model name or the bundled fallback", async () => {
+  const restore = installArenaStub({ catalogue: [modeModels[0], modeModels[1], modeModels[3]] })
+  try {
+    const auth = { type: "api", key: "base64-cookie-for-no-agent-section" }
+    const hooks = await ArenaAuthPlugin({}, { apiBase: BASE, arenaModelScope: "agent", vault: false })
+    const modes = await hooks.auth.action("arena-mode-models", async () => auth)
+    expect(modes.message).toContain("Agent not listed")
+    expect(modes.modes.agent).toEqual({ sections: [], models: [] })
+    expect(await hooks.provider.models({ models: arenaAdapter.fallbackModels }, { auth })).toEqual({})
+  } finally {
+    restore()
+  }
+})

@@ -106,6 +106,14 @@ UUID `id`, a display `name`, and `capabilities`. The plugin:
 - resolves `arena-direct` to the first chat-capable model at request time,
   preferring the account's catalogue over the fallback.
 
+Mode membership is kept separately. `arena-mode-models` reports models
+from complete, explicit Coding or Agent sections if the upstream response
+contains them. Names, model families, and neighbouring leaderboards such
+as `webdev` are not used to infer membership. `arenaModelScope` can filter
+Direct Chat to the overlap with an explicit section. A mode-only entry
+is not eligible for the text endpoint: this bridge does not implement
+Arena's native Coding or Agent workflow.
+
 The fallback lists 19 models (`arena-direct` plus the 18 chat-arena
 models from the Bridge's saved catalogue, snapshot 2026-12-02); the live
 catalogue refreshes it. Chat requests resolve fallback models by id,
@@ -141,7 +149,7 @@ The body is JSON despite the `text/plain` content type:
 | `userMessage.content` | folded prompt (new) or just the new turn (follow-up) |
 | `userMessage.experimental_attachments` | always `[]` |
 | `modality` | `"text"` |
-| `recaptchaV3Token` | required unless `allowMissingRecaptcha` |
+| `recaptchaV3Token` | required for live Arena; supplied by the user for a single attempt |
 
 ## 6. The stream dialect
 
@@ -215,7 +223,14 @@ Conversations expire after 24 h; the store is capped and LRU-evicted.
 | Cloudflare HTML challenge | 502 with guidance | needs a human in a browser |
 | 429 on creation | 429 | `Retry-After` forwarded untouched |
 | quota notice inside a 200 | 429 + `retry-after` | §6 |
-| missing reCAPTCHA | 400 with guidance | `allowMissingRecaptcha` overrides |
+| missing reCAPTCHA | 428 with guidance | no chat POST; the skip flag is for local fixtures only |
+| chat 401 or 403 | 401 or 403 with guidance | do not replay a denied chat with the same token |
+
+`arena-chat-readiness` can check the live model catalogue and whether a
+user-supplied token is staged for one attempt without sending a chat or
+consuming that token. `arena-open-browser` is a manual handoff to the
+official site. Neither action solves a challenge or transfers verification
+back to the bridge.
 
 ## 12. What would break this
 

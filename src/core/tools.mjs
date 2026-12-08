@@ -78,6 +78,8 @@ export function renderToolPrompt(tools, toolChoice) {
     "The block must be the last thing in your reply; anything written after it",
     "means the reply is explaining the format, not calling a tool. Use one block",
     "per turn; list several calls inside it if several tools are needed.",
+    "Tool-history markers such as `[Previous tool use: …]` describe past",
+    "calls. Never copy them into your reply or use them to request a tool.",
     "After the caller appends `[Tool result for <name>]:` messages,",
     "continue the task. If no tool is needed, just answer normally.",
     "",

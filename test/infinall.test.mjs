@@ -422,7 +422,24 @@ describe("infinall transcript shaping", () => {
     expect(split.history[0].content).toContain("Be terse")
     expect(split.history[2].role).toBe("user")
     expect(split.history[2].content).toContain("[Tool result for lookup]")
-    expect(split.history[1].content).toContain("[Called lookup(")
+    expect(split.history[1].content).toBe("[Previous tool use: lookup]")
+    expect(JSON.stringify(split)).not.toContain('"q"')
+  })
+
+  test("history strips a legacy assistant echo without stripping ordinary prose or tool results", () => {
+    const split = splitMessages([
+      { role: "user", content: "Continue the task" },
+      { role: "assistant", content: '[Called runner({"code":"old-wire-arguments"})]' },
+      { role: "assistant", content: "I inspected the summary.", tool_calls: [
+        { id: "result-1", function: { name: "inspect", arguments: '{"private":"not-for-history"}' } }
+      ] },
+      { role: "tool", tool_call_id: "result-1", content: "The summary has three items." }
+    ])
+    expect(split.history[1]).toEqual({ role: "assistant", content: "[Previous tool use]" })
+    expect(split.history[2].content).toBe("I inspected the summary.\n[Previous tool use: inspect]")
+    expect(split.message).toBe("[Tool result for inspect]:\nThe summary has three items.")
+    expect(JSON.stringify(split)).not.toContain("old-wire-arguments")
+    expect(JSON.stringify(split)).not.toContain("not-for-history")
   })
 
   test("title truncates at 60 runes", () => {

@@ -565,3 +565,97 @@ describe("Infinall multi-agent routing", () => {
     expect(new Set([a, b, duplicateB, ambiguous]).size).toBe(4)
   })
 })
+
+describe("Infinall tool-format recovery", () => {
+  const tools = [{ type: "function", function: { name: "lookup", parameters: { type: "object" } } }]
+  const echo = '[Called lookup({"key":"stale"})]'
+  const done = (text) => sseResponse([`data: ${JSON.stringify(text)}`, "data: [DONE]"])
+  const valid = '```json\n{"status":"need_tool","calls":[{"name":"lookup","arguments":{"key":"current"}}]}\n```'
+  const run = (account, ctx) => infinallAdapter.chat(account, {
+    messages: [{ role: "user", content: "Look up the current label." }],
+    tools,
+    stream: true
+  }, ctx)
+  const frames = (text) => text.split("\n\n").filter((frame) => frame.startsWith("data: {"))
+    .map((frame) => JSON.parse(frame.slice(6)).choices[0])
+
+  test("repairs an echoed marker once on the same chat and emits only the validated tool in SSE", async () => {
+    const world = makeFakeWorld({ events: (id) => done(id === "run_1" ? echo : valid) })
+    const account = makeAccount(world.fetch)
+    const { ctx } = makeCtx(world.fetch)
+    const response = await run(account, ctx)
+    expect(response.headers.get("content-type")).toContain("text/event-stream")
+    const text = await readAll(response)
+    expect(text).not.toContain("stale")
+    expect(text).toContain("data: [DONE]\n\n")
+    const chunks = frames(text)
+    const emitted = chunks.flatMap((chunk) => chunk.delta.tool_calls ?? [])
+    expect(emitted).toHaveLength(1)
+    expect(emitted[0]).toMatchObject({ index: 0, type: "function", function: { name: "lookup" } })
+    expect(JSON.parse(emitted[0].function.arguments)).toEqual({ key: "current" })
+    expect(chunks.at(-1).finish_reason).toBe("tool_calls")
+    expect(world.posts).toHaveLength(2)
+    expect(world.posts[1].conversationId).toBe(world.posts[0].conversationId)
+    expect(world.posts[1].message).toContain("The previous reply did not use the tool format")
+    expect(world.posts[1].message).not.toContain("stale")
+    expect(world.posts[1].message).toContain("Look up the current label.")
+  })
+
+  test("two malformed replies return a clear error rather than a tool call or an endless retry", async () => {
+    const world = makeFakeWorld({ events: () => done(echo) })
+    const { ctx } = makeCtx(world.fetch)
+    const response = await run(makeAccount(world.fetch), ctx)
+    expect(response.status).toBe(502)
+    const payload = await response.json()
+    expect(payload.error.message).toContain("No tool call was sent")
+    expect(payload.error.message).not.toContain("stale")
+    expect(world.posts).toHaveLength(2)
+    expect(world.posts[1].conversationId).toBe(world.posts[0].conversationId)
+  })
+
+  test("text-only turns do not commit a long legacy marker before the normal streaming threshold", async () => {
+    const marker = `[Called lookup({"key":"${"stale".repeat(60)}"})]`
+    const world = makeFakeWorld({ events: (id) => id === "run_1"
+      ? sseResponse([
+        `data: ${JSON.stringify(marker.slice(0, 220))}`,
+        `data: ${JSON.stringify(marker.slice(220))}`,
+        "data: [DONE]"
+      ])
+      : done("Here is the summary without tools.") })
+    const { ctx } = makeCtx(world.fetch)
+    const response = await chat(makeAccount(world.fetch), ctx, [{ role: "user", content: "Summarize, please." }])
+    expect(response.status).toBe(200)
+    const output = await readAll(response)
+    expect(output).not.toContain("stale")
+    expect(output).toContain("Here is the summary without tools.")
+    expect(world.posts).toHaveLength(2)
+    expect(world.posts[1].conversationId).toBe(world.posts[0].conversationId)
+    expect(world.posts[1].message).toContain("No tools are available in this turn")
+    expect(world.posts[1].message).not.toContain("need_tool")
+  })
+
+  test("an echoed previous-tool summary also retries without executing anything", async () => {
+    const world = makeFakeWorld({ events: (id) => done(id === "run_1" ? "[Previous tool use: lookup]" : "A clean answer.") })
+    const { ctx } = makeCtx(world.fetch)
+    const chunks = frames(await readAll(await run(makeAccount(world.fetch), ctx)))
+    expect(chunks.map((chunk) => chunk.delta.content ?? "").join("")).toBe("A clean answer.")
+    expect(chunks.some((chunk) => chunk.delta.tool_calls)).toBe(false)
+    expect(chunks.at(-1).finish_reason).toBe("stop")
+    expect(world.posts).toHaveLength(2)
+  })
+
+  test("a stalled marker is repaired, and prose that merely discusses a tool is returned normally", async () => {
+    const prose = 'The label is displayed like `[Called lookup({})]`, but no lookup is needed.'
+    const world = makeFakeWorld({ events: (id) => id === "run_1"
+      ? openSseResponse(`data: ${JSON.stringify(echo)}`)
+      : done(prose) })
+    const { ctx } = makeCtx(world.fetch, { idleTimeoutMs: 40 })
+    const response = await run(makeAccount(world.fetch), ctx)
+    const chunks = frames(await readAll(response))
+    expect(chunks.map((chunk) => chunk.delta.content ?? "").join("")).toBe(prose)
+    expect(chunks.at(-1).finish_reason).toBe("stop")
+    expect(chunks.some((chunk) => chunk.delta.tool_calls)).toBe(false)
+    expect(world.posts).toHaveLength(2)
+    expect(world.posts[1].message).toContain("The previous reply did not use the tool format")
+  })
+})
