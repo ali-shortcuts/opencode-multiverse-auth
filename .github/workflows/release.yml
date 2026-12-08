@@ -1,13 +1,10 @@
-# Release: a tag is the release. Tagging a commit (git tag vX.Y.Z) runs
-# the full verification against the packed tarball, attaches an SBOM,
-# and publishes to npm with provenance. No tag, no release — pushing to
-# main never publishes anything.
+# Publishing a GitHub release runs this workflow at its tag. Pushing to
+# main alone never publishes anything.
 name: release
 
 on:
-  push:
-    tags:
-      - "v*"
+  release:
+    types: [published]
 
 permissions:
   contents: write # to attach the tarball + SBOM to the GitHub release
@@ -46,7 +43,9 @@ jobs:
         run: bun test
 
       - name: typecheck
-        run: npm run typecheck
+        run: |
+          npm ci --no-audit --no-fund
+          npm run typecheck
 
       - name: pack
         run: npm pack --silent
@@ -64,11 +63,6 @@ jobs:
       - name: SBOM
         run: npm sbom --sbom-format cyclonedx --omit dev > sbom.cyclonedx.json
 
-      - name: publish to npm (provenance)
-        run: npm publish --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-
       - name: attach the tarball and SBOM to the GitHub release
         uses: softprops/action-gh-release@v2
         with:
@@ -76,3 +70,8 @@ jobs:
             *.tgz
             sbom.cyclonedx.json
           generate_release_notes: true
+
+      - name: publish to npm (provenance)
+        run: npm publish "./$(ls *.tgz | head -1)" --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

@@ -190,13 +190,16 @@ and fails with actionable guidance when it has none.
 - **Streaming, unbuffered** — Infinall's `text` events and Arena's
   `a0`/`ag` frames re-emit as OpenAI `content` / `reasoning_content` chunks
   the moment they arrive; the turn ends on the site's own finish rule.
-- **Infinall uses one sidebar chat** — all bridge requests for the same
-  configured credential and endpoint share a fixed ID, even if you switch
-  models, compact the history, or restart the plugin. The request still
-  carries its own `history` and `message`; the sidebar groups local sessions
-  without the bridge mixing their transcripts. The first use may create
-  one `OpenCode / Magpie` chat and leaves old chats untouched. A no-answer
-  retry uses the same ID and transcript, never a replacement chat.
+- **Infinall keeps one sidebar chat per session.** Different host session
+  IDs get different chats, even on the same Infinall account. A session
+  keeps its chat across model switches, history compaction, retries, and
+  restarts when the host provides the same ID. OpenCode 1.x / Magpie pass
+  it via the chat header hook; bridge clients can explicitly send
+  `X-Multiverse-Conversation-Id` (or forward `X-OpenCode-Session`). Without
+  a session ID, the plugin reuses a chat only for an unambiguous extension
+  of its recent transcript. It opens a separate chat when unsure rather
+  than combining agents. OpenCode 2.x's SDK hook does not expose a session
+  ID, so requests without either header use this fallback.
 - **Arena keeps history server-side** — conversations are reused when the
   incoming messages are a strict append of what was already sent
   (hash-chain match, longest prefix wins); otherwise a fresh conversation
@@ -323,7 +326,7 @@ restart than keep a second copy of it on disk.
 
 ```bash
 bun install        # dev only; the plugin has no runtime dependencies
-bun test           # 625 tests across 47 files
+bun test           # 627 tests across 47 files
 ```
 
 ### Trying it without an account
