@@ -108,23 +108,16 @@ All notable changes to this project are documented here, following
   thread's id when the incoming messages are a strict append of what
   was already sent (hash-chain match, same rule as the Arena lane), so
   the site keeps one chat and the model keeps its context.
-- The conversation's MEMORY is preserved across reuse and across the
-  refresh retry, by construction: every request sends the FULL
-  transcript (`history` + `message`), reuse happens only when the
-  incoming transcript strictly extends the stored chain (so the stored
-  memory is always a prefix of the request's memory), and the single
-  refresh retry re-sends the IDENTICAL message + history +
-  conversation_id. A refresh that wiped the memory would be as bad as a
-  new chat; this one cannot.
+- Every request sends the caller's transcript (`history` + `message`).
+  A no-answer retry resends the same transcript with the same conversation
+  ID. Late responses cannot overwrite a newer request's transcript state,
+  and terminal stream frames close the upstream reader immediately.
 
 ### Added
 
-- Hard cap of 2 conversations per account (one active + one spare). A
-  third distinct thread reuses the active one instead of opening a
-  third chat; a dead slot is replaced exactly once. No path — including
-  error paths — silently spawns a new empty chat: every conversation id
-  the lane ever sends comes from the single allocation point
-  (`resolveInfinallConversation`).
+- Two in-memory conversation slots per account. With both slots live,
+  unmatched threads use an existing slot. Expired or dead slots can be
+  replaced; the limit applies to tracked slots, not to the site's sidebar.
 - Explicit per-conversation state machine (`idle` → `answering` →
   `idle` | `stuck` → `refreshing` → `idle` | `dead`), with every
   transition recorded on the record and logged (redacted: short id

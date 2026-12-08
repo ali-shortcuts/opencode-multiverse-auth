@@ -198,18 +198,12 @@ export function splitMessages(messages, toolPrompt = "") {
 //   * ONE active conversation per account. A follow-up reuses the active
 //     thread's id, so the site keeps one chat and the model keeps its
 //     context.
-//   * MEMORY is carried by the transcript, not by the id alone. Every
-//     request sends the FULL transcript (`history` + `message` — the split
-//     of the caller's whole messages array), and reuse happens ONLY when
-//     the incoming transcript is a strict append of the stored one, so the
-//     stored memory is always a prefix of the request's memory. Nothing is
-//     ever dropped by reuse. The single refresh retry re-sends the
-//     IDENTICAL message + history + conversation_id, so a refresh can never
-//     wipe the memory either.
-//   * HARD CAP of 2 conversations per account (one active + one spare).
-//     A third distinct thread never creates a third chat: it reuses the
-//     active one. A dead slot is replaced — exactly one replacement —
-//     never spawned alongside.
+//   * The transcript (`history` + `message`) is sent on every request.
+//     The hash chain matches follow-ups, and the retry resends the exact
+//     same transcript and conversation ID.
+//   * The store tracks at most two in-memory slots per account. When both
+//     are live, unmatched transcripts use an existing slot. Expiry and
+//     replacement can still create new IDs over time.
 //   * EXPLICIT STATE MACHINE per conversation:
 //     idle -> answering -> idle (answered) | stuck (no answer)
 //     stuck -> refreshing (the single refresh retry) -> idle | dead

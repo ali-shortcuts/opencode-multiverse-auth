@@ -194,10 +194,10 @@ and fails with actionable guidance when it has none.
   in the same chat instead of opening a new one: the plugin reuses the
   conversation when the incoming messages are a strict append of what
   was already sent (hash-chain match), and the whole transcript rides
-  every request (`history` + `message`), so the model always sees what
-  is in progress — the memory is never lost by reuse. At most 2
-  conversations exist per account; a third thread reuses the active one,
-  and a dead one is replaced exactly once. If a turn produces no answer
+  every request (`history` + `message`). The plugin tracks up to two
+  in-memory conversation slots per account; an unrelated thread can reuse
+  an occupied slot rather than creating another chat. This limit does not
+  delete old sidebar chats. If a turn produces no answer
   (the stream goes quiet past the idle window, or ends with no text),
   the same conversation is refreshed once — same chat, same transcript —
   and the request is retried exactly once; a second failure fails closed
