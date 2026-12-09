@@ -91,7 +91,13 @@ export async function runLiveFlow(context, id, { preparationOnly = false } = {})
             report.preCloseControls[key] = await observedPage.locator(selector).evaluateAll((nodes) => nodes.slice(0, 4).map((node) => ({
               tag: node.tagName.toLowerCase(), visible: !!node.getClientRects().length && getComputedStyle(node).visibility !== "hidden",
               disabled: !!node.disabled || node.getAttribute("aria-disabled") === "true", editable: node.isContentEditable || ["TEXTAREA", "INPUT"].includes(node.tagName) && !node.readOnly && !node.disabled,
-              expanded: node.getAttribute("aria-expanded"), state: node.getAttribute("data-state")
+              expanded: node.getAttribute("aria-expanded"), state: node.getAttribute("data-state"),
+              hitTarget: (() => {
+                const rect = node.getBoundingClientRect()
+                const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+                return hit ? { tag: hit.tagName.toLowerCase(), role: hit.getAttribute("role"), targetOrDescendant: hit === node || node.contains(hit),
+                  label: (hit.getAttribute("aria-label") || "").replace(/https?:\/\/\S+/g, "[redacted]").slice(0, 60) } : null
+              })()
             })))
           }
         } catch {}
@@ -148,6 +154,8 @@ export async function runLiveFlow(context, id, { preparationOnly = false } = {})
   } catch (error) {
     report.error = String(error.message).match(/^BROWSER_[A-Z_]+|net::[A-Z_]+/)?.[0] || (error.name === "TimeoutError" ? "BROWSER_UI_TIMEOUT" : "BROWSER_FLOW_FAILED")
     if (error.browserStage) report.runtimeStage = error.browserStage
+    report.pointerInterception = /intercepts pointer events/.test(String(error.message))
+    report.unstableControl = /element is not stable/.test(String(error.message))
     if (!report.dispatchCount) report.operationDiagnostic = String(error.message).split("\n")[0].replace(/https?:\/\/\S+|[a-f0-9]{8}-[a-f0-9-]{27,}/gi, "[redacted]").slice(0, 160)
   } finally { await runtime?.dispose() }
   return report

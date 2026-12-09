@@ -936,3 +936,34 @@ test("new live-flow runner proves runtime same-tab continuation and cached retry
     assert.equal(submitted[1].includes(LIVE_FLOW_PROMPT), false)
   } finally { await context.close() }
 })
+
+test("terminal state must persist with stable text; a brief Stop gap cannot return a partial answer", async () => {
+  const { context, page, submissions } = await fixture()
+  try {
+    await page.locator("#send").evaluate((send) => {
+      send.onclick = () => {
+        window.recordSubmit({ prompt: document.getElementById("prompt").value })
+        const busy = document.getElementById("busy")
+        busy.hidden = false
+        const answer = document.createElement("div"); answer.className = "answer"; answer.textContent = "Partial"; document.getElementById("answers").append(answer)
+        setTimeout(() => { busy.hidden = true }, 200)
+        setTimeout(() => { busy.hidden = false }, 350)
+        setTimeout(() => { answer.textContent = "Full final answer"; busy.hidden = true }, 550)
+      }
+    })
+    const answer = await sendChat(page, site, selectors, { prompt: "one turn", timeoutMs: 2000 })
+    assert.equal(answer, "Full final answer")
+    assert.equal(submissions.length, 1)
+  } finally { await context.close() }
+})
+
+test("new-chat settling catches delayed stale history instead of opening a picker on an unready view", async () => {
+  const { context, page, submissions } = await fixture()
+  try {
+    await page.locator("#new").evaluate((node) => { node.onclick = () => setTimeout(() => {
+      document.getElementById("answers").innerHTML = '<div class="answer">Old restored history</div>'
+    }, 150) })
+    await assert.rejects(freshChat(page, site, selectors), /BROWSER_CHAT_NOT_EMPTY/)
+    assert.equal(submissions.length, 0)
+  } finally { await context.close() }
+})

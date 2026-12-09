@@ -6,7 +6,7 @@ import { conversationScope, CONVERSATION_HEADER, AGENT_HEADER, validConversation
 
 const DUMMY_BASE = "https://multiverse-browser.invalid/v1"
 const CODES = new Set([
-  "BROWSER_MAPPING_REQUIRED", "BROWSER_LAYOUT_CHANGED", "BROWSER_LOGIN_REQUIRED", "BROWSER_TEXT_ONLY",
+  "BROWSER_MAPPING_REQUIRED", "BROWSER_LAYOUT_CHANGED", "BROWSER_UI_TIMEOUT", "BROWSER_LOGIN_REQUIRED", "BROWSER_TEXT_ONLY",
   "BROWSER_SEND_DISABLED", "BROWSER_CHAT_NOT_EMPTY", "BROWSER_SITE_ERROR", "BROWSER_AMBIGUOUS_RESPONSE",
   "BROWSER_RESPONSE_TIMEOUT", "BROWSER_MODEL_UNAVAILABLE", "BROWSER_CATALOGUE_UNAVAILABLE",
   "BROWSER_CATALOGUE_AMBIGUOUS", "BROWSER_TRANSCRIPT_TOO_LARGE", "BROWSER_USER_TURN_REQUIRED",
@@ -16,7 +16,7 @@ const CODES = new Set([
 ])
 export function safeFailure(error) {
   const code = String(error?.message || "").split(":", 1)[0]
-  return CODES.has(code) ? code : error?.name === "AbortError" ? "BROWSER_CANCELLED" : "BROWSER_OPERATION_FAILED"
+  return CODES.has(code) ? code : error?.name === "AbortError" ? "BROWSER_CANCELLED" : error?.name === "TimeoutError" ? "BROWSER_UI_TIMEOUT" : "BROWSER_OPERATION_FAILED"
 }
 function modelRecords(models) {
   return Object.fromEntries([...models.values()].map((model) => [model.id, {

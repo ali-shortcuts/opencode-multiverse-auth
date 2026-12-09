@@ -24,10 +24,20 @@ export async function freshChat(page, site, selectors) {
   await button.click({ timeout: 10_000 })
   await page.locator(selectors.composer).filter({ visible: true }).waitFor({ state: "visible", timeout: 15_000 })
   await assertReady(page, site, selectors)
-  // Never mix a local transcript with a previous conversation.
-  if (await page.locator(selectors.assistant).filter({ visible: true }).count()) {
-    throw new Error("BROWSER_CHAT_NOT_EMPTY: refusing to append to an existing conversation")
-  }
+  // A SPA may reset/re-render its model picker just after New Chat returns.
+  // Observe the empty composer/history across a short settling window before
+  // interacting with the next control. This is not a retry or a navigation.
+  const settledAt = Date.now() + 400
+  do {
+    assertSite(page, site)
+    const input = await uniqueVisible(page, selectors.composer)
+    const value = await input.evaluate((node) => node.isContentEditable ? node.innerText : node.value)
+    if (value || await page.locator(selectors.assistant).filter({ visible: true }).count()) {
+      throw new Error("BROWSER_CHAT_NOT_EMPTY: refusing to append to an existing conversation")
+    }
+    if (await hasActiveGeneration(page, selectors.busy)) throw new Error("BROWSER_CONVERSATION_BUSY")
+    await delay(100)
+  } while (Date.now() < settledAt)
 }
 const modelId = (value) => `ui-${createHash("sha256").update(value).digest("hex").slice(0, 32)}`
 export async function discoverModels(page, site, selectors) {
@@ -181,13 +191,14 @@ export async function sendChat(page, site, selectors, { prompt, signal, timeoutM
   onSubmit?.()
   await send.click({ timeout: 10_000 })
   const deadline = Date.now() + timeoutMs
-  let sawBusy = false
+  let sawBusy = false, completionCandidate = null
   while (Date.now() < deadline) {
     signal?.throwIfAborted()
     assertSite(page, site)
     if (selectors.error && await page.locator(selectors.error).filter({ visible: true }).count()) throw new Error("BROWSER_SITE_ERROR: inspect the website; no retry was sent")
     const busy = await hasActiveGeneration(page, selectors.busy)
     sawBusy ||= busy
+    if (busy) completionCandidate = null
     const answers = page.locator(selectors.assistant).filter({ visible: true })
     if (await answers.count() === expectedAnswers + 1) {
       const answer = answers.nth(expectedAnswers)
@@ -195,15 +206,21 @@ export async function sendChat(page, site, selectors, { prompt, signal, timeoutM
       if (!busy && (sawBusy || explicitlyDone)) {
         const text = (await answer.innerText({ timeout: 5_000 })).trim()
         if (text && text.length <= 2_000_000) {
+          // A terminal control can update before the final text render (or
+          // briefly disappear between phases). Require terminal + stable text,
+          // never stability alone, before returning a full buffered response.
+          if (!completionCandidate || completionCandidate.text !== text) completionCandidate = { text, since: Date.now() }
+          if (Date.now() - completionCandidate.since < 300) { await delay(100, undefined, { signal }); continue }
+          if (await hasActiveGeneration(page, selectors.busy)) { completionCandidate = null; continue }
           // The site may expose its error in the same render that hides Stop,
           // after the loop's initial error check. Do not return it as success.
           if (selectors.error && await page.locator(selectors.error).filter({ visible: true }).count()) throw new Error("BROWSER_SITE_ERROR: inspect the website; no retry was sent")
           return text
-        }
+        } else completionCandidate = null
       }
     } else if (await answers.count() > expectedAnswers + 1) {
       throw new Error("BROWSER_AMBIGUOUS_RESPONSE: more than one answer; refusing to guess")
-    }
+    } else completionCandidate = null
     await delay(100, undefined, { signal })
   }
   throw new Error("BROWSER_RESPONSE_TIMEOUT: completion was not confirmed; no retry was sent")

@@ -139,3 +139,10 @@ test("every website exposes exactly two browser methods without promising unavai
     } finally { await plugin.dispose() }
   }
 })
+
+test("browser action timeouts expose a bounded actionable code, never raw URLs or selector text", () => {
+  const error = new Error("locator.click: Timeout on https://site.test/private?token=secret")
+  error.name = "TimeoutError"
+  expect(safeFailure(error)).toBe("BROWSER_UI_TIMEOUT")
+  expect(safeFailure(new Error("BROWSER_UI_TIMEOUT: private diagnostic"))).toBe("BROWSER_UI_TIMEOUT")
+})
