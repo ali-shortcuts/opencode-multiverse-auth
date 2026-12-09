@@ -20,3 +20,13 @@ Custom radio selection now dismisses an already checked model without reactivati
 Use guest access where the website permits it. Google must be performed manually where actually offered, never invented or forced. Never bypass restrictions, quotas or CAPTCHA. The no-dispatch CI research has its own opt-in and cannot fill/submit a prompt or switch to another model.
 
 See [the per-site guide](docs/BROWSER-MAPPING.fa.md), [public UI evidence](docs/PUBLIC-UI-REVIEW.fa.md), [test record](docs/TESTING.md) and [installation/migration](README.md).
+
+## Focused diagnostic update (2026-12-09)
+
+[48366464268](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48366464268) was cancelled at the six-minute job limit without a final report. Its PING dispatch count is **unknown**, not zero; that scenario has not been resent. Atomic phase checkpoints (including before Send), bounded observation/cancellation and a separate preparation-only mode now exist.
+
+Preparation-only [48368854688](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48368854688), job `148535179573`, confirmed the checked Mistral Small 4 option with **zero dispatches**, no active generation and four completed same-origin fetches with HTTP 200. This is not a completed chat or a diagnosis of the earlier stalled generation. Unlike catalogue-preservation research, this separately opted-in preparation review explicitly changes the UI model but never fills/sends a prompt.
+
+The shared driver now confirms changed text-identity options from the trigger label and changed radio options by reopening the picker and requiring exactly one matching checked option. Ignored clicks or multiple checked rows fail before Send. Menu cleanup never sends Escape when neither the mapped options nor its expanded trigger are present, avoiding dismissal of unrelated gates.
+
+The same preparation-only check passed again after the shared selection-confirmation fix: run [48370063669](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48370063669), job `148539554055`, confirmed Mistral Small 4 with zero dispatches. Build and package dry-run passed; installed-tarball CI smoke also passed on this code.

@@ -201,3 +201,12 @@ The exact same Gemma selector object is now the production default and the resea
 Final local validation after Gemma promotion: **361 unit tests / 32 files / 1594 assertions**, typecheck and **56 real-Chromium synthetic tests** passed. The unit total changed because Gemma no longer belongs to the two-method unmapped-site test matrix, and a dedicated production-map identity regression was added. A full browser pass initially hit an intermittent host-follow-up fixture failure; the focused rerun and subsequent full 56-test rerun passed, and that assertion now includes the safe fixture error body if it recurs. No live success is inferred from the rerun.
 
 Production dependency audit found zero vulnerabilities. A packed tarball was installed into an empty temporary consumer and all public entry points/declarations/offline diagnostics loaded; the final promoted package was then rebuilt/reinstalled and independently checked to contain exactly the G4F + Gemma default maps with no false full-acceptance flag. No npm publication or PR merge was performed.
+
+## 2026-12-09 — focused Duck.ai preparation and selection safety
+
+- Run 48366464268/job 148526647787 hit the six-minute limit without a report. Dispatch is unknown; do not replay that PING scenario.
+- No-dispatch run 48368854688/job 148535179573 confirmed checked Mistral Small 4 selection, zero sends, inactive generation and four completed same-origin fetches (all 200). This does not establish chat completion.
+- Passive network diagnostics export counts only, never endpoint URLs, headers, bodies or tokens. Added atomic checkpoints, deadlines/cancellation and explicit prepare mode.
+- Local typecheck, **366 unit tests / 33 files / 1626 assertions** and **62 Chromium synthetic tests** pass after selection confirmation and owned-menu cleanup. Synthetic regressions reject ignored model clicks and multiple checked radios before sending, and never dismiss an unrelated gate with Escape.
+
+The same preparation-only check passed again after the shared selection-confirmation fix: run [48370063669](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48370063669), job `148539554055`, confirmed Mistral Small 4 with zero dispatches. Build and package dry-run passed; installed-tarball CI smoke also passed on this code.

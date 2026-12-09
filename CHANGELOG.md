@@ -1,5 +1,8 @@
 # Unreleased — observed Gemma guest flow and browser stability
 
+- Confirm changed UI model selection rather than trusting clicks; reject ambiguous radio state, and scope Escape cleanup to the mapped open picker.
+- Add privacy-safe count-only Duck.ai diagnostics, atomic progress checkpoints and preparation-only mode. Preparation confirms Mistral Small 4 with zero sends; the earlier cancelled PING diagnostic has unknown dispatch and was not replayed. No Duck.ai chat-readiness claim.
+
 - Add the reviewed Gemma default map after a real two-turn guest runtime flow: exact replies, same tab/conversation ID and cached repeat without a third dispatch. Exclude its reasoning panel from final-answer extraction and Upgrade rows from discovery.
 - Keep five site maps incomplete; do not interpret this as seven-site, Google/cookie, second-model or installed-Magpie acceptance. Current per-site evidence is in docs/READINESS.fa.md.
 - Harden new-chat settling, debounce-aware Send readiness, checked/current-model preservation, already-open/closing model menus, stable terminal responses and final error checks.
