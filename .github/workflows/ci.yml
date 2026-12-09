@@ -181,7 +181,7 @@ jobs:
 
   live-flow-review:
     name: opted-in new guest flow, no replay of uncertain turns
-    if: github.repository == 'ali-shortcuts/opencode-multiverse-auth' && github.event_name == 'push' && (contains(github.event.head_commit.message, '[new-live-flow]') || contains(github.event.head_commit.message, '[prepare-flow-review]'))
+    if: github.repository == 'ali-shortcuts/opencode-multiverse-auth' && github.event_name == 'push' && (contains(github.event.head_commit.message, '[new-live-flow]') || contains(github.event.head_commit.message, '[prepare-flow-review]') || contains(github.event.head_commit.message, '[gemma-runtime-flow]'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -194,7 +194,7 @@ jobs:
       - name: New READY scenario, no retries, current model only
         env:
           CI: 'true'
-          MULTIVERSE_NEW_LIVE_FLOW: ${{ contains(github.event.head_commit.message, '[prepare-flow-review]') && 'prepare' || 'yes' }}
+          MULTIVERSE_NEW_LIVE_FLOW: ${{ contains(github.event.head_commit.message, '[prepare-flow-review]') && 'prepare' || contains(github.event.head_commit.message, '[gemma-runtime-flow]') && 'gemma' || 'yes' }}
         run: xvfb-run --auto-servernum node scripts/review-live-flow.mjs
       - uses: actions/upload-artifact@v4
         if: always()
@@ -206,7 +206,7 @@ jobs:
 
   access-gates-review:
     name: opted-in remaining public access gates
-    if: github.repository == 'ali-shortcuts/opencode-multiverse-auth' && github.event_name == 'push' && contains(github.event.head_commit.message, '[access-gates-review]')
+    if: github.repository == 'ali-shortcuts/opencode-multiverse-auth' && github.event_name == 'push' && (contains(github.event.head_commit.message, '[access-gates-review]') || contains(github.event.head_commit.message, '[arena-send-review]'))
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
@@ -219,7 +219,7 @@ jobs:
       - name: One AskAI form attempt, Arena compose-only, Infinall read-only
         env:
           CI: 'true'
-          MULTIVERSE_ACCESS_GATE_REVIEW: 'yes'
+          MULTIVERSE_ACCESS_GATE_REVIEW: ${{ contains(github.event.head_commit.message, '[arena-send-review]') && 'arena' || 'yes' }}
         run: xvfb-run --auto-servernum node scripts/review-access-gates.mjs
       - uses: actions/upload-artifact@v4
         if: always()

@@ -10,7 +10,7 @@ import { publicControlMetadata, reviewPublicNavigation } from "./review-public-u
 
 export const ACCESS_GATE_SITES = Object.freeze(["askai", "arena", "infinall"])
 export const ACCESS_GATE_PROMPT = "For this website access test, reply with exactly the word HELLO."
-export async function inspectAccessGate(page, id, report = { id, liveChatVerified: false, dispatchCount: 0, stage: "inspect-public-access" }) {
+export async function inspectAccessGate(page, id, report = { id, liveChatVerified: false, dispatchCount: 0, stage: "inspect-public-access" }, { submitArena = false } = {}) {
   if (!ACCESS_GATE_SITES.includes(id)) throw new Error("ACCESS_SITE_NOT_REVIEWED")
   const site = siteById(id)
   if (!isSitePage(site, page.url())) throw new Error("BROWSER_LOGIN_REQUIRED")
@@ -31,6 +31,14 @@ export async function inspectAccessGate(page, id, report = { id, liveChatVerifie
     await input.fill(ACCESS_GATE_PROMPT, { timeout: 5000 })
     await delay(1000)
     report.stage = "arena-composer-filled-not-submitted"
+    if (submitArena) {
+      const send = await uniqueVisible(page, 'button[type="submit"][aria-label="Send message"]')
+      if (!await send.isEnabled() || !isSitePage(site, page.url())) throw new Error("BROWSER_SEND_DISABLED")
+      report.dispatchCount = 1
+      try { await send.click({ timeout: 5000 }); await delay(15000) }
+      catch { report.uncertainDispatch = true }
+      report.stage = "arena-single-reviewed-send-no-retry"
+    }
   } else report.stage = "infinall-public-login-only-no-account"
   report.sameOrigin = isSitePage(site, page.url())
   if (!report.sameOrigin) { report.stage = "redirected-access-stop"; return report }
@@ -42,11 +50,11 @@ export async function inspectAccessGate(page, id, report = { id, liveChatVerifie
   return report
 }
 export async function reviewAccessGates() {
-  if (process.env.CI !== "true" || process.env.MULTIVERSE_ACCESS_GATE_REVIEW !== "yes") throw new Error("ACCESS_GATE_OPT_IN_REQUIRED")
+  if (process.env.CI !== "true" || !["yes", "arena"].includes(process.env.MULTIVERSE_ACCESS_GATE_REVIEW)) throw new Error("ACCESS_GATE_OPT_IN_REQUIRED")
   const browser = await chromium.launch({ headless: false, chromiumSandbox: false })
   const report = { timestamp: new Date().toISOString(), sites: [] }
   try {
-    for (const id of ACCESS_GATE_SITES) {
+    for (const id of process.env.MULTIVERSE_ACCESS_GATE_REVIEW === "arena" ? ["arena"] : ACCESS_GATE_SITES) {
       const context = await browser.newContext({ acceptDownloads: false })
       let result = { id, liveChatVerified: false, dispatchCount: 0, stage: "public-access" }
       try {
@@ -56,7 +64,7 @@ export async function reviewAccessGates() {
         if (!result.httpStatus || result.httpStatus >= 400) throw new Error("BROWSER_PUBLIC_ACCESS_STOP")
         await delay(2000)
         if (await page.locator("body").evaluate((body) => /verify you are human|just a moment|checking your browser|security verification|captcha/i.test((body.innerText || "").slice(0, 8000)))) throw new Error("BROWSER_CHALLENGE_STOP")
-        await inspectAccessGate(page, id, result)
+        await inspectAccessGate(page, id, result, { submitArena: process.env.MULTIVERSE_ACCESS_GATE_REVIEW === "arena" })
       } catch (error) { result.error = String(error.message).match(/^(?:BROWSER|ACCESS)_[A-Z_]+|net::[A-Z_]+/)?.[0] || "ACCESS_REVIEW_FAILED" }
       finally { await context.close() }
       report.sites.push(result)

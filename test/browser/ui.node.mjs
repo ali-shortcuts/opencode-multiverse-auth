@@ -985,3 +985,16 @@ test("Arena access-gate probe fills only the reviewed composer without sending",
     assert.equal(result.controls.some((row) => row.attributes["aria-label"] === "Send message"), true)
   } finally { await context.close() }
 })
+
+test("debounced Send enablement is observed without a disabled click or duplicate dispatch", async () => {
+  const { context, page, submissions } = await fixture()
+  try {
+    await page.locator("#prompt").evaluate((input) => {
+      document.getElementById("send").disabled = true
+      input.addEventListener("input", () => setTimeout(() => { document.getElementById("send").disabled = false }, 200))
+    })
+    const answer = await sendChat(page, site, selectors, { prompt: "one turn", timeoutMs: 2000 })
+    assert.equal(answer, "Fixture answer")
+    assert.equal(submissions.length, 1)
+  } finally { await context.close() }
+})

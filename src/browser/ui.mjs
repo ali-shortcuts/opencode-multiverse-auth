@@ -184,7 +184,16 @@ export async function sendChat(page, site, selectors, { prompt, signal, timeoutM
   const input = await uniqueVisible(page, selectors.composer)
   const send = await uniqueVisible(page, selectors.send)
   await input.fill(prompt, { timeout: 10_000 })
+  // React/debounced composers can enable Send after the input event returns.
+  // Only observe that same control; never click a disabled button or retry Send.
+  const enabledDeadline = Date.now() + 2000
+  while (!await send.isEnabled() && Date.now() < enabledDeadline) {
+    signal?.throwIfAborted()
+    if (selectors.error && await page.locator(selectors.error).filter({ visible: true }).count()) throw new Error("BROWSER_SITE_ERROR")
+    await delay(50, undefined, { signal })
+  }
   if (!await send.isEnabled()) throw new Error("BROWSER_SEND_DISABLED: finish site consent or sign-in manually")
+  if (await hasActiveGeneration(page, selectors.busy)) throw new Error("BROWSER_CONVERSATION_BUSY")
   assertSite(page, site)
   signal?.throwIfAborted()
   // Exactly one submit. No retries or alternate provider fallback after a click.
