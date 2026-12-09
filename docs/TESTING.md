@@ -2,7 +2,7 @@
 
 ## Scope
 
-This test evidence was recorded in the repository checkout on the session's working branch. The major-version number is **6.0.0, unreleased**. Source-branch pushes and draft pull requests do not establish live-site readiness or constitute a published package; the incomplete site mappings below remain merge blockers.
+This test evidence was recorded in the repository checkout on the session's working branch. The major-version number is **6.0.0, unreleased**. The owner subsequently authorized finalizing/merging an installable test baseline, with live Magpie acceptance to follow. Merge is therefore no longer conditional on live acceptance for this test baseline. Source pushes, merge and an installable tarball do not establish live-site readiness or constitute npm publication; the incomplete site mappings below remain blockers to claiming seven working integrations.
 
 The unit suite intentionally changed with the architecture: tests for the deleted official/API-key adapters, direct web-protocol replay, email/password auth and manual cookie capture were retired with those implementations. They were not run unchanged and declared passing. Independent core utility tests were retained; new browser-specific regression coverage was added. See CHANGELOG.md and the repository diff for the migration.
 

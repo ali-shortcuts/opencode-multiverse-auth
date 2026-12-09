@@ -17,6 +17,8 @@ For the new two-path sign-in, automatic session model discovery and stable conve
 
 ## Installation
 
+For the owner-operated v6 test build, use the packed artifact and [Persian Magpie installation guide](docs/INSTALL-MAGPIE.fa.md). The owner has chosen to perform live acceptance after merge; merging this test baseline does not certify the missing mappings or publish v6 on npm.
+
 Requires Node.js 20+, a local graphical desktop, and installed Chrome or Edge. The package depends on `playwright-core`; it does **not** download a browser at install time. Do not use your everyday browser's profile directory. Google may refuse an automation-controlled browser; this package does not bypass that restriction.
 
 ```sh
