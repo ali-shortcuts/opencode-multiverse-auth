@@ -224,7 +224,7 @@ export class BrowserRuntime {
           if (!model) throw new Error("BROWSER_MODEL_UNAVAILABLE")
           if (this.selectors.modelSelect && model.value !== null && await page.locator(this.selectors.modelSelect).inputValue() !== model.value) throw new Error("BROWSER_CONVERSATION_CONFLICT")
           if (this.selectors.modelTrigger && model.value !== null) {
-            await selectModel(page, this.selectors, model)
+            await selectModel(page, this.selectors, model, { preserveCurrent: true })
             if (await answers.count() !== entry.answers || digest((await answers.last().innerText()).trim()) !== entry.answerHash) throw new Error("BROWSER_CONVERSATION_CONFLICT")
           }
         }

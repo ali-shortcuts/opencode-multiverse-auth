@@ -153,3 +153,28 @@ jobs:
           path: test-results/gemma-bridge/report.json
           if-no-files-found: error
           retention-days: 3
+
+  duckai-ui-review:
+    name: opted-in Duck.ai catalogue and idle-new-chat research
+    if: github.repository == 'ali-shortcuts/opencode-multiverse-auth' && github.event_name == 'push' && contains(github.event.head_commit.message, '[duckai-ui-review]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npx playwright-core install --with-deps chromium
+      - name: Observe Duck.ai models and checked choice, no message or switch
+        env:
+          CI: 'true'
+          MULTIVERSE_DUCKAI_UI_REVIEW: 'yes'
+        run: xvfb-run --auto-servernum node scripts/review-duckai-ui.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: duckai-ui-${{ github.sha }}
+          path: test-results/duckai-ui/report.json
+          if-no-files-found: error
+          retention-days: 3

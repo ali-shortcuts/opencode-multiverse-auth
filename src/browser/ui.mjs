@@ -32,6 +32,14 @@ export async function freshChat(page, site, selectors) {
 const modelId = (value) => `ui-${createHash("sha256").update(value).digest("hex").slice(0, 32)}`
 export async function discoverModels(page, site, selectors) {
   await assertReady(page, site, selectors)
+  return discoverUIModels(page, site, selectors)
+}
+// Shared read-only catalogue inspection. This does NOT establish chat readiness
+// or relax discoverModels/connection confirmation's full mapping requirement.
+export async function discoverUIModels(page, site, selectors) {
+  assertSite(page, site)
+  const input = await uniqueVisible(page, selectors.composer)
+  if (!await input.isEditable()) throw new Error("BROWSER_LOGIN_REQUIRED")
   let rows
   if (selectors.modelSelect) {
     const select = page.locator(selectors.modelSelect)
@@ -91,9 +99,13 @@ export async function discoverModels(page, site, selectors) {
   if (!models.size) throw new Error("BROWSER_CATALOGUE_UNAVAILABLE")
   return models
 }
-export async function selectModel(page, selectors, model) {
+export async function selectModel(page, selectors, model, { preserveCurrent = false } = {}) {
   if (model.value === null) return
   if (selectors.modelSelect) {
+    if (preserveCurrent) {
+      if (await page.locator(selectors.modelSelect).inputValue() !== model.value) throw new Error("BROWSER_CONVERSATION_CONFLICT")
+      return
+    }
     await page.locator(selectors.modelSelect).selectOption(model.value, { timeout: 10_000 })
     return
   }
@@ -101,6 +113,7 @@ export async function selectModel(page, selectors, model) {
   // Text-mode discovery rejects duplicate names, so the exact displayed name
   // can prove the current choice without reselecting and resetting a thread.
   if (selectors.modelIdAttribute === "text" && (await trigger.innerText()).replace(/\s+/g, " ").trim() === model.name) return
+  if (preserveCurrent && selectors.modelIdAttribute === "text") throw new Error("BROWSER_CONVERSATION_CONFLICT")
   await trigger.click({ timeout: 10_000 })
   const options = page.locator(selectors.modelOptions).filter({ visible: true })
   await options.first().waitFor({ state: "visible", timeout: 10_000 })
@@ -111,6 +124,18 @@ export async function selectModel(page, selectors, model) {
     if (value === model.value) matches.push(option)
   }
   if (matches.length !== 1 || !await matches[0].isEnabled()) throw new Error("BROWSER_MODEL_UNAVAILABLE")
+  if (await matches[0].getAttribute("aria-checked") === "true") {
+    // Radio pickers expose the current model explicitly. Reselecting it can
+    // reset a live website thread, so dismiss without activating that option.
+    await page.keyboard.press("Escape")
+    await options.first().waitFor({ state: "hidden", timeout: 5000 })
+    return
+  }
+  if (preserveCurrent) {
+    await page.keyboard.press("Escape")
+    await options.first().waitFor({ state: "hidden", timeout: 5000 })
+    throw new Error("BROWSER_CONVERSATION_CONFLICT")
+  }
   await matches[0].click({ timeout: 10_000 })
 }
 export function transcriptOf(messages) {

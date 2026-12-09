@@ -13,7 +13,7 @@ import { newProfileId, profilePath } from "../../src/browser/profiles.mjs"
 import { mkdtemp, rm, realpath } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { assertReady, freshChat, discoverModels, sendChat, selectModel } from "../../src/browser/ui.mjs"
+import { assertReady, freshChat, discoverModels, discoverUIModels, sendChat, selectModel } from "../../src/browser/ui.mjs"
 
 let browser
 before(async () => {
@@ -797,5 +797,67 @@ test("an error appearing after the loop's error check still blocks final success
     await assert.rejects(sendChat(page, site, selectors, { prompt: "one message", timeoutMs: 3000 }), /BROWSER_SITE_ERROR/)
     assert.equal(exposed, true)
     assert.equal(submissions.length, 1)
+  } finally { await context.close() }
+})
+
+test("read-only UI catalogue does not relax full chat mapping and rejects a different origin", async () => {
+  const { context, page, submissions } = await fixture()
+  const partial = { composer: selectors.composer, modelSelect: selectors.modelSelect }
+  try {
+    const models = await discoverUIModels(page, site, partial)
+    assert.equal(models.size, 2)
+    await assert.rejects(discoverModels(page, site, partial), /BROWSER_MAPPING_REQUIRED/)
+    await assert.rejects(discoverUIModels(page, siteById("gemma"), partial), /BROWSER_LOGIN_REQUIRED/)
+    assert.equal(submissions.length, 0)
+  } finally { await context.close() }
+})
+
+test("Duck.ai checked radio discovery and idle new-chat never send or reselect", async () => {
+  const { inspectDuckAIUI } = await import("../../scripts/review-duckai-ui.mjs")
+  const { context, page, submissions } = await fixture()
+  try {
+    await page.locator("body").evaluate((body) => {
+      body.innerHTML = `<textarea name="user-prompt"></textarea><button type="submit" aria-label="Ask" disabled></button>
+      <button id="fresh">New ChatCTRL + ⇧ + O</button><button data-testid="model-picker-button">Models</button>
+      <button aria-label="Stop generating" disabled hidden></button>
+      <section id="duck-models" hidden><button role="menuitemradio" aria-checked="true" data-testid="model-picker-row-a">Model A</button>
+      <button role="menuitemradio" aria-checked="false" data-testid="model-picker-row-b">Model B</button>
+      <button role="menuitemradio" aria-disabled="true" data-testid="model-picker-row-paid">Paid</button></section>`
+      window.optionClicks = 0; window.newChats = 0
+      document.getElementById("fresh").onclick = () => window.newChats++
+      document.querySelector('[data-testid="model-picker-button"]').onclick = () => document.getElementById("duck-models").hidden = false
+      document.querySelectorAll('[role="menuitemradio"]').forEach((node) => node.onclick = () => window.optionClicks++)
+      document.addEventListener("keydown", (event) => { if (event.key === "Escape") document.getElementById("duck-models").hidden = true })
+    })
+    const result = await inspectDuckAIUI(page)
+    assert.equal(result.modelCount, 2)
+    assert.equal(result.sameRepeatedCatalogue, true)
+    assert.equal(result.dispatchAttempted, false)
+    assert.equal(result.assistantMappingVerified, false)
+    assert.equal(result.composerEmptyAfterNewChat, true)
+    assert.equal(result.stage, "catalogue-current-choice-new-chat-no-dispatch")
+    assert.equal(await page.evaluate(() => window.optionClicks), 0)
+    assert.equal(await page.evaluate(() => window.newChats), 1)
+    assert.equal(submissions.length, 0)
+  } finally { await context.close() }
+})
+
+test("continuation refuses to switch an unchecked Duck.ai radio model and never clicks it", async () => {
+  const { context, page } = await fixture()
+  const custom = { ...selectors, modelSelect: undefined, modelTrigger: "#radio-picker", modelOptions: '[role="menuitemradio"]', modelIdAttribute: "data-testid" }
+  try {
+    await page.locator("body").evaluate((body) => {
+      body.insertAdjacentHTML("beforeend", '<button id="radio-picker">Models</button><section id="radio-options" hidden><button role="menuitemradio" data-testid="a" aria-checked="false">A</button><button role="menuitemradio" data-testid="b" aria-checked="true">B</button></section>')
+      window.modelClicks = 0
+      document.getElementById("radio-picker").onclick = () => document.getElementById("radio-options").hidden = false
+      document.querySelectorAll('[role="menuitemradio"]').forEach((option) => option.onclick = () => window.modelClicks++)
+      document.addEventListener("keydown", (event) => { if (event.key === "Escape") document.getElementById("radio-options").hidden = true })
+    })
+    const models = await discoverModels(page, site, custom)
+    await assert.rejects(selectModel(page, custom, [...models.values()][0], { preserveCurrent: true }), /BROWSER_CONVERSATION_CONFLICT/)
+    assert.equal(await page.evaluate(() => window.modelClicks), 0)
+    assert.equal(await page.locator("#radio-options").isVisible(), false)
+    await selectModel(page, custom, [...models.values()][1], { preserveCurrent: true })
+    assert.equal(await page.evaluate(() => window.modelClicks), 0)
   } finally { await context.close() }
 })
