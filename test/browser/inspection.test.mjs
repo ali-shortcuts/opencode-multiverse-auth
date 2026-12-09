@@ -1,0 +1,52 @@
+import { test, expect } from "bun:test"
+import { controlMetadata, ACTION_LABELS, CONTROL_SELECTOR } from "../../bin/inspect-controls.mjs"
+
+function node(tag, attrs = {}, text = "", parent = null) {
+  const element = { tagName: tag.toUpperCase(), textContent: text, parentElement: parent, children: [], disabled: false,
+    getAttribute: (name) => attrs[name] ?? null, getClientRects: () => [{}] }
+  parent?.children.push(element)
+  return element
+}
+
+test("inspection exports constant action hints and structural paths, never raw page metadata", () => {
+  const root = node("html"), body = node("body", {}, "", root)
+  const secret = "private-session@example.test"
+  const a = node("button", { "aria-label": "Send message", title: secret, id: secret, class: secret }, "", body)
+  const b = node("button", { "aria-label": secret, "aria-haspopup": "listbox", "aria-expanded": "true" }, secret, body)
+  const c = node("textarea", { placeholder: secret, value: secret }, secret, body)
+  const rows = controlMetadata([a, b, c], ACTION_LABELS)
+  expect(rows[0].hints).toEqual(["send"])
+  expect(rows[0].path).toBe("html:nth-of-type(1) > body:nth-of-type(1) > button:nth-of-type(1)")
+  expect(rows[1].path).toEndWith("button:nth-of-type(2)")
+  expect(rows[1].hints).toEqual([])
+  expect(rows[1].popup).toBe("listbox")
+  expect(rows[1].expanded).toBe("true")
+  expect(JSON.stringify(rows)).not.toContain(secret)
+  for (const key of ["textContent", "value", "title", "id", "class", "placeholder", "aria-label"]) expect(rows[0][key]).toBeUndefined()
+})
+
+test("inspection does not use fuzzy matches or reflect arbitrary attribute values", () => {
+  const a = node("button", { role: "private-role", "aria-haspopup": "private-popup", "aria-selected": "private-state" }, "Send a message about my private account")
+  const row = controlMetadata([a], ACTION_LABELS)[0]
+  expect(row.hints).toEqual([])
+  expect(row.path).toBeNull()
+  expect(row.role).toBeUndefined()
+  expect(row.popup).toBeUndefined()
+  expect(row.selected).toBeUndefined()
+  expect(JSON.stringify(row)).not.toContain("private")
+})
+
+test("inspection handles exact UI hints, hidden/disabled controls, and caps exported rows", () => {
+  const a = node("button", { "aria-label": " NEW   CHAT ", "aria-disabled": "true" })
+  a.getClientRects = () => []
+  const b = node("button", { role: "menuitemradio", "aria-checked": "true" }, "unexported model name")
+  const rows = controlMetadata([a, b], ACTION_LABELS)
+  expect(rows[0].hints).toEqual(["newChat"])
+  expect(rows[0].visible).toBe(false)
+  expect(rows[0].disabled).toBe(true)
+  expect(rows[1].role).toBe("menuitemradio")
+  expect(rows[1].checked).toBe("true")
+  expect(JSON.stringify(rows)).not.toContain("unexported model name")
+  expect(controlMetadata(Array.from({ length: 510 }, () => a), ACTION_LABELS)).toHaveLength(500)
+  expect(CONTROL_SELECTOR).toContain('[role="menuitemradio"]')
+})

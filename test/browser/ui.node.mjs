@@ -4,6 +4,7 @@
 import { before, after, test } from "node:test"
 import assert from "node:assert/strict"
 import { chromium } from "playwright-core"
+import { controlMetadata, ACTION_LABELS, CONTROL_SELECTOR } from "../../bin/inspect-controls.mjs"
 import { BrowserRuntime } from "../../src/browser/runtime.mjs"
 import { siteById } from "../../src/browser/sites.mjs"
 import { newProfileId, profilePath } from "../../src/browser/profiles.mjs"
@@ -438,4 +439,24 @@ test("host bridge preserves identity across two turns and exposes close/list act
     BrowserRuntime.prototype.context = original
     await context.close()
   }
+})
+
+test("privacy-preserving inspection produces unique live-DOM paths without submitting", async () => {
+  const { context, page, submissions } = await fixture()
+  try {
+    await page.locator("body").evaluate((body) => {
+      body.insertAdjacentHTML("beforeend", '<button aria-label="private-account-label" title="private-title">private-chat-title</button><div role="menuitemradio" aria-checked="true">private-model-label</div>')
+      document.getElementById("prompt").value = "private-draft-value"
+    })
+    const rows = await page.locator(CONTROL_SELECTOR).evaluateAll(controlMetadata, ACTION_LABELS)
+    assert.ok(rows.some((row) => row.hints.includes("send")))
+    assert.ok(rows.some((row) => row.hints.includes("newChat")))
+    assert.ok(rows.some((row) => row.role === "menuitemradio" && row.checked === "true"))
+    assert.ok(!JSON.stringify(rows).includes("private-"))
+    for (const row of rows) {
+      assert.ok(row.path)
+      assert.equal(await page.locator(row.path).count(), 1)
+    }
+    assert.equal(submissions.length, 0)
+  } finally { await context.close() }
 })

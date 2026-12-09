@@ -1,0 +1,93 @@
+#!/usr/bin/env node
+// This file can also be copied alone into bin/ of the 6.0.1 source checkout.
+import { createInterface } from "node:readline/promises"
+import { stdin, stdout } from "node:process"
+import { pathToFileURL } from "node:url"
+import { BrowserRuntime } from "../src/browser/runtime.mjs"
+import { optionsForSite } from "../src/browser/config.mjs"
+import { siteById, isSitePage } from "../src/browser/sites.mjs"
+import { newProfileId, removeProfile } from "../src/browser/profiles.mjs"
+
+// Exact known UI labels are reduced to constant hints. Never export raw labels:
+// buttons in a sidebar can contain a user's name or conversation title.
+export const ACTION_LABELS = Object.freeze({
+  send: ["send", "send message", "send prompt", "submit", "submit message", "ارسال", "ارسال پیام"],
+  newChat: ["new chat", "start new chat", "start a new chat", "new conversation", "گفتگوی جدید", "گفت‌وگوی جدید"],
+  model: ["model", "models", "select model", "select a model", "choose model", "choose a model", "change model", "انتخاب مدل"],
+  stop: ["stop", "stop generating", "stop generation", "stop response", "توقف", "توقف تولید"],
+  copy: ["copy", "copy response", "copy message", "کپی", "کپی پاسخ"]
+})
+export const CONTROL_SELECTOR = 'textarea, [contenteditable="true"], button, select, [role="button"], [role="option"], [role="menuitem"], [role="menuitemradio"], [role="radio"], [role="combobox"]'
+
+// Must be self-contained: Playwright serializes this function into the page.
+export function controlMetadata(nodes, labels) {
+  const roles = new Set(["button", "option", "menuitem", "menuitemradio", "radio", "combobox", "tab", "textbox", "switch"])
+  const popups = new Set(["true", "false", "menu", "listbox", "tree", "grid", "dialog"])
+  const normalize = (text) => String(text || "").replace(/\s+/g, " ").trim().toLowerCase()
+  const pathOf = (node) => {
+    const parts = []
+    for (let current = node; current && parts.length < 24; current = current.parentElement) {
+      const tag = current.tagName?.toLowerCase()
+      if (!tag || !/^[a-z][a-z0-9-]*$/.test(tag)) return null
+      const siblings = current.parentElement ? [...current.parentElement.children].filter((sibling) => sibling.tagName === current.tagName) : [current]
+      parts.unshift(`${tag}:nth-of-type(${siblings.indexOf(current) + 1})`)
+      if (tag === "html") return parts.join(" > ")
+    }
+    return null
+  }
+  return nodes.slice(0, 500).map((node, index) => {
+    const candidates = [node.getAttribute("aria-label"), node.getAttribute("title")]
+    // Text is used locally ONLY for exact constant-label matching. It is never
+    // included in output. Avoid reading large sidebar/conversation containers.
+    if (node.tagName === "BUTTON" || node.getAttribute("role") === "button") {
+      if ((node.textContent || "").length <= 100) candidates.push(node.textContent)
+    }
+    const normalized = candidates.filter((text) => typeof text === "string" && text.length <= 100).map(normalize)
+    const hints = Object.entries(labels).filter(([, choices]) => choices.some((choice) => normalized.includes(normalize(choice)))).map(([hint]) => hint)
+    const role = node.getAttribute("role")
+    const popup = node.getAttribute("aria-haspopup")
+    const row = { index: index + 1, tag: node.tagName.toLowerCase(), path: pathOf(node), hints,
+      visible: !!node.getClientRects().length, disabled: !!node.disabled || node.getAttribute("aria-disabled") === "true" }
+    if (roles.has(role)) row.role = role
+    if (popups.has(popup)) row.popup = popup
+    for (const name of ["expanded", "selected", "checked", "pressed", "busy"]) {
+      const value = node.getAttribute(`aria-${name}`)
+      if (["true", "false", "mixed"].includes(value)) row[name] = value
+    }
+    return row
+  })
+}
+
+export async function runInspection(siteId) {
+  const site = siteById(siteId)
+  const runtime = new BrowserRuntime(siteId, optionsForSite(siteId))
+  const profile = newProfileId()
+  const terminal = createInterface({ input: stdin, output: stdout })
+  try {
+    const context = await runtime.context(profile)
+    const page = context.pages()[0] || await context.newPage()
+    await page.goto(site.url, { waitUntil: "domcontentloaded", timeout: 45_000 })
+    console.log("Temporary browser / مرورگر موقت. Do not sign in or enter real messages. No clicks or messages are automated. No cookies, values, raw labels, IDs, classes or chat text are exported.")
+    console.log("First show the empty composer. After the first report, open the model menu on the site and take another report. Reports contain structural paths and fixed action hints only, NOT a verified chat map.")
+    let snapshot = 0
+    while (true) {
+      const answer = await terminal.question("Enter = print report / چاپ گزارش; q then Enter = close / بستن: ")
+      if (answer.trim().toLowerCase() === "q") break
+      if (!isSitePage(site, page.url())) { console.log("BROWSER_LOGIN_REQUIRED: return to the original site before inspecting."); continue }
+      const controls = await page.locator(CONTROL_SELECTOR).evaluateAll(controlMetadata, ACTION_LABELS)
+      console.log(JSON.stringify({ format: "multiverse-controls-v2", site: site.id, snapshot: ++snapshot, structuralPathsOnly: true, controls }, null, 2))
+    }
+  } catch {
+    console.error("BROWSER_INSPECTION_FAILED: check local desktop, browser installation and site access. No credential output was produced.")
+    process.exitCode = 1
+  } finally {
+    terminal.close()
+    await runtime.dispose()
+    await removeProfile(siteId, profile).catch(() => {})
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (stdin.isTTY && process.argv[2]) await runInspection(process.argv[2])
+  else { console.error("Run from an interactive local terminal: node bin/inspect-controls.mjs duckai"); process.exitCode = 1 }
+}

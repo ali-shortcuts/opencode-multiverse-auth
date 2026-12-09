@@ -16,6 +16,7 @@
   "files": [
     "dist",
     "bin/opencode-multiverse-auth.mjs",
+    "bin/inspect-controls.mjs",
     "opencode.mjs",
     "opencode2.mjs",
     "index.mjs",

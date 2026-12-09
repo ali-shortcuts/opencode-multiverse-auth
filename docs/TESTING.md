@@ -106,3 +106,9 @@ Use the per-site evidence, selector contract and **Done checklist** in [BROWSER-
 ## 6.0.1 setup regression
 
 The owner's Magpie screenshot showed `BROWSER_MAPPING_REQUIRED` before a browser opened. This was caused by `authorize()` requiring the chat map before launching the browser, not by a failed website login. Browser setup now opens without that map, but the helper clearly refuses successful confirmation when mapping is missing. Twelve unit cases (six sites, two methods each) verify browser-context access, navigation ordering, explicit warning, HTTP 409 confirmation, no catalogue, cancellation and cleanup. A further real-Chromium synthetic test covers opening the fixture with no mapping and no submission; its result must be recorded separately after execution. This change does not supply the missing live DOM maps.
+
+## Inspection v2 follow-up
+
+The owner's first local Duck.ai inspection reached a visible textarea and buttons, but emitted randomized classes/dynamic IDs without enough action semantics. This is user-operated DOM evidence, not a verified selector map or successful chat. No default site selectors were inferred from that report.
+
+The follow-up inspector uses fixed, exact-match action hints, constrained ARIA states and structural paths, without exporting raw labels/IDs/classes/field values/chat content. It supports repeated snapshots and a standalone file usable in the owner's existing 6.0.1 source checkout. Local typecheck and **343 unit tests across 30 files** passed. New unit coverage checks redaction, non-fuzzy labels, 500-row cap and states. A new real-browser fixture test checks unique paths and no submission; its CI result is tracked on the follow-up PR, separately from live acceptance. These diagnostics still cannot prove assistant or generation-completion selectors.
