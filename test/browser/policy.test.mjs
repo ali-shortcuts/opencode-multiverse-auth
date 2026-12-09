@@ -6,7 +6,7 @@ import { SITES, siteById, isSitePage, selectorMap, requireChatMapping } from "..
 import { validateOptions, profileOf, BrowserRuntime } from "../../src/browser/runtime.mjs"
 import { newProfileId, profilePath } from "../../src/browser/profiles.mjs"
 import { transcriptOf, hasActiveGeneration } from "../../src/browser/ui.mjs"
-import { safeFailure, responseFor } from "../../src/browser/provider.mjs"
+import { safeFailure, responseFor, defineBrowserProvider } from "../../src/browser/provider.mjs"
 
 const uuid = newProfileId()
 describe("closed browser-only policy", () => {
@@ -124,4 +124,18 @@ test("disabled Stop controls are not active generation evidence", async () => {
   expect(await hasActiveGeneration(page, ".stop")).toBe(false)
   enabled = [false, true]
   expect(await hasActiveGeneration(page, ".stop")).toBe(true)
+})
+
+test("every website exposes exactly two browser methods without promising unavailable Google login", async () => {
+  for (const site of SITES) {
+    const plugin = await defineBrowserProvider(site.id)({})
+    try {
+      expect(plugin.auth.methods).toHaveLength(2)
+      expect(plugin.auth.methods.every((method) => method.type === "oauth")).toBe(true)
+      expect(plugin.auth.methods[1].label).toContain("Import own site cookies")
+      if (site.id === "duckai") expect(plugin.auth.methods[0].label).toContain("Guest (no registration)")
+      else expect(plugin.auth.methods[0].label).toMatch(/Google (?:if available|where offered)/)
+      expect(plugin.auth.methods[0].label).not.toContain("Continue with Google")
+    } finally { await plugin.dispose() }
+  }
 })

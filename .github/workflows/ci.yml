@@ -181,7 +181,7 @@ jobs:
 
   live-flow-review:
     name: opted-in new guest flow, no replay of uncertain turns
-    if: github.repository == 'ali-shortcuts/opencode-multiverse-auth' && github.event_name == 'push' && contains(github.event.head_commit.message, '[new-live-flow]')
+    if: github.repository == 'ali-shortcuts/opencode-multiverse-auth' && github.event_name == 'push' && (contains(github.event.head_commit.message, '[new-live-flow]') || contains(github.event.head_commit.message, '[prepare-flow-review]'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -194,7 +194,7 @@ jobs:
       - name: New READY scenario, no retries, current model only
         env:
           CI: 'true'
-          MULTIVERSE_NEW_LIVE_FLOW: 'yes'
+          MULTIVERSE_NEW_LIVE_FLOW: ${{ contains(github.event.head_commit.message, '[prepare-flow-review]') && 'prepare' || 'yes' }}
         run: xvfb-run --auto-servernum node scripts/review-live-flow.mjs
       - uses: actions/upload-artifact@v4
         if: always()

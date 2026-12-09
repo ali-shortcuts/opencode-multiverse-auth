@@ -84,7 +84,7 @@ export function defineBrowserProvider(siteId) {
         // that the website gives this plugin a Google OAuth client.
         methods: [{
           type: "oauth",
-          label: site.id === "duckai" ? "Connect browser · Guest (no registration)" : site.anonymous ? "Connect browser · Google if available / guest" : "Connect browser · Continue with Google",
+          label: site.id === "duckai" ? "Connect browser · Guest (no registration)" : site.anonymous ? "Connect browser · Google if available / guest" : "Connect browser · Google where offered (site access required)",
           authorize: () => runtime.authorize("browser")
         }, {
           type: "oauth", label: "Import own site cookies → local browser",

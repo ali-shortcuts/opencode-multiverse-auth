@@ -44,7 +44,7 @@ async function openPublic(context, site) {
   if (await page.locator("body").evaluate((body) => /verify you are human|just a moment|checking your browser|security verification|captcha/i.test((body.innerText || "").slice(0, 8000)))) throw new Error("BROWSER_CHALLENGE_STOP")
   return page
 }
-export async function runLiveFlow(context, id) {
+export async function runLiveFlow(context, id, { preparationOnly = false } = {}) {
   if (!LIVE_FLOW_SITES.includes(id)) throw new Error("BROWSER_FLOW_SITE_NOT_REVIEWED")
   const report = { id, liveChatVerified: false, dispatchCount: 0, firstCompleted: false, secondCompleted: false, stage: "public-access" }
   let runtime
@@ -79,8 +79,29 @@ export async function runLiveFlow(context, id) {
     }
     runtime = new BrowserRuntime(id, { ...(id === "gemma" ? { selectors: GEMMA_CANDIDATE } : {}), timeoutMs: 90000 })
     runtime.context = async () => context
+    // Capture only structural control state before runtime cleanup closes a
+    // failed preparation tab. This research context has no account/private chat.
+    const observePage = (observedPage) => {
+      const closePage = observedPage.close.bind(observedPage)
+      observedPage.close = async (...args) => {
+        try {
+          report.preCloseControls = {}
+          for (const [key, selector] of Object.entries(runtime.selectors)) {
+            if (!["composer", "send", "newChat", "modelTrigger", "modelOptions", "modelSelect", "busy", "assistant"].includes(key)) continue
+            report.preCloseControls[key] = await observedPage.locator(selector).evaluateAll((nodes) => nodes.slice(0, 4).map((node) => ({
+              tag: node.tagName.toLowerCase(), visible: !!node.getClientRects().length && getComputedStyle(node).visibility !== "hidden",
+              disabled: !!node.disabled || node.getAttribute("aria-disabled") === "true", editable: node.isContentEditable || ["TEXTAREA", "INPUT"].includes(node.tagName) && !node.readOnly && !node.disabled,
+              expanded: node.getAttribute("aria-expanded"), state: node.getAttribute("data-state")
+            })))
+          }
+        } catch {}
+        return closePage(...args)
+      }
+    }
+    context.on("page", observePage)
     const sendTurn = runtime.sendTurn.bind(runtime)
     runtime.sendTurn = async (turnPage, options) => {
+      if (preparationOnly) throw new Error("BROWSER_RESEARCH_NO_DISPATCH")
       try { return await sendTurn(turnPage, { ...options, onSubmit: () => { report.dispatchCount++; options.onSubmit?.() } }) }
       finally { await snapshot(turnPage, report).catch(() => {}) }
     }
@@ -102,7 +123,13 @@ export async function runLiveFlow(context, id) {
     report.selectedUiLabel = selected[0].name
     const messages = [{ role: "user", content: LIVE_FLOW_PROMPT }]
     report.stage = "runtime-first-turn"
-    const first = await runtime.chatTurn(profile, { model: selected[0].id, messages })
+    let first
+    try { first = await runtime.chatTurn(profile, { model: selected[0].id, messages }) }
+    catch (error) {
+      if (!preparationOnly || error.message !== "BROWSER_RESEARCH_NO_DISPATCH") throw error
+      report.stage = "runtime-preparation-complete-no-dispatch"
+      return report
+    }
     report.firstCompleted = true
     report.firstExactExpected = first.text.trim().replace(/[.!]/g, "") === "READY"
     if (!report.firstExactExpected) throw new Error("BROWSER_UNEXPECTED_RESEARCH_REPLY")
@@ -121,18 +148,20 @@ export async function runLiveFlow(context, id) {
   } catch (error) {
     report.error = String(error.message).match(/^BROWSER_[A-Z_]+|net::[A-Z_]+/)?.[0] || (error.name === "TimeoutError" ? "BROWSER_UI_TIMEOUT" : "BROWSER_FLOW_FAILED")
     if (error.browserStage) report.runtimeStage = error.browserStage
+    if (!report.dispatchCount) report.operationDiagnostic = String(error.message).split("\n")[0].replace(/https?:\/\/\S+|[a-f0-9]{8}-[a-f0-9-]{27,}/gi, "[redacted]").slice(0, 160)
   } finally { await runtime?.dispose() }
   return report
 }
 export async function reviewLiveFlow() {
-  if (process.env.CI !== "true" || process.env.MULTIVERSE_NEW_LIVE_FLOW !== "yes") throw new Error("LIVE_FLOW_OPT_IN_REQUIRED")
+  const preparationOnly = process.env.MULTIVERSE_NEW_LIVE_FLOW === "prepare"
+  if (process.env.CI !== "true" || !["yes", "prepare"].includes(process.env.MULTIVERSE_NEW_LIVE_FLOW)) throw new Error("LIVE_FLOW_OPT_IN_REQUIRED")
   const browser = await chromium.launch({ headless: false, chromiumSandbox: false })
   const report = { timestamp: new Date().toISOString(), scenario: "new-READY-not-replay-of-OK", sites: [] }
   try {
-    for (const id of LIVE_FLOW_SITES) {
+    for (const id of preparationOnly ? ["gemma", "g4f"] : LIVE_FLOW_SITES) {
       const context = await browser.newContext({ acceptDownloads: false })
       try {
-        const result = await runLiveFlow(context, id)
+        const result = await runLiveFlow(context, id, { preparationOnly })
         report.sites.push(result)
         const notice = { ...result, messageStructure: result.messageStructure?.slice(0, 3) }
         while (Buffer.byteLength(JSON.stringify(notice)) > 3400 && notice.messageStructure?.length) notice.messageStructure.pop()
