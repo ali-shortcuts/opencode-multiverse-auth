@@ -861,3 +861,43 @@ test("continuation refuses to switch an unchecked Duck.ai radio model and never 
     assert.equal(await page.evaluate(() => window.modelClicks), 0)
   } finally { await context.close() }
 })
+
+test("radio-picker runtime continues the same tab without model clicks and rejects external model drift", async () => {
+  const { context, page, submissions } = await fixture()
+  const custom = { ...selectors, modelSelect: undefined, modelTrigger: "#runtime-radio", modelOptions: '[role="menuitemradio"]', modelIdAttribute: "data-testid" }
+  delete custom.modelSelect
+  await context.addInitScript(() => {
+    document.addEventListener("DOMContentLoaded", () => {
+      document.body.insertAdjacentHTML("beforeend", '<button id="runtime-radio">Models</button><section id="runtime-options" hidden><button role="menuitemradio" data-testid="a" aria-checked="true">A</button><button role="menuitemradio" data-testid="b" aria-checked="false">B</button></section>')
+      window.modelClicks = 0
+      document.getElementById("runtime-radio").onclick = () => document.getElementById("runtime-options").hidden = false
+      document.querySelectorAll('[role="menuitemradio"]').forEach((option) => option.onclick = () => {
+        window.modelClicks++
+        document.querySelectorAll('[role="menuitemradio"]').forEach((node) => node.setAttribute("aria-checked", String(node === option)))
+        document.getElementById("runtime-options").hidden = true
+      })
+      document.addEventListener("keydown", (event) => { if (event.key === "Escape") document.getElementById("runtime-options").hidden = true })
+    })
+  })
+  await page.reload()
+  const runtime = new BrowserRuntime("duckai", { selectors: custom, timeoutMs: 2000 })
+  runtime.context = async () => context
+  const profile = newProfileId()
+  try {
+    const model = [...(await runtime.models(profile)).keys()][0]
+    const messages = [{ role: "user", content: "first" }]
+    const first = await runtime.chatTurn(profile, { model, messages })
+    const active = runtime.pool(profile).entries.get(first.conversationId).page
+    messages.push({ role: "assistant", content: first.text }, { role: "user", content: "second" })
+    const second = await runtime.chatTurn(profile, { model, conversation_id: first.conversationId, messages })
+    assert.equal(first.conversationId, second.conversationId)
+    assert.equal(runtime.pool(profile).entries.get(first.conversationId).page, active)
+    assert.equal(await active.evaluate(() => window.modelClicks), 0)
+    assert.equal(submissions.length, 2)
+    assert.equal(submissions[1].prompt.includes("first"), false)
+    await active.locator('[role="menuitemradio"]').evaluateAll((options) => options.forEach((node) => node.setAttribute("aria-checked", String(node.dataset.testid === "b"))))
+    messages.push({ role: "assistant", content: second.text }, { role: "user", content: "third must not send" })
+    await assert.rejects(runtime.chatTurn(profile, { model, conversation_id: first.conversationId, messages }), /BROWSER_CONVERSATION_CONFLICT/)
+    assert.equal(submissions.length, 2)
+  } finally { await runtime.dispose(); await context.close() }
+})

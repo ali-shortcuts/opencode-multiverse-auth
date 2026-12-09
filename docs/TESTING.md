@@ -156,3 +156,20 @@ The earlier preparation-only script reproduced individual steps but omitted the 
 - A completion/error race was also observed in the fixture suite: a website error can become visible after the loop's initial check but before the answer is returned. The final return path now rechecks the mapped error control. A deterministic regression exposes the error in that exact interval and verifies one dispatch and no successful reply.
 
 Final local validation for this follow-up: typecheck; **356 unit tests / 32 files / 1550 assertions**; **45 Chromium synthetic tests**; `git diff --check`. No live two-turn chat, Google/cookie acceptance, new production mapping, merge or publication is claimed.
+
+## Duck.ai-focused catalogue and continuation safety follow-up
+
+Clean headed-browser run [48354418109](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48354418109), opted-in Duck.ai UI research, reached `catalogue-current-choice-new-chat-no-dispatch` (HTTP 200):
+
+- Six enabled visible `menuitemradio` model choices, using observed `data-testid` identities; repeated reads matched.
+- Exactly one checked current option; it was dismissed without option activation or switching.
+- The observed New Chat control left an empty composer, zero user messages and no active generation.
+- `dispatchAttempted=false`, `assistantMappingVerified=false`, `liveChatVerified=false`. No old uncertain message was retried, no prompt filled, no model/account/session rotation or paid/trial activation.
+
+The new shared `discoverUIModels` function checks the site's origin and editable composer, then reads the mapped picker without requiring a fabricated assistant selector. The ordinary `discoverModels`/confirmation path still requires the full chat mapping. A separate regression verifies that read-only discovery cannot turn a partial map into a successful connection.
+
+`selectModel` now preserves explicitly checked radio options without clicking them. During runtime continuation, `preserveCurrent` refuses an external model change or an unprovable current state rather than switching it back. A full two-turn **synthetic** runtime test proves same-tab/conversation-ID reuse, only the new follow-up prompt, zero model activations, and rejection of a third turn after external model drift with no third Send. This is not live Duck.ai continuation acceptance.
+
+Local validation: typecheck, **357 unit tests / 32 files / 1556 assertions**; the focused new runtime regression passed, and the final full Chromium-suite result is recorded below. The live assistant/completion mapping and complete reply/continuation remain blocked; six production maps are still absent. See [PROTOCOL-DUCKAI.md](../PROTOCOL-DUCKAI.md) for the focused evidence/boundaries.
+
+Final full validation: **49 Chromium synthetic tests passed**, alongside the 357 unit tests and typecheck above. Duck.ai live research job `148483539347` completed successfully with the evidence fields described above; that research-job success is not live chat acceptance.
