@@ -1031,3 +1031,70 @@ test("an already-open reviewed model picker is read, not toggled closed", async 
     assert.equal(submissions.length, 0)
   } finally { await context.close() }
 })
+
+async function duckDiagnosticFixture({ acceptSelection = true, gate = false } = {}) {
+  const context = await browser.newContext()
+  const submissions = []
+  await context.exposeBinding("recordDuckSend", (_source, value) => submissions.push(value))
+  await context.route("**/*", (route) => route.request().url() === site.url ? route.fulfill({ contentType: "text/html", body: `<!doctype html><meta charset="utf-8">
+    <textarea name="user-prompt"></textarea><button type="submit" aria-label="Ask">Ask</button><button aria-label="Stop generating" hidden>Stop</button>
+    <button data-testid="model-picker-button">Models</button><section id="choices" hidden>
+      <button role="menuitemradio" aria-checked="true" data-testid="default">Default</button>
+      <button role="menuitemradio" aria-checked="false" data-testid="model-picker-row-mistral-small-2603"><div>Mistral Small 4</div><div>Description is not the name</div><span hidden>private-hidden-label</span></button>
+      <button role="menuitemradio" aria-disabled="true" data-testid="paid">Paid</button>
+    </section><div role="alert" ${gate ? "" : "hidden"}>Rate limit reached for private-secret-account</div><main></main>
+    <script>
+      const choices = document.getElementById('choices');
+      document.querySelector('[data-testid="model-picker-button"]').onclick=()=>choices.hidden=false;
+      document.addEventListener('keydown',e=>{if(e.key==='Escape')choices.hidden=true});
+      document.querySelectorAll('[role="menuitemradio"]').forEach(option=>option.onclick=()=>{
+        if (${acceptSelection}) document.querySelectorAll('[role="menuitemradio"]').forEach(n=>n.setAttribute('aria-checked',String(n===option)));
+        choices.hidden=true;
+      });
+      document.querySelector('[aria-label="Ask"]').onclick=()=>{
+        window.recordDuckSend(document.querySelector('textarea').value);
+        document.querySelector('[aria-label="Stop generating"]').hidden=false;
+        setTimeout(()=>{const a=document.createElement('div');a.dataset.testid='assistant-message';a.innerHTML='<p>PING</p>';document.querySelector('main').append(a);document.querySelector('[aria-label="Stop generating"]').hidden=true},300);
+      };
+    </script>` }) : route.abort())
+  const page = await context.newPage()
+  await page.goto(site.url)
+  return { context, page, submissions }
+}
+test("focused Duck diagnostic proves checked choice, clean visible model name and exactly one new send", async () => {
+  const { inspectDuckDiagnostic, DUCK_DIAGNOSTIC_PROMPT } = await import("../../scripts/review-duckai-diagnostic.mjs")
+  const { context, page, submissions } = await duckDiagnosticFixture()
+  try {
+    const report = await inspectDuckDiagnostic(page)
+    assert.equal(report.selectionConfirmed, true)
+    assert.equal(report.selectedUiLabel, "Mistral Small 4")
+    assert.equal(report.dispatchCount, 1)
+    assert.equal(report.exactReplyObserved, true)
+    assert.equal(report.liveChatVerified, false)
+    assert.deepEqual(submissions, [DUCK_DIAGNOSTIC_PROMPT])
+    assert.equal(JSON.stringify(report).includes("private-hidden-label"), false)
+  } finally { await context.close() }
+})
+test("focused Duck diagnostic refuses unconfirmed model selection before filling or sending", async () => {
+  const { inspectDuckDiagnostic } = await import("../../scripts/review-duckai-diagnostic.mjs")
+  const { context, page, submissions } = await duckDiagnosticFixture({ acceptSelection: false })
+  const report = { id: "duckai", liveChatVerified: false, dispatchCount: 0 }
+  try {
+    await assert.rejects(inspectDuckDiagnostic(page, report), /BROWSER_MODEL_SELECTION_NOT_CONFIRMED/)
+    assert.equal(report.dispatchCount, 0)
+    assert.equal(await page.locator("textarea").inputValue(), "")
+    assert.equal(submissions.length, 0)
+  } finally { await context.close() }
+})
+test("Duck visible-notice diagnosis exposes only bounded flags and stops before quota-gated submission", async () => {
+  const { inspectDuckDiagnostic } = await import("../../scripts/review-duckai-diagnostic.mjs")
+  const { context, page, submissions } = await duckDiagnosticFixture({ gate: true })
+  const report = { id: "duckai", liveChatVerified: false, dispatchCount: 0 }
+  try {
+    await assert.rejects(inspectDuckDiagnostic(page, report), /BROWSER_RESEARCH_GATE_STOP/)
+    assert.equal(report.dispatchCount, 0)
+    assert.equal(report.notices.some((row) => row.limitHint), true)
+    assert.equal(JSON.stringify(report).includes("private-secret-account"), false)
+    assert.equal(submissions.length, 0)
+  } finally { await context.close() }
+})

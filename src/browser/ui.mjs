@@ -91,7 +91,7 @@ export async function discoverUIModels(page, site, selectors) {
         .filter((option) => !option.disabled && option.getAttribute("aria-disabled") !== "true")
         .map((option) => ({
           value: attribute === "text" ? option.innerText.replace(/\s+/g, " ").trim() : option.getAttribute(attribute),
-          name: attribute === "text" ? option.innerText.split(/\r?\n/).map((line) => line.trim()).find(Boolean) : option.textContent
+          name: option.innerText.split(/\r?\n/).map((line) => line.trim()).find(Boolean)
         })), selectors.modelIdAttribute)
     } finally {
       await page.keyboard.press("Escape")

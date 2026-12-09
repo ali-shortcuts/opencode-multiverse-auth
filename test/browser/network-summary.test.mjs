@@ -1,0 +1,38 @@
+import { test, expect } from "bun:test"
+import { EventEmitter } from "node:events"
+import { readFileSync } from "node:fs"
+import { observeBrowserNetwork } from "../../scripts/browser-network-summary.mjs"
+const request = (url, type = "fetch", failure = "net::ERR_CONNECTION_RESET") => ({ url: () => url, resourceType: () => type, failure: () => ({ errorText: failure }) })
+test("passive browser network summary exports counts, not URLs, headers, bodies or tokens", () => {
+  const page = new EventEmitter()
+  const observer = observeBrowserNetwork(page, "https://duck.ai")
+  const a = request("https://duck.ai/private/conversation?token=secret")
+  const b = request("https://other.test/private-token", "fetch", "private raw error")
+  page.emit("request", a); page.emit("request", a)
+  page.emit("response", { request: () => a, status: () => 429 })
+  page.emit("request", b); page.emit("requestfailed", b); page.emit("requestfailed", b)
+  const snapshot = observer.summary()
+  expect(snapshot.groups).toHaveLength(2)
+  expect(snapshot.groups[0]).toMatchObject({ started: 1, pending: 1, statuses: { 429: 1 } })
+  expect(snapshot.groups[1]).toMatchObject({ started: 1, failed: 1, pending: 0, failures: { UNCLASSIFIED_FAILURE: 1 } })
+  const serialized = JSON.stringify(snapshot)
+  for (const value of ["duck.ai", "other.test", "private", "token", "secret", "https:"]) expect(serialized).not.toContain(value)
+  page.emit("requestfinished", a)
+  expect(observer.summary().groups[0].pending).toBe(0)
+  expect(snapshot.groups[0].pending).toBe(1)
+  observer.dispose()
+  expect(page.listenerCount("request")).toBe(0)
+  expect(page.listenerCount("response")).toBe(0)
+})
+test("passive summary caps observed requests and sanitizes arbitrary errors", () => {
+  const page = new EventEmitter()
+  const observer = observeBrowserNetwork(page, "https://duck.ai")
+  for (let index = 0; index < 2001; index++) page.emit("request", request("bad-url", "custom-secret"))
+  const summary = observer.summary()
+  expect(summary.capped).toBe(true)
+  expect(summary.groups).toHaveLength(1)
+  expect(summary.groups[0]).toMatchObject({ type: "other", relation: "unknown-origin", started: 2000 })
+  observer.dispose()
+  const source = readFileSync(new URL("../../scripts/browser-network-summary.mjs", import.meta.url), "utf8")
+  expect(source).not.toMatch(/\.(?:headers|allHeaders|postData|postDataJSON|body|text|json|fetch|route)\s*\(/)
+})

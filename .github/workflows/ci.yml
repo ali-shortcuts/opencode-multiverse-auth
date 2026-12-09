@@ -228,3 +228,28 @@ jobs:
           path: test-results/access-gates/report.json
           if-no-files-found: error
           retention-days: 3
+
+  duckai-diagnostic:
+    name: opted-in Duck.ai model choice and passive browser diagnosis
+    if: github.repository == 'ali-shortcuts/opencode-multiverse-auth' && github.event_name == 'push' && contains(github.event.head_commit.message, '[duckai-diagnostic]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npx playwright-core install --with-deps chromium
+      - name: One independent reviewed-model UI test, no retry or HTTP replay
+        env:
+          CI: 'true'
+          MULTIVERSE_DUCK_DIAGNOSTIC: 'yes'
+        run: xvfb-run --auto-servernum node scripts/review-duckai-diagnostic.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: duckai-diagnostic-${{ github.sha }}
+          path: test-results/duckai-diagnostic/report.json
+          if-no-files-found: error
+          retention-days: 3

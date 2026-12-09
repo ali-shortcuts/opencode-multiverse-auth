@@ -109,3 +109,22 @@ test("Gemma guest-validated production map is the same one exercised by research
   expect(GEMMA_CANDIDATE.assistant).toBe(".chat-markdown.bg-transparent.text-foreground")
   expect(GEMMA_CANDIDATE.modelOptions).toContain(':not(:has-text("Upgrade"))')
 })
+
+test("focused Duck diagnostic has its own opt-in, one explicit choice and no transport or credential access", async () => {
+  const { reviewDuckDiagnostic, inspectDuckDiagnostic, DUCK_DIAGNOSTIC_CHOICE } = await import("../../scripts/review-duckai-diagnostic.mjs")
+  const previous = process.env.MULTIVERSE_DUCK_DIAGNOSTIC
+  delete process.env.MULTIVERSE_DUCK_DIAGNOSTIC
+  try { await expect(reviewDuckDiagnostic()).rejects.toThrow("DUCK_DIAGNOSTIC_OPT_IN_REQUIRED") }
+  finally {
+    if (previous === undefined) delete process.env.MULTIVERSE_DUCK_DIAGNOSTIC
+    else process.env.MULTIVERSE_DUCK_DIAGNOSTIC = previous
+  }
+  expect(DUCK_DIAGNOSTIC_CHOICE).toBe("model-picker-row-mistral-small-2603")
+  await expect(inspectDuckDiagnostic({ url: () => "https://evil.test/" })).rejects.toThrow("BROWSER_LOGIN_REQUIRED")
+  const source = readFileSync(new URL("../../scripts/review-duckai-diagnostic.mjs", import.meta.url), "utf8")
+  expect(source.match(/report\.dispatchCount\+\+/g)).toHaveLength(1)
+  expect(source).not.toMatch(/\.(?:addCookies|cookies|storageState|screenshot|request|fetch|route)\s*\(/)
+  expect(source).not.toContain("userAgent")
+  expect(source).not.toContain("proxy:")
+  expect(source).toContain('"browser-access-status-stop-no-retry"')
+})
