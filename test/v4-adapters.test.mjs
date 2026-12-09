@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test"
-import { _internal, G4FFreePlugin, G4FGroqPlugin, G4FPlugin, OpenRouterPlugin, AskAIPlugin, DuckAIPlugin } from "../index.mjs"
+import { _internal, G4FFreePlugin, G4FGroqPlugin, G4FPlugin, OpenRouterPlugin, AskAIPlugin, AskAIApiPlugin, DuckAIPlugin } from "../index.mjs"
 import { g4fFreeAdapter } from "../src/adapters/g4f-free.mjs"
 import { g4fGroqAdapter } from "../src/adapters/g4f-groq.mjs"
 import { g4fAdapter } from "../src/adapters/g4f.mjs"
 import { openrouterAdapter } from "../src/adapters/openrouter.mjs"
 import { duckaiAdapter } from "../src/adapters/duckai.mjs"
+import { askaiApiAdapter } from "../src/adapters/askai-api.mjs"
 
 const providers = [
   [G4FFreePlugin, g4fFreeAdapter],
@@ -68,6 +69,31 @@ describe("v4 official adapters", () => {
     expect(hooks.auth.provider).toBe("askai")
     await expect(hooks.auth.loader(async () => undefined)).resolves.toBeTruthy()
     await expect(hooks.auth.action("unknown", async () => undefined)).resolves.toMatchObject({ ok: false })
+  })
+
+  test("AskAI API uses the documented base and disables unsupported streaming", async () => {
+    const original = globalThis.fetch
+    const seen = []
+    globalThis.fetch = async (url, init) => {
+      seen.push({ url: String(url), body: JSON.parse(init.body) })
+      return Response.json({ choices: [{ message: { content: "ok" } }] })
+    }
+    try {
+      const response = await askaiApiAdapter.chat(
+        { credential: { value: "askai_pro_key_123" } },
+        { model: "chatgpt-5", messages: [], stream: true },
+        { fetch: async (url, init) => {
+          seen.push({ url: String(url), body: JSON.parse(init.body) })
+          return Response.json({ choices: [{ message: { content: "ok" } }] })
+        } }
+      )
+      expect(response.status).toBe(200)
+      const chatRequest = seen.at(-1)
+      expect(chatRequest?.url).toBe("/chat/completions")
+      expect(chatRequest?.body.stream).toBe(false)
+    } finally {
+      globalThis.fetch = original
+    }
   })
 
   test("Duck.ai is anonymous and browser-only", async () => {

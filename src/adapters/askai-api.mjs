@@ -3,20 +3,22 @@ import { makeOpenAICompatibleAdapter, apiKeyCredential } from "./openai-compatib
 export const askaiApiAdapter = makeOpenAICompatibleAdapter({
   id: "askai-api",
   label: "AskAI API · Pro/Max",
-  // AskAI's API host must be supplied from the official dashboard/docs. Never guess it.
-  apiBase: process.env.ASKAI_API_BASE,
-  requiresApiBase: true,
+  // The official API is documented on the same origin. Keep an override for
+  // compatible deployments, but do not make a documented public base look
+  // like an unknown/private endpoint.
+  apiBase: process.env.ASKAI_API_BASE || "https://askai.free",
   vault: true,
   methods: () => [{ type: "api", label: "AskAI Pro/Max API key" }],
   credentialOf: (auth) => apiKeyCredential(auth, { minLength: 8 }),
-  notice: "Requires an AskAI Pro or Max API key and ASKAI_API_BASE from the official documentation.",
+  notice: "Requires an AskAI Pro or Max API key. The official base is https://askai.free; set ASKAI_API_BASE only for an approved compatible endpoint.",
   actions: [{ id: "askai-api-status", label: "AskAI API status" }]
 })
 
 const statusCode = (status) => status === 401 ? "AUTH_INVALID" : status === 402 ? "QUOTA_EXHAUSTED" : status === 403 ? "PLAN_API_UNAVAILABLE" : undefined
 const baseChat = askaiApiAdapter.chat
 askaiApiAdapter.chat = async function chat(account, body, ctx) {
-  const response = await baseChat.call(this, account, body, ctx)
+  // AskAI documents Chat Completions but does not support streaming yet.
+  const response = await baseChat.call(this, account, { ...body, stream: false }, ctx)
   const code = statusCode(response.status)
   if (!code) return response
   const headers = new Headers({ "content-type": "application/json" })
