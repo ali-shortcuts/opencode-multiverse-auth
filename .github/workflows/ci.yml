@@ -92,6 +92,7 @@ jobs:
           MULTIVERSE_PUBLIC_UI_REVIEW: 'yes'
         run: xvfb-run --auto-servernum node scripts/review-public-ui.mjs
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: public-ui-${{ github.sha }}
           path: test-results/public-ui/report.json

@@ -35,7 +35,10 @@ export async function reviewPublicUI() {
     scope: "clean anonymous public pages only; no login/click/typing/chat; not acceptance", sites: [] }
   let browser
   try {
-    browser = await chromium.launch({ headless: false, chromiumSandbox: true })
+    // CI-only disposable browser, same sandbox setting as the fixture suite.
+    // Ubuntu hosted runners may deny Chromium user namespaces. This is not a
+    // production sign-in browser: no account/profile can be supplied here.
+    browser = await chromium.launch({ headless: false, chromiumSandbox: false })
     for (const site of SITES) {
       const row = { id: site.id, liveChatVerified: false }
       const context = await browser.newContext({ acceptDownloads: false })
@@ -79,7 +82,7 @@ export async function reviewPublicUI() {
     }
   } catch (error) {
     const message = String(error.message)
-    report.startupStatus = /sandbox/i.test(message) ? "BROWSER_SANDBOX_UNAVAILABLE" : /XServer|DISPLAY|X server/i.test(message) ? "BROWSER_DISPLAY_UNAVAILABLE" : /Executable doesn't exist/i.test(message) ? "BROWSER_EXECUTABLE_MISSING" : "BROWSER_REVIEW_STARTUP_FAILED"
+    report.startupStatus = /No usable sandbox|Failed to move to new namespace|sandbox_host/i.test(message) ? "BROWSER_SANDBOX_UNAVAILABLE" : /XServer|DISPLAY|X server/i.test(message) ? "BROWSER_DISPLAY_UNAVAILABLE" : /Executable doesn't exist/i.test(message) ? "BROWSER_EXECUTABLE_MISSING" : "BROWSER_REVIEW_STARTUP_FAILED"
     console.log(`::notice title=Public UI startup::${report.startupStatus}`)
     process.exitCode = 1
   } finally { await browser?.close() }
