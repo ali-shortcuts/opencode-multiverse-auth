@@ -1,16 +1,21 @@
 {
   "name": "opencode-multiverse-auth",
-  "version": "4.0.0",
-  "description": "Magpie / OpenCode provider plugin for Infinall, Arena, G4F, OpenRouter and documented provider routes",
+  "version": "5.0.0",
+  "description": "OpenCode/Magpie multi-provider plugin. v5 multiverse core: five lanes (g4f.dev, GemmaAI, Duck.ai, AskAI, T3.chat) with anonymous-first fallback, circuit breakers, quota-as-200 detection, an AES-256-GCM session vault, a dynamic model registry and an embedded OpenAI-compatible gateway. The v4 legacy web-bridge (Infinall, Arena, OpenRouter, G4F) ships unchanged.",
   "type": "module",
   "main": "./opencode.mjs",
+  "types": "./dist/index.d.ts",
   "exports": {
     ".": "./opencode2.mjs",
     "./server": "./opencode.mjs",
     "./index.mjs": "./index.mjs",
+    "./plugin": "./dist/plugin.js",
+    "./gateway": "./dist/gateway/server.js",
     "./package.json": "./package.json"
   },
   "files": [
+    "dist",
+    "docs",
     "bin/opencode-multiverse-auth.mjs",
     "opencode.mjs",
     "opencode2.mjs",
@@ -40,19 +45,32 @@
     "lmarena",
     "web-bridge",
     "ai-provider",
-    "multi-provider"
+    "multi-provider",
+    "askai",
+    "t3-chat",
+    "gemmaai",
+    "anonymous-lanes",
+    "circuit-breaker",
+    "session-vault",
+    "openai-compatible-gateway"
   ],
   "license": "MIT",
   "engines": {
     "node": ">=20"
   },
   "scripts": {
+    "prepare": "npm run build",
     "prepack": "node scripts/build-version.mjs",
     "postpack": "node scripts/build-version.mjs --clean",
-    "test": "bun test",
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "test:legacy": "bun test",
     "check": "bun test && bun --check index.mjs",
-    "doctor": "node bin/opencode-multiverse-auth.mjs doctor",
-    "typecheck": "tsc --noEmit"
+    "doctor": "npm run -s build && node dist/cli.js doctor",
+    "doctor:legacy": "node bin/opencode-multiverse-auth.mjs doctor",
+    "typecheck": "tsc --noEmit",
+    "prepublishOnly": "npm run build"
   },
   "magpie": {
     "name": "Infinall + Arena (web bridge)",
@@ -64,7 +82,28 @@
     "maxConcurrency": 4
   },
   "bin": {
-    "opencode-multiverse-auth": "./bin/opencode-multiverse-auth.mjs"
+    "opencode-multiverse-auth": "./bin/opencode-multiverse-auth.mjs",
+    "opencode-multiverse-auth-doctor": "./dist/cli.js"
+  },
+  "peerDependencies": {
+    "quickjs-emscripten": ">=0.31.0",
+    "playwright-core": ">=1.40.0",
+    "cycletls": ">=1.0.26",
+    "wreq-js": ">=0.1.0"
+  },
+  "peerDependenciesMeta": {
+    "quickjs-emscripten": {
+      "optional": true
+    },
+    "playwright-core": {
+      "optional": true
+    },
+    "cycletls": {
+      "optional": true
+    },
+    "wreq-js": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@types/node": "^24.19.4",

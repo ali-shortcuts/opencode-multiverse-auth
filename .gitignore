@@ -1,4 +1,12 @@
 node_modules/
+dist/
+coverage/
+*.log
 *.tgz
+.env
+.env.*
+vault.json
+secret.key
+.DS_Store
 
 /src/core/version.generated.mjs
