@@ -64,3 +64,21 @@ test("Duck.ai no-dispatch review has independent opt-in and no invented assistan
   expect(source).not.toContain("sendChat(")
   expect(source).toContain("dispatchAttempted: false")
 })
+
+test("new live flow cannot run accidentally or replay the old guest prompt", async () => {
+  const { reviewLiveFlow, runLiveFlow, LIVE_FLOW_SITES, LIVE_FLOW_PROMPT } = await import("../../scripts/review-live-flow.mjs")
+  const previous = process.env.MULTIVERSE_NEW_LIVE_FLOW
+  delete process.env.MULTIVERSE_NEW_LIVE_FLOW
+  try { await expect(reviewLiveFlow()).rejects.toThrow("LIVE_FLOW_OPT_IN_REQUIRED") }
+  finally {
+    if (previous === undefined) delete process.env.MULTIVERSE_NEW_LIVE_FLOW
+    else process.env.MULTIVERSE_NEW_LIVE_FLOW = previous
+  }
+  expect(LIVE_FLOW_SITES).toEqual(["gemma", "g4f", "duckai"])
+  expect(LIVE_FLOW_PROMPT).not.toBe("Reply with the single word OK.")
+  await expect(runLiveFlow({}, "t3-chat")).rejects.toThrow("BROWSER_FLOW_SITE_NOT_REVIEWED")
+  const source = readFileSync(new URL("../../scripts/review-live-flow.mjs", import.meta.url), "utf8")
+  expect(source).not.toMatch(/\.(?:addCookies|cookies|storageState|screenshot|fetch|request)\s*\(/)
+  expect(source).toContain('if (!report.firstExactExpected) throw new Error(')
+  expect(source).toContain('report.dispatchCount++')
+})

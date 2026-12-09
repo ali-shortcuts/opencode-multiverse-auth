@@ -901,3 +901,38 @@ test("radio-picker runtime continues the same tab without model clicks and rejec
     assert.equal(submissions.length, 2)
   } finally { await runtime.dispose(); await context.close() }
 })
+
+test("new live-flow runner proves runtime same-tab continuation and cached retry on a local Gemma-shaped fixture", async () => {
+  const { runLiveFlow, LIVE_FLOW_PROMPT } = await import("../../scripts/review-live-flow.mjs")
+  const context = await browser.newContext()
+  const submitted = []
+  await context.exposeBinding("recordTest", (_source, value) => submitted.push(value))
+  await context.route("**/*", (route) => route.request().url() === siteById("gemma").url
+    ? route.fulfill({ contentType: "text/html", body: `<!doctype html><button aria-label="Start a new chat from the sidebar">New chat</button>
+    <textarea></textarea><button aria-label="Send message">Send</button><button aria-label="Stop" hidden>Stop</button>
+    <button aria-haspopup="menu">Model A</button><section id="options" hidden><div role="menuitem"><div>Model A</div><div>Basic</div></div><div role="menuitem">Paid Upgrade</div></section><main></main>
+    <script>
+      document.querySelector('[aria-haspopup="menu"]').onclick=()=>document.getElementById('options').hidden=false;
+      document.addEventListener('keydown',e=>{if(e.key==='Escape')document.getElementById('options').hidden=true});
+      document.querySelector('[aria-label="Start a new chat from the sidebar"]').onclick=()=>document.querySelector('main').replaceChildren();
+      document.querySelector('[aria-label="Send message"]').onclick=()=>{
+        window.recordTest(document.querySelector('textarea').value);
+        document.querySelector('[aria-label="Stop"]').hidden=false;
+        setTimeout(()=>{const a=document.createElement('div');a.className='chat-markdown';a.textContent='READY';document.querySelector('main').append(a);document.querySelector('[aria-label="Stop"]').hidden=true},300)
+      };
+    </script>` }) : route.abort())
+  try {
+    const result = await runLiveFlow(context, "gemma")
+    assert.equal(result.stage, "runtime-two-turn-flow-completed")
+    assert.equal(result.firstExactExpected, true)
+    assert.equal(result.followUpExactExpected, true)
+    assert.equal(result.sameConversationId, true)
+    assert.equal(result.sameTab, true)
+    assert.equal(result.cachedWithoutDispatch, true)
+    assert.equal(result.dispatchCount, 2)
+    assert.equal(result.liveChatVerified, false)
+    assert.equal(submitted.length, 2)
+    assert.equal(submitted[0].includes(LIVE_FLOW_PROMPT), true)
+    assert.equal(submitted[1].includes(LIVE_FLOW_PROMPT), false)
+  } finally { await context.close() }
+})
