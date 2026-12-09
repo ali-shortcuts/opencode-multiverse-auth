@@ -33,8 +33,9 @@ export async function reviewPublicUI() {
   if (process.env.CI !== "true" || process.env.MULTIVERSE_PUBLIC_UI_REVIEW !== "yes") throw new Error("PUBLIC_UI_REVIEW_OPT_IN_REQUIRED")
   const report = { format: "multiverse-public-ui-review-v1", timestamp: new Date().toISOString(),
     scope: "clean anonymous public pages only; no login/click/typing/chat; not acceptance", sites: [] }
-  const browser = await chromium.launch({ headless: false, chromiumSandbox: true })
+  let browser
   try {
+    browser = await chromium.launch({ headless: false, chromiumSandbox: true })
     for (const site of SITES) {
       const row = { id: site.id, liveChatVerified: false }
       const context = await browser.newContext({ acceptDownloads: false })
@@ -68,8 +69,20 @@ export async function reviewPublicUI() {
       } finally { await context.close() }
       report.sites.push(row)
       console.log(`${site.id}: ${row.status}${row.error ? ` (${row.error})` : ""}; liveChatVerified=false`)
+      // Duplicate a bounded clean-public-page summary in check annotations so
+      // evidence remains accessible when artifact-storage hosts are unavailable.
+      const notice = { ...row, controls: row.controls?.slice(0, 90), currentMappedCatalogue: row.currentMappedCatalogue?.slice(0, 20) }
+      while (Buffer.byteLength(JSON.stringify(notice)) > 40000 && notice.controls?.length) notice.controls.pop()
+      notice.noticeTruncated = (notice.controls?.length ?? 0) < (row.controls?.length ?? 0)
+      const message = JSON.stringify(notice).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A")
+      console.log(`::notice title=Public UI ${site.id} (not acceptance)::${message}`)
     }
-  } finally { await browser.close() }
+  } catch (error) {
+    const message = String(error.message)
+    report.startupStatus = /sandbox/i.test(message) ? "BROWSER_SANDBOX_UNAVAILABLE" : /XServer|DISPLAY|X server/i.test(message) ? "BROWSER_DISPLAY_UNAVAILABLE" : /Executable doesn't exist/i.test(message) ? "BROWSER_EXECUTABLE_MISSING" : "BROWSER_REVIEW_STARTUP_FAILED"
+    console.log(`::notice title=Public UI startup::${report.startupStatus}`)
+    process.exitCode = 1
+  } finally { await browser?.close() }
   const directory = resolve("test-results/public-ui")
   await mkdir(directory, { recursive: true })
   await writeFile(resolve(directory, "report.json"), JSON.stringify(report, null, 2) + "\n")
