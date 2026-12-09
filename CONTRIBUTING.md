@@ -74,5 +74,24 @@ npx opencode-multiverse-auth doctor   # the pre-flight check
 Publish a GitHub release with a `vX.Y.Z` tag pointing to the verified
 commit on `main`. The release workflow checks that the tag matches
 `package.json`, tests and packs the package, attaches the tarball and
-SBOM, then publishes the tested tarball to npm with provenance if npm
-authentication is configured. Maintainers only.
+SBOM, then optionally publishes the tested tarball to npm with provenance.
+Maintainers only.
+
+Set the GitHub Actions repository variable `NPM_PUBLISH_MODE` to one of:
+
+- `auto` (default): use the `NPM_TOKEN` repository secret when configured,
+  otherwise skip npm and use the GitHub release asset.
+- `trusted`: use npm trusted publishing for an existing npm package. Set
+  the package's trusted publisher to this GitHub repository and workflow
+  `release.yml`. A package that does not exist yet needs an authorized first
+  publish before this setting can be configured on npm.
+- `token`: require `NPM_TOKEN`, with publish permission for the package.
+- `off`: publish only to GitHub.
+
+Check the workflow summary and the npm registry before telling users to
+update by npm package name. A successful GitHub release alone does not
+mean that npm has the package.
+
+Prereleases are published under npm's `next` dist-tag. An RC fails if npm
+publication is not configured. A release is only reported as npm-verified
+when `npm view` returns the exact version.

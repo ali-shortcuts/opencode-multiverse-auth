@@ -1,2 +1,4 @@
 node_modules/
 *.tgz
+
+/src/core/version.generated.mjs

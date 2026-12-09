@@ -261,12 +261,12 @@ describe("tools: text convention", () => {
     expect(preamble).toBe("Let me check.")
   })
 
-  test("a bare need_tool object without a fence is accepted", () => {
+  test("a bare need_tool object without a fence is ignored", () => {
     const { calls } = parseToolCalls(
       '{"status":"need_tool","calls":[{"name":"get_weather","arguments":{"city":"Oslo"}}]}',
       tools
     )
-    expect(calls).toHaveLength(1)
+    expect(calls).toHaveLength(0)
   })
 
   test("toolCallPayload produces OpenAI tool_calls", () => {

@@ -2,10 +2,9 @@
 // examples/smoke.mjs
 //
 // The smallest thing that proves the package works, with no account and no
-// network: load both plugins the way OpenCode 1.x does, run their config
+// network: load the plugins the way OpenCode 1.x does, run their config
 // hook, and print the provider, models, sign-in methods and actions each one
-// registers. If your install is broken this fails loudly; if it prints two
-// blocks, the package is wired up correctly.
+// registers. If your install is broken this fails loudly; if it prints a block for each provider, the package is wired up correctly.
 //
 //   node examples/smoke.mjs      (or: bun examples/smoke.mjs)
 

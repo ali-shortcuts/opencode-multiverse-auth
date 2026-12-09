@@ -182,3 +182,83 @@ test("Infinall does not list bundled models instead of an explicitly all-locked 
     globalThis.fetch = original
   }
 })
+
+for (const lane of cases) {
+  test(`${lane.name} health distinguishes live catalogue, cached outage, and browser readiness without submitting chat`, async () => {
+    const original = globalThis.fetch
+    const requests = []
+    let denied = false
+    globalThis.fetch = async (input, init) => {
+      const path = new URL(String(input)).pathname
+      requests.push({ path, method: init?.method })
+      if (path.endsWith("/auth/refresh")) return Response.json({ data: { accessToken: "fixture-access" } })
+      expect(path).toBe(lane.endpoint)
+      return denied
+        ? new Response("private fixture response body", { status: 401 })
+        : Response.json(lane.payload(lane.next))
+    }
+    try {
+      const hooks = await lane.plugin({}, { apiBase: lane.baseURL, modelsTtlMs: 0, vault: false })
+      expect(hooks.auth.actions.some(({ id }) => id === "provider-health")).toBe(true)
+      const offline = await hooks.auth.action("provider-health")
+      expect(offline).toMatchObject({ ok: false, auth: "not-signed-in", catalogue: "not-checked" })
+      expect(offline.build.version).toMatch(/^\d+\.\d+\.\d+$/)
+      expect(requests).toHaveLength(0)
+      const health = () => hooks.auth.action("provider-health", async () => lane.auth)
+      const live = await health()
+      expect(live).toMatchObject({
+        ok: lane.name !== "Arena", catalogue: "available", modelCount: 1,
+        chat: lane.name === "Arena" ? "browser-verification-required" : "not-checked"
+      })
+      denied = true
+      const stale = await health()
+      expect(stale).toMatchObject({ ok: false, auth: "session-unavailable", catalogue: "cached", modelCount: 1, failure: "unauthorized" })
+      expect(JSON.stringify(stale)).not.toContain("private fixture response body")
+      expect(JSON.stringify(stale)).not.toContain(lane.auth.key)
+      const count = requests.length
+      await health()
+      expect(requests).toHaveLength(count)
+      expect(requests.filter(({ path }) => path === lane.endpoint)).toEqual([
+        { path: lane.endpoint, method: "GET" }, { path: lane.endpoint, method: "GET" }
+      ])
+    } finally {
+      globalThis.fetch = original
+    }
+  })
+}
+
+test("Arena recommends only direct models, reports verification separately and isolates timing by account", async () => {
+  const lane = cases[0]
+  const original = globalThis.fetch
+  let posts = 0
+  globalThis.fetch = async (input) => {
+    const path = new URL(String(input)).pathname
+    if (path === lane.endpoint) return Response.json(lane.payload(lane.next))
+    if (path.endsWith("/create-evaluation")) {
+      posts += 1
+      return new Response('a0:"reply"\nad:{"finishReason":"stop"}\n')
+    }
+    throw new Error(`unexpected fixture route: ${path}`)
+  }
+  try {
+    const hooks = await lane.plugin({}, { apiBase: lane.baseURL, modelTiming: true, allowMissingRecaptcha: true, vault: false })
+    const recommend = (auth, profile) => hooks.auth.action("recommend-models", async () => auth, { profile })
+    expect(await recommend(lane.auth, "coding")).toMatchObject({ ok: false, eligibleCount: 0, excluded: { tools: 1 } })
+    expect(await recommend(lane.auth, "fast")).toMatchObject({ ok: true, chat: "browser-verification-required", ranking: "catalogue-order" })
+    expect(posts).toBe(0)
+    const loaded = await hooks.auth.loader(async () => lane.auth)
+    for (let i = 0; i < 3; i++) {
+      const response = await loaded.fetch(`${lane.baseURL}/chat/completions`, {
+        method: "POST", body: JSON.stringify({ model: lane.next, stream: true, messages: [{ role: "user", content: "private prompt" }] })
+      })
+      await response.text()
+    }
+    const report = await recommend(lane.auth, "fast")
+    expect(report).toMatchObject({ ranking: "observed-response-ready", models: [{ id: lane.next }] })
+    expect(JSON.stringify(report)).not.toContain("private prompt")
+    expect((await recommend(lane.newAuth, "fast")).ranking).toBe("catalogue-order")
+    expect(posts).toBe(3)
+  } finally {
+    globalThis.fetch = original
+  }
+})

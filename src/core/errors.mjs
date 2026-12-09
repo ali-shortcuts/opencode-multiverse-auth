@@ -153,3 +153,24 @@ export function isAbsent(status) {
 export function isAuthFailure(status) {
   return status === 401 || status === 403
 }
+
+// Stable bridge failures. The guidance is safe to surface without including
+// raw upstream response bodies or credentials.
+export const PROTOCOL_ERROR_GUIDANCE = Object.freeze({
+  AUTH_EXPIRED: "Check the account session or sign in again before trying another request.",
+  AUTH_ROTATED: "Sign in again and replace the saved refresh credential.",
+  CAPTCHA_REQUIRED: "Verify in the official Arena browser or use the separate Arena API provider.",
+  CLOUDFLARE_CHALLENGE: "Complete verification on the official website; do not replay the protected request.",
+  QUOTA_EXHAUSTED: "Wait for the limit to reset or check available credit.",
+  PROTOCOL_DRIFT: "Check the protocol notes and report the named field without including raw responses.",
+  UPSTREAM_BUSY: "Wait before trying another request; honor Retry-After if present.",
+  STREAM_TRUNCATED: "The reply is incomplete; check the original tool outcome before attempting the turn again.",
+  CONTEXT_BUDGET_EXCEEDED: "Shorten the protected recent content or raise the configured input budget."
+})
+
+/** @param {number} status @returns {keyof typeof PROTOCOL_ERROR_GUIDANCE | undefined} */
+export function failureCodeForStatus(status) {
+  if (status === 401 || status === 403) return "AUTH_EXPIRED"
+  if (status === 402 || status === 429) return "QUOTA_EXHAUSTED"
+  if (status >= 500) return "UPSTREAM_BUSY"
+}

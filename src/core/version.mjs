@@ -30,10 +30,17 @@ export function buildInfo() {
 
   let version = "unknown"
   try {
-    const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"))
-    version = String(pkg.version || "unknown")
-  } catch {
-    // A packaged or bundled build may not ship package.json next to us.
+    // Read the generated literal without importing an optional module or
+    // introducing top-level await in the host-facing ESM entry point.
+    const source = readFileSync(new URL("./version.generated.mjs", import.meta.url), "utf8")
+    const match = /^export default "([0-9A-Za-z.+-]+)"\s*$/.exec(source)
+    if (match) version = match[1]
+  } catch {}
+  if (version === "unknown") {
+    try {
+      const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"))
+      version = String(pkg.version || "unknown")
+    } catch {}
   }
 
   // Bun is not a standard global; read it through a cast so the checker

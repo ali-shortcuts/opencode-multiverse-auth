@@ -25,14 +25,14 @@ opencode-multiverse-auth ── translate · session lifecycle · tool bridge
    Vercel AI data stream (a0 / ag / ad) → OpenAI chunks
 ```
 
-Both lanes speak the **same protocol the web app itself uses** — the plugin
-sits where the browser would sit, with your own logged-in session, and does
-one thing well: translate that dialect into OpenAI Chat Completions without
-buffering the reply.
+The two web bridges above translate the web apps’ protocols. For Arena
+coding in Magpie, prefer the separate **Arena API (official)** provider;
+it speaks OpenAI Chat Completions directly and does not use a website
+session or reCAPTCHA.
 
 > **Disclaimer** — an engineering research plugin for personal use and
-> protocol interoperability with accounts you own. Neither lane is a
-> published API; they can change at any time. Not affiliated with or
+> protocol interoperability with accounts you own. The two web protocols
+> are not published APIs and can change at any time. Not affiliated with or
 > endorsed by Infinall or Arena/LMArena. Make sure your use complies with
 > the terms that apply to your account.
 
@@ -48,8 +48,15 @@ buffering the reply.
 ### 2. Install the plugin
 
 ```bash
-magpie plugin add opencode-multiverse-auth   # npm, a local directory, or a git URL
+magpie plugin add opencode-multiverse-auth   # when the version is on npm
 ```
+
+If the version is not on npm, download its `opencode-multiverse-auth-*.tgz`
+from [GitHub Releases](https://github.com/ali-shortcuts/opencode-multiverse-auth/releases),
+extract it, and run `magpie plugin add /absolute/path/to/package` (the
+folder containing `package.json`). In hosts that surface provider actions,
+run **Check provider health and installed version** (`provider-health`)
+after reloading to see which build is actually running.
 
 To check the install before signing in, `examples/smoke.mjs` loads both
 plugins with no account and no network and prints the provider, models,
@@ -64,9 +71,9 @@ The package carries two faces, the same split the reference plugin
 
 | File | Loaded by | Exports |
 | --- | --- | --- |
-| `opencode.mjs` | OpenCode 1.x and magpie (`main`) | `InfinallAuthPlugin`, `ArenaAuthPlugin` only |
+| `opencode.mjs` | OpenCode 1.x and magpie (`main`) | `InfinallAuthPlugin`, `ArenaAuthPlugin`, `ArenaApiPlugin` only |
 | `opencode2.mjs` | OpenCode 2.x (`exports["."]`) | default `{ id, setup }` |
-| `index.mjs` | tests and tooling | the two plugins plus `_internal` |
+| `index.mjs` | tests and tooling | the three plugins plus `_internal` |
 
 OpenCode 1.x refuses a package whose exports include anything but plugins,
 so `_internal` never appears on `opencode.mjs`. OpenCode 2.x looks only for a
@@ -79,7 +86,55 @@ check-in, tools, events, provider actions, and the `chat.headers` /
 `chat.params` hooks — stay on 1.x, because 2.x's SDK hook has no session to
 carry them.
 
+### Host compatibility
+
+| Feature | Magpie / OpenCode 1.x | OpenCode 2.x |
+| --- | --- | --- |
+| API key and supported browser sign-in; model catalogue; chat streaming | Yes | Yes |
+| Native Arena API tools and Infinall's validated tool response over Chat Completions | Yes | Yes, when the SDK request includes tools |
+| `chat.headers` session and agent hints | Host-dependent | Not exposed by the SDK hook; explicit client headers or transcript fallback |
+| Provider actions, context usage meter, check-in, and Magpie events | Hosts that expose those hooks | No supported hook; not emulated |
+
+### Protocol reference dates
+
+| Surface | Documented reference date | Evidence |
+| --- | --- | --- |
+| Infinall web | 2026-12-08 | Protocol notes and local fixtures; not a new authenticated live verification |
+| Arena Direct Chat web | 2026-12-05 | Protocol notes and local fixtures; prefer the official API for Magpie |
+
+Scheduled CI emits a review reminder after 14 days. The numbers are
+reference dates, not proof that a provider remains compatible today.
+
 ## Sign-in
+
+### Arena API (official) — recommended for Magpie
+
+1. Create a key privately on the [Arena platform Keys page](https://platform.arena.ai/dashboard/keys).
+2. Select **Arena API (official)** (`arena-api`) in Magpie and use its API
+   key sign-in field. Do not paste your website password, browser cookie,
+   or the API key into a chat. The existing **Arena** (`arena`) entry is
+   the legacy web bridge and is not interchangeable with this provider.
+3. Use `provider-health` to check model access without running a paid chat.
+   Select `coding-router-preview` (Arena Coding Router) if the workspace
+   lists it, or choose another model ID from the authenticated API list.
+   Only then run a short prompt if you want to test end to end.
+
+This route uses [Arena's documented API](https://platform.arena.ai/docs/api).
+Your workspace must allow this API client and the selected model; responses
+can consume credits. It does not run Arena's website Agent Mode. See the
+[mode map and error guide](PROTOCOL-ARENA.md#arena-surface-map).
+
+### Duck.ai — browser only, no sign-in
+
+Use the **Open Duck.ai in browser (no sign-in)** provider action
+(`duckai-browser`) or open [duck.ai](https://duck.ai/) directly. The action
+opens a fixed URL and sends no prompts, project data or credentials. It
+does not require an Infinall or Arena sign-in. Duck.ai's free web chat is
+account-free, but its [terms](https://duckduckgo.com/duckai/privacy-terms)
+disallow automated querying. There are no Duck.ai entries in the model
+picker or chat API, and the plugin does not call Duck.ai in the background.
+
+### Web bridge sign-in
 
 Two modes, one flow. When you click **Sign in**, the plugin offers both;
 **browser sign-in is the default**, manual paste is the fallback.
@@ -179,6 +234,12 @@ chat verification token, but `Test models` submits chats and can require a
 fresh token for each request. The bridge cannot solve reCAPTCHA or turn a
 successful sign-in into chat verification.
 
+Both providers also expose **Check provider health and installed version**
+(`provider-health`). It reports the version and runtime, whether a
+credential is configured, and whether the model list is current, cached,
+or unavailable. It does not send a chat, test a model, or consume an Arena
+token. An available catalogue does not prove that chat will work.
+
 Use **Check Arena readiness without sending a chat**
 (`arena-chat-readiness`) before `Test models`. It refreshes the catalogue
 and reports browser verification separately, without consuming a token or
@@ -200,8 +261,9 @@ returns `428` when it has no fresh token, without running the model.
   `a0`/`ag` frames re-emit as OpenAI `content` / `reasoning_content` chunks
   the moment they arrive; the turn ends on the site's own finish rule.
 - **Infinall keeps one sidebar chat per session.** Different host session
-  IDs get different chats, even on the same Infinall account. A session
-  keeps its chat across model switches, history compaction, retries, and
+  IDs get different chats, even on the same Infinall account. If the host
+  supplies an agent name, chats are scoped to the session and agent pair.
+  The pair keeps its chat across model switches, history compaction, retries, and
   restarts when the host provides the same ID. OpenCode 1.x / Magpie pass
   it via the chat header hook; bridge clients can explicitly send
   `X-Multiverse-Conversation-Id` (or forward `X-OpenCode-Session`). Without
@@ -209,6 +271,12 @@ returns `428` when it has no fresh token, without running the model.
   of its recent transcript. It opens a separate chat when unsure rather
   than combining agents. OpenCode 2.x's SDK hook does not expose a session
   ID, so requests without either header use this fallback.
+- **Infinall protects retried tool turns when the client opts in.** A
+  client can reuse `X-Multiverse-Tool-Turn-Key` on retries of the same
+  tool-enabled turn. The bridge rejects duplicate submissions in the same
+  session while the original is running or after it issues tool calls. It
+  does not replay the tool response. This is local, time-limited protection,
+  not an exactly-once execution guarantee in Magpie.
 - **Arena keeps history server-side** — conversations are reused when the
   incoming messages are a strict append of what was already sent
   (hash-chain match, longest prefix wins); otherwise a fresh conversation
@@ -250,6 +318,29 @@ models. A missing section yields no matches, not a guessed list. Models
 exclusive to a native mode are listed in the report but must be used on
 Arena's website: the bridge only implements Direct Chat, not Arena’s
 native coding or agent protocol.
+
+### Model recommendations
+
+The `recommend-models` action ranks up to five eligible models from the
+current account catalogue. It does not send test prompts, switch models,
+or fall back to a different provider. If the live catalogue is unavailable,
+it does not recommend from the bundled or stale list.
+
+Hosts that accept an action payload can pass `{"profile":"coding"}`,
+`{"profile":"long-context","minContext":64000}`, or `{"profile":"fast"}`.
+Without a payload, the `general` profile preserves catalogue order.
+`coding` requires bridge tool support; `tools: true` adds that requirement
+in any profile. `minContext` uses the limit declared by the adapter (which
+may be a default), not a measured upstream limit. Arena's Direct Chat
+bridge does not support tool calls and does not qualify for `coding`.
+
+Set `modelTiming: true` to let the `fast` profile use the time until a
+successful plain streaming response becomes available. It needs at least
+three recent observations per model, weights newer samples more heavily,
+and keeps timing aggregates in memory per account only. It does not record
+prompts, outputs, or tool arguments. This measures response setup time,
+not time to first token, successful stream completion, or model quality.
+Without fresh samples, the action explicitly reports catalogue order.
 
 A model appearing in the catalogue does not guarantee that the site lets
 this account run it. Locked/hidden models, quota and sign-in challenges
@@ -345,7 +436,7 @@ restart than keep a second copy of it on disk.
 
 ```bash
 bun install        # dev only; the plugin has no runtime dependencies
-bun test           # 637 tests across 47 files
+bun test           # 661 tests across 51 files
 ```
 
 ### Trying it without an account

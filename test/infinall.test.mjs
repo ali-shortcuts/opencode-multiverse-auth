@@ -183,7 +183,7 @@ describe("infinall provider", () => {
     }
   })
 
-  test("401 forces a second refresh and retries the chat once", async () => {
+  test("401 does not replay chat; the next caller request refreshes the session", async () => {
     let refreshCount = 0
     let chatCount = 0
     const original = globalThis.fetch
@@ -224,7 +224,7 @@ describe("infinall provider", () => {
       const hooks = await InfinallAuthPlugin({}, { apiBase: BASE })
       const loaded = await hooks.auth.loader(async () => ({ type: "api", key: "rt_retry_123456" }))
 
-      const res = await loaded.fetch(`${BASE}/chat/completions`, {
+      const send = () => loaded.fetch(`${BASE}/chat/completions`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -233,7 +233,13 @@ describe("infinall provider", () => {
         })
       })
 
-      expect(res.status).toBe(200)
+      const res = await send()
+      expect(res.status).toBe(401)
+      expect((await res.json()).error.code).toBe("AUTH_EXPIRED")
+      expect(chatCount).toBe(1)
+      const next = await send()
+      expect(next.status).toBe(200)
+      await next.text()
       expect(refreshCount).toBe(2)
       expect(chatCount).toBe(2)
     } finally {

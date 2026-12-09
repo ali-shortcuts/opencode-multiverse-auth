@@ -34,6 +34,7 @@ import { classify, asRateLimit } from "../core/quota.mjs"
 import { recordContext, contextUsage } from "../core/usage.mjs"
 import { randomId } from "../core/uuid7.mjs"
 import { fetchWithRedirects } from "../core/http.mjs"
+import { PROTOCOL_ERROR_GUIDANCE, failureCodeForStatus } from "../core/errors.mjs"
 import { isLoginOrChallengePage } from "../auth/validate.mjs"
 import { browserAuthorize, handleAuthAction } from "../auth/host.mjs"
 
@@ -90,11 +91,12 @@ function historyToolName(name) {
   return typeof name === "string" && /^[a-zA-Z0-9_.:-]{1,128}$/.test(name) ? name : ""
 }
 
-export function splitMessages(messages, toolPrompt = "") {
+export function splitMessages(messages, toolPrompt = "", historyBytes = Infinity) {
   const systemParts = []
   if (toolPrompt) systemParts.push(toolPrompt)
   const toolNames = new Map()
   const convo = []
+  const userStarts = []
 
   for (const raw of Array.isArray(messages) ? messages : []) {
     const role = String(raw?.role || "").toLowerCase()
@@ -138,6 +140,7 @@ export function splitMessages(messages, toolPrompt = "") {
     }
 
     if (role === "user" && text) {
+      userStarts.push(convo.length)
       convo.push({ role: "user", content: text })
     }
   }
@@ -146,7 +149,18 @@ export function splitMessages(messages, toolPrompt = "") {
   if (lastUser < 0) return null
 
   const message = convo[lastUser].content
-  const history = [...convo.slice(0, lastUser), ...convo.slice(lastUser + 1)]
+  let history = [...convo.slice(0, lastUser), ...convo.slice(lastUser + 1)]
+  const userSeq = history.filter((m) => m.role === "user").length
+  const bytes = (value) => Buffer.byteLength(value, "utf8")
+  if (Number.isFinite(historyBytes) && bytes(JSON.stringify(history)) + bytes(message) + bytes(systemParts.join("\n\n")) > historyBytes) {
+    // Keep recent user turns with their assistant/tool results. Older turns
+    // are summarized locally as an omission count, not sent to another model.
+    const keep = userStarts.at(-4) ?? 0
+    if (keep > 0) {
+      history = [{ role: "user", content: `[Earlier conversation: ${keep} historical messages omitted to fit the input budget.]` },
+        ...convo.slice(keep, lastUser), ...convo.slice(lastUser + 1)]
+    }
+  }
 
   // The conversation label the web client shows comes from the first user
   // turn, not the latest one.
@@ -165,7 +179,7 @@ export function splitMessages(messages, toolPrompt = "") {
       return {
         message: `${preamble}\n\n${message}`,
         history,
-        userSeq: history.filter((m) => m.role === "user").length,
+        userSeq,
         title
       }
     }
@@ -174,7 +188,7 @@ export function splitMessages(messages, toolPrompt = "") {
   return {
     message,
     history,
-    userSeq: history.filter((m) => m.role === "user").length,
+    userSeq,
     title
   }
 }
@@ -247,6 +261,57 @@ export function isInfinallAbort(error, signal) {
 /** Short, content-free label for a conversation id in log lines. */
 export function shortConversationId(id) {
   return String(id || "").slice(-8) || "?"
+}
+
+// A reconnect asks for the same run from the beginning. The upstream has
+// no documented byte cursor; discard only an exact replay of prior frames.
+async function* runLines(initial, options, reopen) {
+  let stream = initial
+  let digest = createHash("sha256")
+  let seen = 0
+  for (let attempt = 0; ; attempt++) {
+    const checkpoint = digest.copy().digest("hex")
+    const previous = seen
+    let replayed = 0
+    const replay = createHash("sha256")
+    try {
+      for await (const line of sseLines(stream, options)) {
+        if (!/^data:/.test(line)) continue
+        const frame = JSON.stringify(line)
+        if (attempt > 0 && replayed < previous) {
+          replay.update(frame)
+          if (++replayed === previous && replay.digest("hex") !== checkpoint) {
+            throw Object.assign(new Error("Infinall run replay did not match the received frames"), { code: "STREAM_TRUNCATED" })
+          }
+          continue
+        }
+        seen++
+        digest.update(frame)
+        yield line
+      }
+      return
+    } catch (error) {
+      if (!reopen || !seen || attempt >= 3 || options.signal?.aborted || !(error instanceof TypeError) ||
+        (attempt > 0 && replayed < previous)) {
+        if (error instanceof TypeError && !options.signal?.aborted) {
+          throw Object.assign(new Error("Infinall event connection failed"), { code: "STREAM_TRUNCATED" })
+        }
+        throw error
+      }
+    } finally {
+      void stream?.cancel().catch(() => {})
+    }
+    // No retry for HTTP refusals, including 429 and 5xx.
+    const response = await reopen().catch((error) => {
+      if (options.signal?.aborted) throw error
+      throw Object.assign(new Error("Infinall event reconnect failed"), { code: "STREAM_TRUNCATED" })
+    })
+    if (!response.ok || !response.body) {
+      void response.body?.cancel().catch(() => {})
+      throw Object.assign(new Error("Infinall could not reopen the existing event stream"), { code: "STREAM_TRUNCATED", upstream: response })
+    }
+    stream = response.body
+  }
 }
 
 /** Turn a local session key into an opaque, account-scoped wire UUID. */
@@ -346,6 +411,7 @@ export function infinallConversationSnapshot(record) {
 
 export const infinallAdapter = {
   conversationSessions: true,
+  toolTurnReplayGuard: true,
   id: "infinall",
   label: "Infinall",
   sdk: "@ai-sdk/openai-compatible",
@@ -353,6 +419,7 @@ export const infinallAdapter = {
   // Bridge lane: the loader returns a translating fetch and chat requests
   // never leave this process in OpenAI shape.
   bridge: true,
+  webSession: true,
   allowMultiAccount: true,
   minTokenLength: 8,
 
@@ -772,20 +839,16 @@ export const infinallAdapter = {
       })
 
       if (!response.ok) {
-        const body = (await response.text().catch(() => "")).slice(0, 300)
-        const error = new Error(
-          `Infinall token refresh failed (HTTP ${response.status}): ${body || "no body"}. ` +
-            `The refresh_token may have been rotated or expired — sign in to ` +
-            `app.infinall.ai again and paste the new cookie.`
-        )
-        error.status = response.status === 401 || response.status === 403 ? 401 : 502
-        throw error
+        void response.body?.cancel().catch(() => {})
+        const status = response.status >= 400 ? response.status : 502
+        const code = status === 401 || status === 403 ? "AUTH_ROTATED" : failureCodeForStatus(status)
+        throw Object.assign(new Error(`Infinall token refresh failed (HTTP ${status}). ${PROTOCOL_ERROR_GUIDANCE[code] || "Check the account settings."}`), { status, code, upstream: response })
       }
 
       const payload = parseJsonSafe(await response.text().catch(() => ""))
       const accessToken = payload?.data?.accessToken
-      if (!accessToken) {
-        throw new Error("Infinall token refresh returned no accessToken.")
+      if (typeof accessToken !== "string" || !accessToken.trim()) {
+        throw Object.assign(new Error("Infinall token refresh: expected data.accessToken (string); see PROTOCOL-INFINALL.md §2."), { code: "PROTOCOL_DRIFT" })
       }
 
       const rotated = (response.headers.get("set-cookie") || "")
@@ -799,8 +862,8 @@ export const infinallAdapter = {
         state.set("refreshToken", rotated)
         // Persist against the *original* credential: it is what auth.json
         // holds, so the rotated value can be found again after a restart.
-        account.vault?.set(credential.value, rotated)
-        account.onRotate?.(rotated)
+        try { account.vault?.set(credential.value, rotated) } catch {}
+        try { account.onRotate?.(rotated) } catch {}
       }
 
       const expSeconds = jwtExp(accessToken) || Math.floor(Date.now() / 1000) + 900
@@ -851,7 +914,9 @@ export const infinallAdapter = {
     } catch (error) {
       const { status, body: payload } = sseErrorResponse(
         error.status || 502,
-        error.message
+        error.message,
+        error.upstream,
+        error.code
       )
       return new Response(payload, {
         status,
@@ -890,6 +955,9 @@ export const infinallAdapter = {
     const progress = {
       conversationId,
       onChunk: () => { turn.lastChunkAt = Date.now() },
+      onContext: (used) => {
+        if (ownsTurn() && Number.isFinite(used) && used > 0) record.contextUsed = used
+      },
       onStuck: (reason) => endTurn("stuck", reason),
       onDone: (outcome) => {
         if (turnDone) return
@@ -911,19 +979,18 @@ export const infinallAdapter = {
           })()
         : "UTC")
 
-    const sendChat = async (token, repairToolFormat) => {
-      // Repair instructions are fixed plugin text. Never feed the malformed
-      // model response back into the prompt as instructions.
-      const request = repairToolFormat
-        ? splitMessages(body?.messages, [toolPrompt, repairInstruction].filter(Boolean).join("\n\n"))
-        : split
+    const configuredBytes = Number.isSafeInteger(opts.historyBudgetBytes) && opts.historyBudgetBytes >= 8192
+      ? Math.min(opts.historyBudgetBytes, 4 * 1024 * 1024) : 1024 * 1024
+    const contextLimit = model?.limit?.context || this.modelDefaults.limit.context
+    const historyBytes = record.contextUsed > contextLimit * 0.8 ? Math.min(configuredBytes, Math.max(8192, contextLimit * 2)) : configuredBytes
+    const sendChat = async (token, request, history) => {
       // ctx.fetch carries the caller's abort signal.
       const form = new FormData()
       form.append("message", request.message)
       // Never allocate a different conversation in chat or on retry.
       form.append("conversation_id", conversationId)
       form.append("model", modelId)
-      form.append("history", JSON.stringify(request.history))
+      form.append("history", history)
       form.append("doc_ids", "[]")
       form.append("user_seq", String(split.userSeq))
       form.append("brand_id", "")
@@ -942,56 +1009,41 @@ export const infinallAdapter = {
       })
     }
 
-    // One attempt: chat POST (with the auth retry that already existed),
-    // run_id, events GET, and the turn itself. Returns { response,
-    // turnRan }: turnRan is false when the turn never started (HTTP
-    // failure), so the caller knows to revert the record to idle instead
-    // of leaving it "answering". Throws InfinallNoAnswerError only when
-    // the turn produced no usable answer before the response was
-    // committed — that is the one case the caller retries.
-    const attempt = async (repairToolFormat) => {
-      let response = await sendChat(access, repairToolFormat)
-      if (response.status === 401 || response.status === 403) {
-        await response.body?.cancel().catch(() => {})
-        access = await this.accessToken(account, { force: true })
-        response = await sendChat(access, repairToolFormat)
-      }
+    const upstreamFailure = (response, phase) => {
+      void response.body?.cancel().catch(() => {})
+      const status = response.status >= 400 ? response.status : 502
+      const code = failureCodeForStatus(status)
+      const { body: payload, headers: errorHeaders } = sseErrorResponse(status,
+        `Infinall ${phase} failed (HTTP ${status}). ${PROTOCOL_ERROR_GUIDANCE[code] || "Check the request."}`, response, code)
+      return { response: new Response(payload, { status, headers: errorHeaders }), turnRan: false }
+    }
 
-      if (!response.ok) {
-        const detail = (await response.text().catch(() => "")).slice(0, 300)
-        const { status, body: payload, headers: errorHeaders } = sseErrorResponse(
-          response.status === 429 ? 429 : 502,
-          `Infinall chat failed (HTTP ${response.status}): ${detail || "no body"}`,
-          response
-        )
-        return { response: new Response(payload, { status, headers: errorHeaders }), turnRan: false }
+    const attempt = async (repairToolFormat) => {
+      // Do not send recent text partially. If the protected portion alone
+      // exceeds the budget, let the caller split that message explicitly.
+      const prompt = repairToolFormat ? [toolPrompt, repairInstruction].filter(Boolean).join("\n\n") : toolPrompt
+      const request = splitMessages(body?.messages, prompt, historyBytes)
+      const history = JSON.stringify(request.history)
+      if (Buffer.byteLength(history) + Buffer.byteLength(request.message) > historyBytes) {
+        const { status, body: payload, headers } = sseErrorResponse(413,
+          "The system prompt and protected recent turns exceed the Infinall input budget. Shorten the recent content or raise historyBudgetBytes.", null, "CONTEXT_BUDGET_EXCEEDED")
+        return { response: new Response(payload, { status, headers }), turnRan: false }
       }
+      const response = await sendChat(access, request, history)
+      if (response.status === 401 && account.state.get("access")?.token === access) account.state.delete("access")
+      // Never replay a rejected POST. The next user request can exchange
+      // the refresh credential, without silently re-submitting this turn.
+      if (!response.ok) return upstreamFailure(response, "chat")
 
       const start = parseJsonSafe(await response.text().catch(() => ""))
-      const runId = String(start?.run_id || "")
-      if (!runId) {
-        // A 200 with no run means the run never started: no answer.
-        if (progress) {
-          throw new InfinallNoAnswerError(
-            "no-run-id",
-            "Infinall chat answered without a run_id.",
-            progress.conversationId
-          )
-        }
-        const { status, body: payload } = sseErrorResponse(
-          502,
-          "Infinall chat answered without a run_id."
-        )
-        return {
-          response: new Response(payload, {
-            status,
-            headers: { "content-type": "application/json" }
-          }),
-          turnRan: false
-        }
+      const runId = start?.run_id
+      if (typeof runId !== "string" || !runId.trim()) {
+        const { status, body: payload, headers } = sseErrorResponse(502,
+          "Infinall chat: expected run_id (string); see PROTOCOL-INFINALL.md §3.", null, "PROTOCOL_DRIFT")
+        return { response: new Response(payload, { status, headers }), turnRan: false }
       }
 
-      const events = await (ctx.fetch || account.raw)(
+      const openEvents = () => (ctx.fetch || account.raw)(
         `/chat/api/runs/${encodeURIComponent(runId)}/events?after=0`,
         {
           method: "GET",
@@ -1003,15 +1055,8 @@ export const infinallAdapter = {
         }
       )
 
-      if (!events.ok) {
-        const detail = (await events.text().catch(() => "")).slice(0, 300)
-        const { status, body: payload, headers: errorHeaders } = sseErrorResponse(
-          events.status === 429 ? 429 : 502,
-          `Infinall event stream failed (HTTP ${events.status}): ${detail || "no body"}`,
-          events
-        )
-        return { response: new Response(payload, { status, headers: errorHeaders }), turnRan: false }
-      }
+      const events = await openEvents()
+      if (!events.ok) return upstreamFailure(events, "event stream")
 
       const wantsTools = Array.isArray(body?.tools) && body.tools.length > 0
       const turnResponse = wantsTools
@@ -1020,12 +1065,15 @@ export const infinallAdapter = {
             toolChoice: body.tool_choice,
             stream: body.stream === true,
             idleTimeoutMs,
-            progress
+            progress,
+            reopen: openEvents,
+            onToolCallsIssued: ctx.onToolCallsIssued
           })
         : await this.streamTurn(events.body, modelId, account, {
             signal: ctx.signal,
             idleTimeoutMs,
-            progress
+            progress,
+            reopen: openEvents
           })
       return { response: turnResponse, turnRan: true }
     }
@@ -1062,12 +1110,19 @@ export const infinallAdapter = {
             error.reason === "tool-format"
               ? "Infinall echoed tool history or returned an invalid tool response after one format retry. No tool call was sent. Retry in the same session or choose another model."
               : `Infinall chat produced no answer (${error.reason}) after one conversation refresh and retry. ` +
-                `The conversation was kept — no new chat was opened. Try the request again using the same conversation.`
+                `The conversation was kept — no new chat was opened. Try the request again using the same conversation.`,
+            null, "STREAM_TRUNCATED"
           )
           return new Response(payload, {
             status,
             headers: { "content-type": "application/json" }
           })
+        }
+        if (error?.code === "STREAM_TRUNCATED") {
+          endTurn("stuck", "stream-truncated")
+          if (error.upstream?.status >= 400) return upstreamFailure(error.upstream, "event stream reconnect").response
+          const { status, body: payload, headers } = sseErrorResponse(502, PROTOCOL_ERROR_GUIDANCE.STREAM_TRUNCATED, null, "STREAM_TRUNCATED")
+          return new Response(payload, { status, headers })
         }
         // Any other failure: the thread itself is fine, so revert it to
         // idle (the next request can reuse it) and propagate as today.
@@ -1083,17 +1138,21 @@ export const infinallAdapter = {
   // The whole turn is buffered here by design (a tool call is only valid
   // once the model has finished writing it), so the buffer is capped: a
   // runaway turn fails with a clear error instead of growing without bound.
-  async toolTurn(upstream, requestedModel, tools, accountRef = null, { signal, toolChoice, stream = false, idleTimeoutMs, progress } = {}) {
+  async toolTurn(upstream, requestedModel, tools, accountRef = null, { signal, toolChoice, stream = false, idleTimeoutMs, progress, reopen, onToolCallsIssued } = {}) {
     let text = ""
     let routed = requestedModel
     let failure = ""
     let failureKind = "" // "run" (upstream error event) | "overflow" (local 1 MiB bound)
+    let terminal = false
     const MAX_TOOL_TEXT_BYTES = 1024 * 1024
 
     try {
-      for await (const line of sseLines(upstream, { signal, idleTimeoutMs })) {
+      for await (const line of runLines(upstream, { signal, idleTimeoutMs }, reopen)) {
         const event = parseInfinallEvent(line.replace(/^data:\s?/, ""))
-        if (event.kind === "done") break
+        if (event.kind === "done") {
+          terminal = true
+          break
+        }
         if (event.kind === "text") {
           text += event.text
           progress?.onChunk?.()
@@ -1107,6 +1166,7 @@ export const infinallAdapter = {
           progress?.onChunk?.()
         } else if (event.kind === "context") {
           recordContext(accountRef, event.context)
+          progress?.onContext?.(event.context)
           progress?.onChunk?.()
         } else if (event.kind === "error") {
           failure = event.message
@@ -1149,6 +1209,12 @@ export const infinallAdapter = {
       })
     }
 
+    if (progress && !terminal && text.trim()) {
+      progress.onStuck?.("stream-truncated")
+      const { status, body, headers } = sseErrorResponse(502, PROTOCOL_ERROR_GUIDANCE.STREAM_TRUNCATED, null, "STREAM_TRUNCATED")
+      return new Response(body, { status, headers })
+    }
+
     // No text at all is no answer at all — not a tiny reply.
     if (progress && !text.trim()) {
       throw new InfinallNoAnswerError(
@@ -1159,7 +1225,7 @@ export const infinallAdapter = {
     }
 
     const { calls, preamble, error } = parseToolCalls(text, tools, { toolChoice })
-    if (!calls.length && (error === "tool-required" || isEchoedToolMarker(text))) {
+    if (!calls.length && (error === "tool-required" || error === "tool-format" || isEchoedToolMarker(text))) {
       throw new InfinallNoAnswerError("tool-format", "Infinall did not return a valid tool response.", progress?.conversationId)
     }
     const toolCalls = toolCallPayload(calls)
@@ -1178,9 +1244,11 @@ export const infinallAdapter = {
         frames.push(writer.chunk({ tool_calls: toolCalls.map((call, index) => ({ index, ...call })) }))
       }
       frames.push(writer.chunk({}, finish), writer.done())
-      return new Response(frames.join(""), {
+      const response = new Response(frames.join(""), {
         headers: { "content-type": "text/event-stream", "cache-control": "no-cache" }
       })
+      if (toolCalls.length) onToolCallsIssued?.()
+      return response
     }
 
     const id = `chatcmpl-${randomId().replace(/-/g, "").slice(0, 24)}`
@@ -1199,9 +1267,11 @@ export const infinallAdapter = {
         }
       ]
     }
-    return new Response(JSON.stringify(payload), {
+    const response = new Response(JSON.stringify(payload), {
       headers: { "content-type": "application/json" }
     })
+    if (toolCalls.length) onToolCallsIssued?.()
+    return response
   },
 
   // Streams the run's text events through as OpenAI chunks.
@@ -1211,7 +1281,7 @@ export const infinallAdapter = {
   // before any header is committed. A refusal then becomes a real 429 that
   // magpie can rest the account on; a genuine reply starts streaming at that
   // same moment, so a real answer is not buffered to the end.
-  async streamTurn(upstream, requestedModel, accountRef = null, { signal, idleTimeoutMs, progress } = {}) {
+  async streamTurn(upstream, requestedModel, accountRef = null, { signal, idleTimeoutMs, progress, reopen } = {}) {
     const writer = openAiSseWriter()
     writer.setModel(requestedModel)
     let routed = requestedModel
@@ -1221,7 +1291,9 @@ export const infinallAdapter = {
     let verdict = null // "prose" | "quota"
     let failure = ""
     let upstreamDone = false
-    const iterator = sseLines(upstream, { signal, idleTimeoutMs })[Symbol.asyncIterator]()
+    let terminal = false
+    let unrecognizedFrame = false
+    const iterator = runLines(upstream, { signal, idleTimeoutMs }, reopen)[Symbol.asyncIterator]()
 
     const readOne = async () => {
       const step = await iterator.next()
@@ -1232,7 +1304,11 @@ export const infinallAdapter = {
       // Any event proves the stream is alive: the stuck detector watches
       // this clock (see noteInfinallChunk).
       progress?.onChunk?.()
-      return parseInfinallEvent(String(step.value).replace(/^data:\s?/, ""))
+      const line = String(step.value)
+      const event = parseInfinallEvent(line.replace(/^data:\s?/, ""))
+      if (event.kind === "done") terminal = true
+      if (event.kind === "ignore" && /^data:\s*\S/.test(line)) unrecognizedFrame = true
+      return event
     }
 
     // Close the upstream iterator before throwing out of phase 1: leaving
@@ -1277,6 +1353,7 @@ export const infinallAdapter = {
         if (event.kind === "context") {
           // Real usage the site reports; keep it instead of dropping it.
           recordContext(accountRef, event.context)
+          progress?.onContext?.(event.context)
           continue
         }
         if (event.kind !== "text") continue
@@ -1302,7 +1379,7 @@ export const infinallAdapter = {
     } catch (error) {
       // A NoAnswerError thrown by the loop body (run-error event) must
       // propagate: catching it here would swallow the retry signal.
-      if (error?.code === "INFINALL_NO_ANSWER") throw error
+      if (error?.code === "INFINALL_NO_ANSWER" || (error?.code === "STREAM_TRUNCATED" && error.upstream?.status >= 400)) throw error
       // The idle watchdog firing means the run went quiet: no answer.
       // Anything else (abort, network, bounds) keeps today's path — an
       // error frame in the stream — and the conversation reverts to idle.
@@ -1321,6 +1398,13 @@ export const infinallAdapter = {
     // A turn that ends with zero text is no answer at all — not a tiny
     // reply. (Without session tracking this stays the old behaviour: an
     // empty stream is returned as an empty prose completion.)
+    if (progress && !terminal && !verdict && !failure && !pending && unrecognizedFrame) {
+      await closeUpstream()
+      progress.onStuck?.("protocol-drift")
+      const { status, body, headers } = sseErrorResponse(502,
+        "Infinall events: expected a recognized data frame; see PROTOCOL-INFINALL.md §4.", null, "PROTOCOL_DRIFT")
+      return new Response(body, { status, headers })
+    }
     if (progress && !verdict && !failure && pending === "") {
       await closeUpstream()
       throw new InfinallNoAnswerError(
@@ -1377,6 +1461,9 @@ export const infinallAdapter = {
             else if (event.kind === "model") {
               routed = event.model
               writer.setModel(routed)
+            } else if (event.kind === "context") {
+              recordContext(accountRef, event.context)
+              progress?.onContext?.(event.context)
             } else if (event.kind === "error") {
               // The response is already committed, so no retry is
               // possible — but the conversation must be marked stuck so
@@ -1394,14 +1481,18 @@ export const infinallAdapter = {
           await closeUpstream()
         }
 
+        if (progress && !terminal && !failure) {
+          failure = "missing terminal event"
+          progress.onStuck?.("stream-truncated")
+        }
         if (failure) {
           push(
             `data: ${JSON.stringify({
-              error: { message: `Infinall run error: ${failure}`, type: "upstream_error" }
+              error: { message: PROTOCOL_ERROR_GUIDANCE.STREAM_TRUNCATED, type: "upstream_error", code: "STREAM_TRUNCATED" }
             })}\n\n`
           )
         }
-        push(writer.chunk({}, "stop"))
+        if (!failure) push(writer.chunk({}, "stop"))
         push(writer.done())
         controller.close()
         // The turn is over: complete means the answer arrived (the chain
@@ -1443,6 +1534,6 @@ export const infinallAdapter = {
       account.state.get("refreshToken") ||
       resolveCredential(account.vault, account.credential.value)
     if (!rotated || rotated === account.credential.value) return auth
-    return { ...auth, key: rotated, type: auth.type || "api" }
+    return auth.type === "oauth" ? { ...auth, refresh: rotated } : { ...auth, key: rotated, type: "api" }
   }
 }

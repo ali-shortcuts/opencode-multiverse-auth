@@ -382,7 +382,7 @@ describe("conformance: hostile fake provider", () => {
     const module = await import("../index.mjs")
     for (const [name, value] of Object.entries(module)) {
       if (typeof value === "function") {
-        expect(["InfinallAuthPlugin", "ArenaAuthPlugin"]).toContain(name)
+        expect(["InfinallAuthPlugin", "ArenaAuthPlugin", "ArenaApiPlugin"]).toContain(name)
       }
     }
     expect(typeof module._internal).toBe("object")

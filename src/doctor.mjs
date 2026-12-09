@@ -30,6 +30,7 @@ import { lookup } from "node:dns/promises"
 import { homedir } from "node:os"
 import { buildInfo, banner } from "./core/version.mjs"
 import { defaultVaultPath } from "./core/vault.mjs"
+import { PROTOCOL_ERROR_GUIDANCE } from "./core/errors.mjs"
 import { parseArenaLine, parseInfinallEvent } from "./core/sse.mjs"
 
 const UPSTREAMS = [
@@ -70,6 +71,8 @@ export function maskPath(path, { verbose = false } = {}) {
  * @property {string} version
  * @property {string} runtime
  * @property {number} durationMs
+ * @property {typeof PROTOCOL_ERROR_GUIDANCE} protocolErrorGuidance
+ * @property {Record<string, string | null>} protocolReferenceDates
  * @property {DoctorCheck[]} checks
  */
 
@@ -324,12 +327,25 @@ export async function runDoctor(deps = {}) {
     }
   }
 
+  /** @type {Record<string, string | null>} */
+  const protocolReferenceDates = {}
+  for (const name of ["INFINALL", "ARENA"]) {
+    try {
+      const doc = fs.readFileSync(new URL(`../PROTOCOL-${name}.md`, import.meta.url), "utf8")
+      protocolReferenceDates[name.toLowerCase()] = /Last verified \| (\d{4}-\d{2}-\d{2})/.exec(doc)?.[1] || null
+    } catch {
+      protocolReferenceDates[name.toLowerCase()] = null
+    }
+  }
+
   const failed = checks.filter((c) => !c.ok)
   return {
     ok: failed.length === 0,
     version: info.version,
     runtime: `${info.runtime} ${info.runtimeVersion}`,
     durationMs: Date.now() - started,
+    protocolErrorGuidance: PROTOCOL_ERROR_GUIDANCE,
+    protocolReferenceDates,
     checks
   }
 }

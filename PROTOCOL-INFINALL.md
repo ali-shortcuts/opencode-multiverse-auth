@@ -61,9 +61,11 @@ call, and the old value stops working immediately. The new value is:
 - written to the vault keyed by a hash of the **pasted** credential, so a
   restart does not present a dead token (see README, "Rotated refresh tokens").
 
-**Failure.** A non-2xx throws with the upstream status; 401/403 become 401 to
-magpie so the account is treated as needing re-authentication rather than
-retried.
+**Failure.** A non-2xx preserves the upstream error status and safe retry
+headers. The bridge does not retry a refused chat POST. A chat 401 drops the
+matching cached access token so a later caller request can refresh it.
+Malformed success payloads report `PROTOCOL_DRIFT` for `data.accessToken`
+or `run_id`, without including the response body.
 
 ## 3. Chat — step one
 
@@ -181,6 +183,51 @@ Both timeouts are plugin options (`timeoutMs`, `idleTimeoutMs`) and the
 registry clamps them to 600 s. Arena is untouched (180 s per-request,
 120 s idle default).
 
+Equivalent calls within one model reply are emitted once, even if the
+object members are reordered. Arrays retain their order. This is not an
+exactly-once execution guarantee across host retries or separate turns.
+
+### Protecting tool turns from host retries
+
+An Infinall bridge client can include `X-Multiverse-Tool-Turn-Key` alongside
+its stable conversation header for tool-enabled requests. Give each logical
+model turn a different key and reuse it only when retrying that same turn.
+Keys accept the same 1–256 ASCII letters, digits or `._:-` as session IDs.
+The key stays local to the bridge. The guard does not require model-specific
+support and works on both SSE and JSON replies.
+
+A concurrent retry receives `409 tool_turn_in_flight`. Once a response
+containing tool calls is issued, a retry receives
+`409 tool_turn_already_issued`; the bridge never replays the response.
+An attempt that finishes without issuing calls releases its reservation.
+The guard does not know whether the host received or executed the original
+calls. Check that outcome before attempting the action again. The ledger
+holds only hashed keys and status, scoped to account and session (including
+the agent scope when available). Protection lasts ten minutes after issue,
+within the same plugin instance, with a limit of 256 tracked keys per
+account. The guard rejects new protected turns when full rather than
+forgetting live entries. Requests without the header use the normal flow.
+There is no cross-restart or host-side exactly-once guarantee.
+
+### Bounded input and interrupted streams
+
+When `historyBudgetBytes` is exceeded (default 1 MiB), the bridge replaces
+older history with an omission marker and retains the system/tool prompt
+and four recent user turns with their replies and tool results. A high
+context reading for the same conversation can lower the byte threshold.
+The threshold is not an exact token count. If protected messages alone
+are too large, the bridge returns `413 CONTEXT_BUDGET_EXCEEDED` rather
+than truncating them or submitting a partial request.
+
+On a transport disconnect after receiving data frames, the bridge can
+reopen the same `run_id` up to three times. The received prefix is checked
+using a rolling hash of complete frames; it is never inferred from byte
+offsets or partial text. An incompatible replay or an unterminated result
+fails with `STREAM_TRUNCATED`. HTTP refusals are not retried. This behavior
+is covered by offline fixtures, not an authenticated live recovery test.
+Only a final fenced `need_tool` block on a completed tool stream can
+produce tool calls; bare JSON and earlier blocks cannot.
+
 ## 6b. One sidebar chat per local session
 
 The bridge prefers a host session ID. The OpenCode 1.x / Magpie
@@ -192,6 +239,13 @@ digits, or `._:-`. The raw session identifier is never forwarded to
 Infinall; the bridge derives an opaque UUID scoped to the configured
 credential and endpoint. The same session can change models, compact
 history, or restart the plugin without changing its remote ID.
+
+When the chat hook also supplies a nonempty agent name, the bridge scopes
+its conversation ID to the session and agent pair. It hashes the name
+locally and forwards neither the name nor the scope header to Infinall.
+Existing session-only sidebar chats are not modified; the first scoped
+request can create a new chat. Two agents with the same name and session
+ID cannot be distinguished unless the host gives them separate IDs.
 
 If neither header carries a usable ID, the bridge compares a rolling
 transcript digest to its recent in-memory chats. It reuses a chat only

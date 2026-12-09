@@ -372,9 +372,10 @@ const FORWARDED_ERROR_HEADERS = ["retry-after", "x-ratelimit-reset", "x-ratelimi
  * @param {number} status
  * @param {unknown} message
  * @param {Response | null} [upstream]
+ * @param {string} [code]
  * @returns {{ status: number, body: string, headers: Record<string, string> }}
  */
-export function sseErrorResponse(status, message, upstream = null) {
+export function sseErrorResponse(status, message, upstream = null, code) {
   const body = {
     error: {
       // The message is scrubbed here, at the boundary: an adapter may pass
@@ -382,7 +383,7 @@ export function sseErrorResponse(status, message, upstream = null) {
       // reach the client.
       message: safeErrorMessage(message || "Upstream request failed"),
       type: "upstream_error",
-      code: status
+      code: code ?? status
     }
   }
   /** @type {Record<string, string>} */

@@ -1,6 +1,7 @@
 import { defineProvider } from "./src/registry.mjs"
 import { infinallAdapter } from "./src/adapters/infinall.mjs"
 import { arenaAdapter } from "./src/adapters/arena.mjs"
+import { arenaApiAdapter, ARENA_API_BASE } from "./src/adapters/arena-api.mjs"
 
 import * as url from "./src/core/url.mjs"
 import * as headers from "./src/core/headers.mjs"
@@ -29,8 +30,16 @@ export const InfinallAuthPlugin = defineProvider(infinallAdapter)
 
 export const ArenaAuthPlugin = defineProvider(arenaAdapter)
 
-// _internal is a plain object, never a function, so magpie does not
-// mistake it for a third plugin. Helper functions live only here.
+const officialArena = defineProvider(arenaApiAdapter)
+export const ArenaApiPlugin = (input, opts) => officialArena(input, {
+  ...opts,
+  // An API key may never be sent to an options-supplied origin or path.
+  apiBase: ARENA_API_BASE, providerId: arenaApiAdapter.id,
+  modelsPath: "/models", chatPath: "/chat/completions", vault: false
+})
+
+// _internal is a plain object, never a function, so hosts do not mistake
+// it for a plugin. Helper functions live only here.
 export const _internal = {
   defineProvider,
   infinallAdapter,
@@ -45,6 +54,8 @@ export const _internal = {
   auth,
   authHost,
   authOrchestrator,
+  // Named namespaces are preferred; keep legacy flat names compatible.
+  quota, url, headers, http, cache, models, usage, errors, log, sse, session, tools, uuid7,
   ...quota,
   ...url,
   ...headers,
