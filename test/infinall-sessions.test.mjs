@@ -343,7 +343,8 @@ describe("infinall conversation sessions: reuse + memory", () => {
     const joined = await readAll(res)
     expect(joined).toContain("x".repeat(200))
     // The stall is surfaced inside the stream, as before.
-    expect(joined).toContain("Stream idle timeout after 50 ms")
+    expect(joined).toContain('"code":"STREAM_TRUNCATED"')
+    expect(joined).not.toContain('"finish_reason":"stop"')
 
     // No retry after commit: exactly one chat POST.
     expect(world.posts).toHaveLength(1)
@@ -546,6 +547,40 @@ describe("Infinall multi-agent routing", () => {
     }
   })
 
+  test("two host agent names sharing a session get separate stable chats and local hints stay local", async () => {
+    const original = globalThis.fetch
+    const world = makeFakeWorld({ events: () => sseResponse(['data: "ok"', "data: [DONE]"]) })
+    globalThis.fetch = async (input, init) => {
+      const headers = new Headers(init.headers)
+      expect(headers.has("x-multiverse-agent-scope")).toBe(false)
+      expect(headers.has("x-multiverse-conversation-id")).toBe(false)
+      if (String(input).endsWith("/chat/api/models")) return Response.json({ models: [{ id: "claude-opus-5-5" }] })
+      return world.fetch(input, init)
+    }
+    try {
+      const hooks = await InfinallAuthPlugin({}, { apiBase: BASE, vault: false })
+      const loaded = await hooks.auth.loader(async () => ({ type: "api", key: "rt_session_123456" }))
+      for (const agent of ["کدنویس", "بازبین", "کدنویس", undefined]) {
+        const output = { headers: { "x-multiverse-agent-scope": "a".repeat(64) } }
+        await hooks["chat.headers"]({ sessionID: "shared-session", agent, model: { providerID: "infinall" } }, output)
+        if (agent) expect(output.headers["x-multiverse-agent-scope"]).toMatch(/^[a-f0-9]{64}$/)
+        else expect(output.headers["x-multiverse-agent-scope"]).toBeUndefined()
+        expect(await readAll(await loaded.fetch(`${BASE}/chat/completions`, {
+          method: "POST", headers: output.headers,
+          body: JSON.stringify({ messages: [{ role: "user", content: "identical request" }] })
+        }))).toContain("ok")
+      }
+      expect(world.posts).toHaveLength(4)
+      const [first, second, next, unnamed] = world.posts.map((request) => request.conversationId)
+      expect(first).not.toBe(second)
+      expect(first).toBe(next)
+      expect(unnamed).not.toBe(first)
+      expect(unnamed).not.toBe(second)
+    } finally {
+      globalThis.fetch = original
+    }
+  })
+
   test("without a session hint, only unambiguous transcript extensions reuse a chat", async () => {
     const world = makeFakeWorld({ events: () => sseResponse(['data: "ok"', "data: [DONE]"]) })
     const account = makeAccount(world.fetch)
@@ -658,4 +693,183 @@ describe("Infinall tool-format recovery", () => {
     expect(world.posts).toHaveLength(2)
     expect(world.posts[1].message).toContain("The previous reply did not use the tool format")
   })
+})
+
+test("Infinall guards racing and delivered tool turns without replaying their SSE or JSON", async () => {
+  const original = globalThis.fetch
+  let announceUpstream
+  let finishUpstream
+  const entered = new Promise((resolve) => { announceUpstream = resolve })
+  const release = new Promise((resolve) => { finishUpstream = resolve })
+  const toolReply = '```json\n{"status":"need_tool","calls":[{"name":"lookup","arguments":{}}]}\n```'
+  const world = makeFakeWorld({ events: async (id) => {
+    if (id === "run_1") {
+      announceUpstream()
+      await release
+    }
+    const text = id === "run_2" ? "Plain reply, no tools issued." : toolReply
+    return sseResponse([`data: ${JSON.stringify(text)}`, "data: [DONE]"])
+  } })
+  globalThis.fetch = async (input, init) => {
+    const headers = new Headers(init.headers)
+    expect(headers.has("x-multiverse-tool-turn-key")).toBe(false)
+    if (String(input).endsWith("/chat/api/models")) return Response.json({ models: [{ id: "claude-opus-5-5" }] })
+    return world.fetch(input, init)
+  }
+  try {
+    const hooks = await InfinallAuthPlugin({}, { apiBase: BASE, vault: false })
+    const loaded = await hooks.auth.loader(async () => ({ type: "api", key: "rt_session_123456" }))
+    const run = (key, scope = "session-a", stream = true) => loaded.fetch(`${BASE}/chat/completions`, {
+      method: "POST",
+      headers: { "x-multiverse-conversation-id": scope, "x-multiverse-tool-turn-key": key },
+      body: JSON.stringify({ model: "claude-opus-5-5", stream,
+        messages: [{ role: "user", content: "Look up a label." }],
+        tools: [{ type: "function", function: { name: "lookup" } }]
+      })
+    })
+    expect((await run("bad key")).status).toBe(400)
+    expect((await run("turn", "")).status).toBe(400)
+    const first = run("turn")
+    await entered
+    const racing = await run("turn")
+    expect(racing.status).toBe(409)
+    expect((await racing.json()).error.code).toBe("tool_turn_in_flight")
+    finishUpstream()
+    expect(await (await first).text()).toContain('"tool_calls"')
+    const replay = await run("turn")
+    expect(replay.status).toBe(409)
+    expect((await replay.json()).error.code).toBe("tool_turn_already_issued")
+    expect(world.posts).toHaveLength(1)
+    expect(await (await run("turn", "session-b", false)).text()).toContain("Plain reply")
+    const next = await (await run("turn", "session-b", false)).json()
+    expect(next.choices[0].finish_reason).toBe("tool_calls")
+    expect((await run("turn", "session-b", false)).status).toBe(409)
+    expect(world.posts).toHaveLength(3)
+    expect(world.posts[0].conversationId).not.toBe(world.posts[1].conversationId)
+  } finally {
+    finishUpstream()
+    globalThis.fetch = original
+  }
+})
+
+test("ten concurrent chats exchange one expired credential and keep the rotated token despite vault failure", async () => {
+  const original = globalThis.fetch
+  const world = makeFakeWorld({ events: () => sseResponse(['data: "ok"', "data: [DONE]"]) })
+  let refreshes = 0
+  globalThis.fetch = async (input, init) => {
+    const path = new URL(String(input), BASE).pathname
+    if (path.endsWith("/auth/refresh")) {
+      refreshes += 1
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      return Response.json({ data: { accessToken: "fixture-access" } }, {
+        headers: { "set-cookie": "refresh_token=rt_rotated_fixture; Path=/; HttpOnly" }
+      })
+    }
+    if (path.endsWith("/chat/api/models")) return Response.json({ models: [{ id: "claude-opus-5-5" }] })
+    return world.fetch(input, init)
+  }
+  const hooks = await InfinallAuthPlugin({}, { apiBase: BASE, vault: false })
+  const auth = { type: "oauth", refresh: "rt_session_123456", access: "fixture-expired" }
+  try {
+    const loaded = await hooks.auth.loader(async () => auth)
+    const results = await Promise.all(Array.from({ length: 10 }, (_, i) => loaded.fetch(`${BASE}/chat/completions`, {
+      method: "POST", body: JSON.stringify({ messages: [{ role: "user", content: `request ${i}` }] })
+    }).then(readAll)))
+    expect(results.every((text) => text.includes("ok"))).toBe(true)
+    expect(refreshes).toBe(1)
+    expect((await hooks.auth.refresh(auth)).refresh).toBe("rt_rotated_fixture")
+    const account = makeAccount(globalThis.fetch)
+    account.vault = { set() { throw new Error("fixture write failed") } }
+    expect(await infinallAdapter.accessToken(account)).toBe("fixture-access")
+    expect(account.state.get("refreshToken")).toBe("rt_rotated_fixture")
+  } finally {
+    globalThis.fetch = original
+  }
+})
+
+test("a fifty-turn Infinall chat trims old history while retaining the instructions and four most recent turns", async () => {
+  const world = makeFakeWorld({ events: () => sseResponse(['data: "ok"', "data: [DONE]"]) })
+  const account = makeAccount(world.fetch)
+  const { ctx } = makeCtx(world.fetch)
+  ctx.opts.historyBudgetBytes = 8192
+  const messages = [{ role: "system", content: "Preserve exactly: rules" }]
+  for (let i = 0; i < 50; i++) {
+    messages.push({ role: "user", content: `question-${i}: ${"x".repeat(300)}` })
+    if (i !== 49) messages.push({ role: "assistant", content: `answer-${i}: ${"y".repeat(200)}` })
+  }
+  expect(await readAll(await chat(account, ctx, messages))).toContain("ok")
+  const post = world.posts[0]
+  expect(post.history).toContain("Preserve exactly: rules")
+  expect(post.history).toContain("historical messages omitted")
+  expect(post.history).not.toContain("question-1:")
+  for (const i of [46, 47, 48]) {
+    expect(post.history).toContain(messages[1 + i * 2].content)
+    expect(post.history).toContain(messages[2 + i * 2].content)
+  }
+  expect(post.message).toBe(messages.at(-1).content)
+})
+
+test("an Infinall tool block without the stream terminal never becomes a tool call", async () => {
+  const world = makeFakeWorld({ events: () => sseResponse([
+    `data: ${JSON.stringify('```json\n{"status":"need_tool","calls":[{"name":"lookup","arguments":{}}]}\n```')}`
+  ]) })
+  const account = makeAccount(world.fetch)
+  const { ctx } = makeCtx(world.fetch)
+  const reply = await infinallAdapter.chat(account, {
+    messages: [{ role: "user", content: "look it up" }], tools: [{ function: { name: "lookup" } }]
+  }, ctx)
+  expect(reply.status).toBe(502)
+  expect((await reply.json()).error.code).toBe("STREAM_TRUNCATED")
+  expect(world.posts).toHaveLength(1)
+})
+
+test("a disconnected Infinall stream resumes the same run only after verifying its exact prefix", async () => {
+  const long = "once:" + "a".repeat(180)
+  const encoder = new TextEncoder()
+  let reads = 0
+  const world = makeFakeWorld({ events: (id) => {
+    expect(id).toBe("run_1")
+    reads++
+    if (reads === 2) return sseResponse([`data: ${JSON.stringify(long)}`, 'data: "last segment"', "data: [DONE]"])
+    let pulled = false
+    return new Response(new ReadableStream({ pull(controller) {
+      if (pulled) controller.error(new TypeError("fixture socket closed"))
+      else controller.enqueue(encoder.encode(`data: ${JSON.stringify(long)}\n\n`))
+      pulled = true
+    } }))
+  } })
+  const { ctx } = makeCtx(world.fetch)
+  const answer = await readAll(await chat(makeAccount(world.fetch), ctx, [{ role: "user", content: "continue" }]))
+  expect(answer.split("once:")).toHaveLength(2)
+  expect(answer).toContain("last segment")
+  expect(answer).not.toContain("STREAM_TRUNCATED")
+  expect(world.posts).toHaveLength(1)
+  expect(reads).toBe(2)
+})
+
+test("Infinall reports malformed start fields and preserves Retry-After without re-posting or exposing response bodies", async () => {
+  const world = makeFakeWorld({ events: () => { throw new Error("events must not be called") } })
+  let mode = "drift"
+  let posts = 0
+  const fetch = (input, init) => {
+    if (!String(input).endsWith("/chat/api/chat")) return world.fetch(input, init)
+    posts++
+    return mode === "drift" ? Response.json({ renamed_run: "fixture" }) :
+      new Response("private raw provider body", { status: 503, headers: { "retry-after": "30" } })
+  }
+  const account = makeAccount(fetch)
+  const { ctx } = makeCtx(fetch)
+  const messages = [{ role: "user", content: "Check response contracts" }]
+  const drift = await chat(account, ctx, messages)
+  expect(drift.status).toBe(502)
+  expect((await drift.json()).error).toMatchObject({ code: "PROTOCOL_DRIFT" })
+  expect(posts).toBe(1)
+  mode = "busy"
+  const busy = await chat(account, ctx, messages)
+  expect(busy.status).toBe(503)
+  expect(busy.headers.get("retry-after")).toBe("30")
+  const error = (await busy.json()).error
+  expect(error.code).toBe("UPSTREAM_BUSY")
+  expect(error.message).not.toContain("private raw provider body")
+  expect(posts).toBe(2)
 })

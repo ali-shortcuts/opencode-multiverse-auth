@@ -12,7 +12,7 @@ const TOOLS = [
   { type: "function", function: { name: "write_file", description: "write", parameters: { type: "object" } } }
 ]
 
-const call = (...calls) => "```json\n" + JSON.stringify({ calls }) + "\n```"
+const call = (...calls) => "```json\n" + JSON.stringify({ status: "need_tool", calls }) + "\n```"
 
 describe("tools: the shapes a model actually emits", () => {
   test("one fenced call", () => {
@@ -31,12 +31,12 @@ describe("tools: the shapes a model actually emits", () => {
     expect(r.calls.map((c) => c.name)).toEqual(["read_file", "write_file"])
   })
 
-  test("two separate blocks", () => {
+  test("only the final fenced block can issue a call", () => {
     const text =
       call({ name: "read_file", arguments: { path: "a" } }) +
       "\n" +
       call({ name: "write_file", arguments: { path: "b" } })
-    expect(parseToolCalls(text, TOOLS).calls.length).toBe(2)
+    expect(parseToolCalls(text, TOOLS).calls.map(({ name }) => name)).toEqual(["write_file"])
   })
 
   test("a leading sentence is kept and the call still runs", () => {
@@ -69,13 +69,13 @@ describe("tools: the shapes a model actually emits", () => {
     expect(parseToolCalls(text, TOOLS).calls.length).toBe(0)
   })
 
-  test("an unfenced need_tool object still parses", () => {
+  test("an unfenced need_tool object cannot issue a call", () => {
     const r = parseToolCalls('{"status":"need_tool","calls":[{"name":"read_file","arguments":{}}]}', TOOLS)
-    expect(r.calls.length).toBe(1)
+    expect(r.calls.length).toBe(0)
   })
 
   test("CRLF line endings", () => {
-    const text = "x\r\n```json\r\n" + JSON.stringify({ calls: [{ name: "read_file", arguments: {} }] }) + "\r\n```\r\n"
+    const text = "x\r\n```json\r\n" + JSON.stringify({ status: "need_tool", calls: [{ name: "read_file", arguments: {} }] }) + "\r\n```\r\n"
     expect(parseToolCalls(text, TOOLS).calls.length).toBe(1)
   })
 })
@@ -84,24 +84,24 @@ describe("tools: arguments that arrive in another shape", () => {
   test("a JSON string of arguments is parsed, not dropped", () => {
     // The OpenAI wire format sends arguments as a string; some models emit
     // that even when the prompt asks for an object.
-    const text = "```json\n" + JSON.stringify({ calls: [{ name: "read_file", arguments: '{"path":"src/x.mjs"}' }] }) + "\n```"
+    const text = "```json\n" + JSON.stringify({ status: "need_tool", calls: [{ name: "read_file", arguments: '{"path":"src/x.mjs"}' }] }) + "\n```"
     const r = parseToolCalls(text, TOOLS)
     expect(r.calls[0].arguments).toEqual({ path: "src/x.mjs" })
   })
 
   test("a string that is not JSON is refused", () => {
-    const text = "```json\n" + JSON.stringify({ calls: [{ name: "read_file", arguments: "oops" }] }) + "\n```"
+    const text = "```json\n" + JSON.stringify({ status: "need_tool", calls: [{ name: "read_file", arguments: "oops" }] }) + "\n```"
     expect(parseToolCalls(text, TOOLS).calls.length).toBe(0)
   })
 
   test("missing arguments become an empty object", () => {
-    const text = "```json\n" + JSON.stringify({ calls: [{ name: "read_file" }] }) + "\n```"
+    const text = "```json\n" + JSON.stringify({ status: "need_tool", calls: [{ name: "read_file" }] }) + "\n```"
     const r = parseToolCalls(text, TOOLS)
     expect(r.calls[0].arguments).toEqual({})
   })
 
   test("nested braces inside a string value survive", () => {
-    const text = "```json\n" + JSON.stringify({ calls: [{ name: "read_file", arguments: { path: "a{b}c" } }] }) + "\n```"
+    const text = "```json\n" + JSON.stringify({ status: "need_tool", calls: [{ name: "read_file", arguments: { path: "a{b}c" } }] }) + "\n```"
     expect(parseToolCalls(text, TOOLS).calls[0].arguments.path).toBe("a{b}c")
   })
 })
@@ -125,7 +125,7 @@ describe("tools: refusals", () => {
   })
 
   test("a `calls` field that is not an array is ignored", () => {
-    const text = "```json\n" + JSON.stringify({ calls: "nope" }) + "\n```"
+    const text = "```json\n" + JSON.stringify({ status: "need_tool", calls: "nope" }) + "\n```"
     expect(parseToolCalls(text, TOOLS).calls.length).toBe(0)
   })
 

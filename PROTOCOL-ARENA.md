@@ -1,6 +1,29 @@
 # PROTOCOL-ARENA
 
-Everything this plugin knows about arena.ai's direct-chat wire protocol.
+## Arena surface map
+
+| Surface | Where it runs | Model selection | Authentication and scope |
+| --- | --- | --- | --- |
+| Arena API (official), `arena-api` | `https://api.arena.ai/v1` | Authenticated `GET /v1/models`; `coding-router-preview` delegates model selection; direct models retain exact API IDs | Workspace API key; workspace, client and balance restrictions apply; no website CAPTCHA |
+| Direct Chat web bridge, `arena` | `https://arena.ai` | Web catalogue `text`/`vision`/`document` entries with safe text output | Website session and separate browser verification; no native tool calls |
+| Code Arena web experience | [Code Arena overview](https://arena.ai/blog/code-arena) | Web evaluation and rankings are not permission to call an API model | Not a route in the plugin; use the official API catalogue for coding from Magpie |
+| Website Agent Mode | [Arena Agent](https://arena.ai/agent) | Arena chooses its orchestrator; the Agent Index describes participants, not API model IDs | Browser workflow with Arena's sandbox and connectors; not a route in the plugin |
+
+This map follows [Arena API docs](https://platform.arena.ai/docs/api), the
+[official coding setup](https://platform.arena.ai/docs/opencode) and the
+[Agent Mode help](https://help.arena.ai/articles/5432423882-how-to-use-agent-mode).
+The official adapter supports OpenAI Chat Completions JSON and SSE without
+rewriting successful payloads or retrying paid POSTs. It never falls back
+to the web bridge. The plugin maps `401` to key problems, `402` to funding,
+`403` to workspace/client/model access and `429` to rate limits, preserving
+safe trace IDs and `Retry-After`. See [official errors](https://platform.arena.ai/docs/errors).
+Other official API endpoints such as Responses and Anthropic Messages are
+not exposed by this Magpie adapter.
+
+## Legacy Direct Chat web protocol
+
+Everything below describes the separate arena.ai website bridge, not the
+official API.
 
 > **Status: private web API, single account.** Arena's terms allow one account
 > per user; the plugin refuses a second and warns when one shows up in the same

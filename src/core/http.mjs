@@ -145,14 +145,18 @@ function isNetworkError(error) {
 function sleep(ms, signal) {
   if (ms <= 0) return Promise.resolve()
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(resolve, ms)
-    if (!signal) return
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", abort)
+      resolve()
+    }, ms)
+    timer.unref?.()
     const abort = () => {
       clearTimeout(timer)
-      reject(signal.reason || new DOMException("Aborted", "AbortError"))
+      signal?.removeEventListener("abort", abort)
+      reject(signal?.reason || new DOMException("Aborted", "AbortError"))
     }
-    if (signal.aborted) return abort()
-    signal.addEventListener("abort", abort, { once: true })
+    if (signal?.aborted) return abort()
+    signal?.addEventListener("abort", abort, { once: true })
   })
 }
 
@@ -166,6 +170,7 @@ function withTimeout(parent, timeoutMs) {
   const timer = setTimeout(() => {
     controller.abort(new DOMException("Request timed out", "TimeoutError"))
   }, timeoutMs)
+  timer.unref?.()
   const onAbort = () => {
     controller.abort(parent?.reason || new DOMException("Aborted", "AbortError"))
   }
@@ -272,10 +277,10 @@ export function createTransport({
 // hand-off only; streaming bodies are consumed by the caller afterwards.
 
 /**
- * @param {{ origin?: string, timeoutMs?: number, log?: { debug?: function(...unknown): void } }} [options]
+ * @param {{ origin?: string, timeoutMs?: number, log?: { debug?: function(...unknown): void }, maxRedirects?: number }} [options]
  * @returns {function(string | URL | Request, RequestInit=): Promise<Response>}
  */
-export function createRawTransport({ origin, timeoutMs = 120_000, log } = {}) {
+export function createRawTransport({ origin, timeoutMs = 120_000, log, maxRedirects } = {}) {
   if (!origin) throw new Error("raw transport: no origin given")
   /** @param {string | URL | Request} input @param {RequestInit} [init] */
   return async function raw(input, init = {}) {
@@ -292,7 +297,7 @@ export function createRawTransport({ origin, timeoutMs = 120_000, log } = {}) {
         ...init,
         signal: scope.signal
         // no proxy option on purpose: magpie applies the user's proxy
-      })
+      }, { maxRedirects })
       return response
     } catch (error) {
       const err = /** @type {Record<string, unknown>} */ (error && typeof error === "object" ? error : {})

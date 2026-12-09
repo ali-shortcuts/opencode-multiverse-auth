@@ -51,6 +51,7 @@ import { countNonTextParts } from "./infinall.mjs"
 import { resolveCredential } from "../core/vault.mjs"
 import { classify, asRateLimit } from "../core/quota.mjs"
 import { fetchWithRedirects } from "../core/http.mjs"
+import { failureCodeForStatus } from "../core/errors.mjs"
 import { isLoginOrChallengePage } from "../auth/validate.mjs"
 import { browserAuthorize, handleAuthAction } from "../auth/host.mjs"
 import { openBrowser } from "../auth/browser.mjs"
@@ -82,7 +83,8 @@ function modelScope(opts) {
 }
 
 function arenaChatError(message, status = 428) {
-  const { body, headers } = sseErrorResponse(status, message)
+  const code = status === 428 ? "CAPTCHA_REQUIRED" : status === 401 ? "AUTH_EXPIRED" : undefined
+  const { body, headers } = sseErrorResponse(status, message, null, code)
   return new Response(body, { status, headers })
 }
 
@@ -274,9 +276,9 @@ export const arenaAdapter = {
   sdk: "@ai-sdk/openai-compatible",
 
   bridge: true,
+  webSession: true,
 
-  // Arena's terms allow one account per user; the loader warns when a
-  // second account shows up in the same host.
+  // The legacy website bridge allows one loaded account per host instance.
   allowMultiAccount: false,
   minTokenLength: 10,
 
@@ -1151,7 +1153,8 @@ export const arenaAdapter = {
       return arenaChatError(
         "Arena verification required before testing this model: no fresh reCAPTCHA token is available. " +
           "Run arena-chat-readiness to check the connection without sending a chat. " +
-          "Use arena-open-browser to verify and test directly in Arena. One token does not authorize a bulk model test."
+          "Use arena-open-browser to test directly, or sign in to the separate Arena API (official) provider with a platform key. " +
+          "One web verification token does not authorize a bulk model test."
       )
     }
 
@@ -1207,6 +1210,13 @@ export const arenaAdapter = {
       body: JSON.stringify(payload)
     })
 
+    if (response.headers.get("cf-mitigated") === "challenge") {
+      void response.body?.cancel().catch(() => {})
+      const { status, body, headers } = sseErrorResponse(403,
+        "The Arena website requires Cloudflare verification. Open the official site or use the Arena API provider.", response, "CLOUDFLARE_CHALLENGE")
+      return new Response(body, { status, headers })
+    }
+
     if (response.status === 401 || response.status === 403) {
       await response.body?.cancel().catch(() => {})
       // Do not recurse or replay a rejected chat with the same one-use token.
@@ -1217,16 +1227,11 @@ export const arenaAdapter = {
     }
 
     if (!response.ok) {
-      const detail = (await response.text().catch(() => "")).slice(0, 300)
-      const rateLimited = response.status === 429
-      const { status, body: errBody, headers: errHeaders } = sseErrorResponse(
-        rateLimited ? 429 : 502,
-        `Arena chat failed (HTTP ${response.status}): ${detail || "no body"}` +
-          (rateLimited
-            ? " — arena.ai rate-limits chat creation hard; respect the Retry-After."
-            : ""),
-        response
-      )
+      void response.body?.cancel().catch(() => {})
+      const status = response.status >= 400 ? response.status : 502
+      const { body: errBody, headers: errHeaders } = sseErrorResponse(status,
+        `Arena chat failed (HTTP ${status}).${status === 429 ? " Respect Retry-After before trying again." : ""}`,
+        response, failureCodeForStatus(status))
       return new Response(errBody, { status, headers: errHeaders })
     }
 

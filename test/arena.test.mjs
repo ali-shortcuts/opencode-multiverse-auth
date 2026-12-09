@@ -591,3 +591,16 @@ test("Arena's browser action hands off only to the official page and never claim
   const unavailable = await openArenaVerificationBrowser(async () => { throw new Error("fixture") })
   expect(unavailable).toMatchObject({ ok: false, url: "https://arena.ai/" })
 })
+
+test("legacy Arena explicitly rejects loading a second web account into one instance", async () => {
+  const restore = installArenaStub({})
+  try {
+    const hooks = await ArenaAuthPlugin({}, { apiBase: BASE, vault: false })
+    await hooks.auth.loader(async () => ({ type: "api", key: "base64-first-account-fixture" }))
+    await expect(hooks.auth.loader(async () => ({ type: "api", key: "base64-other-account-fixture" })))
+      .rejects.toThrow("supports one account per plugin instance")
+    await hooks.provider.models({}, { auth: { type: "api", key: "base64-first-account-fixture" } })
+  } finally {
+    restore()
+  }
+})

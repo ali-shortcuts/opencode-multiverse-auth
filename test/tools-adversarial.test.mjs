@@ -67,6 +67,29 @@ describe("tools adversarial: validation", () => {
     expect(r.calls.length).toBe(1)
   })
 
+  test("equivalent nested arguments are deduplicated, but array order is preserved", () => {
+    const first = { path: "a", options: { enabled: true, names: ["a", "b"] } }
+    const reordered = { options: { names: ["a", "b"], enabled: true }, path: "a" }
+    const different = { path: "a", options: { enabled: true, names: ["b", "a"] } }
+    const text = block([write(first), write(JSON.stringify(reordered)), write(different)])
+    const result = parseToolCalls(text, TOOLS)
+    expect(result.calls.map((call) => call.arguments)).toEqual([first, different])
+    expect(result.calls[0]).not.toHaveProperty("argumentKey")
+    expect(parseToolCalls(text, TOOLS).calls).toHaveLength(2) // a separate turn is not suppressed
+  })
+
+  test("argument limits count UTF-8 bytes and reject extreme nesting and top-level arrays", () => {
+    const nested = '{"item":'.repeat(TOOL_LIMITS.maxArgumentDepth + 1) + 'null' + '}'.repeat(TOOL_LIMITS.maxArgumentDepth + 1)
+    const unicode = { path: "🪶".repeat(17_000) }
+    const calls = parseToolCalls(block([read(nested), read(["a"]), read(unicode), write({ path: "ok" })]), TOOLS).calls
+    expect(calls.map((call) => call.name)).toEqual(["write_file"])
+  })
+
+  test("a missing named tool is signaled instead of silently finishing the turn", () => {
+    const choice = { type: "function", function: { name: "write_file" } }
+    expect(parseToolCalls(block([read()]), TOOLS, { toolChoice: choice }).error).toBe("tool-required")
+  })
+
   test("the same tool with different arguments is two calls", () => {
     const r = parseToolCalls(block([read({ path: "a" }), read({ path: "b" })]), TOOLS)
     expect(r.calls.length).toBe(2)

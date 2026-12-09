@@ -6,6 +6,46 @@ All notable changes to this project are documented here, following
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-08
+
+### Added
+
+- Optional browser shortcut for Duck.ai, without plugin sign-in, model
+  routing, or automatic transfer of chat data.
+- Official Arena API provider for Magpie and OpenCode, with platform-key
+  sign-in, account-specific API model discovery and native Chat Completions.
+- Provider health action for Infinall and Arena reports the installed
+  version, catalogue state and chat readiness without sending a chat.
+- Account-specific model recommendations with hard capability filters,
+  explainable ranking and optional in-memory response timing.
+- Optional Infinall tool-turn retry key blocks concurrent and previously
+  issued tool responses without replaying them.
+
+### Fixed
+
+- Preserve upstream refusal status and rate headers without replaying a
+  failed chat POST. Name protocol drift and truncated stream failures.
+- Reopen interrupted Infinall runs only after verifying the replay prefix;
+  bound history without cutting the system prompt and recent turns.
+- Harden CI timeout and process cleanup, and verify npm publication before
+  reporting the package visible.
+- Infinall can separate agent names within a host session and ignores
+  equivalent tool calls repeated within one reply.
+
+### Changed
+
+- The legacy Arena bridge rejects a second account in the same plugin
+  instance; a session rotation issued by the host keeps its account context.
+- Doctor reports protocol reference dates and stable bridge error guidance.
+- Releases preserve the GitHub installation path without npm credentials
+  and support opt-in npm trusted publishing.
+
+### Breaking
+
+- Infinall tool mode no longer accepts an unfenced or non-final tool block.
+  Several bridge errors now expose a machine-readable code instead of the
+  HTTP status repeated in `error.code`; the HTTP status remains available.
+
 ## [2.10.0] - 2026-12-08
 
 ### Fixed

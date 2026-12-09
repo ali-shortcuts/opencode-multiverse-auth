@@ -29,7 +29,8 @@ import { randomId } from "./uuid7.mjs"
 // megabyte of arguments, must be cut down before it becomes tool_calls.
 export const TOOL_LIMITS = {
   maxCallsPerTurn: 16,
-  maxArgumentsBytes: 64 * 1024 // 64 KiB of JSON per call
+  maxArgumentsBytes: 64 * 1024, // 64 KiB of JSON per call
+  maxArgumentDepth: 64
 }
 
 /** @param {unknown} value @returns {string} */
@@ -111,6 +112,18 @@ function canonicalName(name) {
   return String(name || "").trim().toLowerCase().replace(/[\s-]+/g, "_")
 }
 
+// JSON object member order is not significant. Sort it for comparison
+// only; the emitted arguments retain their original representation.
+// Reject excessive nesting before native JSON.stringify sees it.
+/** @param {unknown} value @param {number} depth @returns {string} */
+function argumentKey(value, depth = 0) {
+  if (depth > TOOL_LIMITS.maxArgumentDepth) throw new Error("Tool arguments are too deeply nested")
+  if (!value || typeof value !== "object") return JSON.stringify(value)
+  if (Array.isArray(value)) return `[${value.map((item) => argumentKey(item, depth + 1)).join(",")}]`
+  const record = /** @type {Record<string, unknown>} */ (value)
+  return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${argumentKey(record[key], depth + 1)}`).join(",")}}`
+}
+
 // parseToolCalls(text, tools, options) -> { calls, preamble, error }
 //
 // The model is untrusted input: every call is validated against the tools
@@ -149,69 +162,40 @@ export function parseToolCalls(
 
   const calls = []
   const removals = []
-  const candidates = []
-
-  // Fenced blocks first: remember the whole fence so it can be cut from the
-  // preamble afterwards.
+  const recognized = []
   const fence = /```(?:json)?\s*([\s\S]*?)```/g
   let match
+  let final = null
   while ((match = fence.exec(source)) !== null) {
-    const parsed = parseJsonSafe(match[1].trim())
-    if (!parsed || typeof parsed !== "object") continue
-    if (parsed.status !== "need_tool" && !Array.isArray(parsed.calls)) continue
-    const valid = collectValidCalls(parsed.calls, known, { named, maxArgumentsBytes })
-    if (!valid.length) continue
-    candidates.push({ start: match.index, end: match.index + match[0].length, valid, raw: match[1].trim() })
+    const raw = match[1].trim()
+    const parsed = parseJsonSafe(raw)
+    final = { start: match.index, end: fence.lastIndex, parsed, raw }
+    if (parsed?.status === "need_tool") recognized.push(final)
   }
-
-  // A bare need_tool object without a fence (models forget the fence).
-  if (!candidates.length) {
-    const bare = source.match(/\{\s*"status"\s*:\s*"need_tool"[\s\S]*\}/)
-    if (bare) {
-      const parsed = parseJsonSafe(bare[0])
-      const valid = parsed ? collectValidCalls(parsed.calls, known, { named, maxArgumentsBytes }) : []
+  let malformed = false
+  if (final && !source.slice(final.end).trim()) {
+    if (final.parsed?.status === "need_tool") {
+      const valid = collectValidCalls(final.parsed.calls, known, { named, maxArgumentsBytes })
+      malformed = valid.length === 0
       if (valid.length) {
-        const start = bare.index ?? 0
-        candidates.push({ start, end: start + bare[0].length, valid, raw: bare[0] })
+        for (const block of recognized) removals.push([block.start, block.end])
+        for (const call of valid) calls.push({ ...call, raw: final.raw })
       }
+    } else if (/^\{\s*"status"\s*:\s*"need_tool"/.test(final.raw)) {
+      malformed = true
     }
   }
 
-  // The prompt tells the model to reply with the block "and nothing after
-  // it". Honour that from this side too: a model explaining the format
-  // writes the same JSON with prose after it, and executing that "call"
-  // runs a tool nobody asked for. So take the run of blocks that starts at
-  // the first candidate and ends where the trailing text begins, and accept
-  // it only when nothing but whitespace follows the last one.
-  if (candidates.length) {
-    const accepted = []
-    let tail = source.slice(candidates[0].end)
-    accepted.push(candidates[0])
-    for (const next of candidates.slice(1)) {
-      const last = accepted.at(-1)
-      if (!last) break
-      const between = source.slice(last.end, next.start)
-      if (between.trim()) break
-      accepted.push(next)
-      tail = source.slice(next.end)
-    }
-    if (!tail.trim()) {
-      for (const block of accepted) {
-        removals.push([block.start, block.end])
-        for (const call of block.valid) calls.push({ ...call, raw: block.raw })
-      }
-    }
-  }
-
-  // Dedupe exact repeats (same tool, same arguments): emitting the same
-  // call twice would run the tool twice for one model decision.
+  // Dedupe equivalent calls within this response only. Do not suppress
+  // legitimate calls on later turns, whose side effects may differ.
   const seen = new Set()
   const unique = []
   for (const call of calls) {
-    const key = `${call.name}\0${JSON.stringify(call.arguments ?? {})}`
+    const key = `${call.name}\0${call.argumentKey}`
     if (seen.has(key)) continue
     seen.add(key)
-    unique.push(call)
+    const { argumentKey: _key, ...wireCall } = call
+    unique.push(wireCall)
   }
   const capped = unique.slice(0, Math.max(0, maxCalls))
 
@@ -224,7 +208,8 @@ export function parseToolCalls(
   preamble += source.slice(cursor)
 
   const error =
-    toolChoice === "required" && capped.length === 0 ? "tool-required" : undefined
+    (toolChoice === "required" || named) && capped.length === 0 ? "tool-required"
+      : malformed ? "tool-format" : undefined
   return { calls: capped, preamble: preamble.trim(), error }
 }
 
@@ -232,7 +217,7 @@ export function parseToolCalls(
  * @param {unknown} entries
  * @param {Map<string, string>} known
  * @param {{ named?: string, maxArgumentsBytes?: number }} [options]
- * @returns {import("./types.mjs").ToolCall[]}
+ * @returns {Array<import("./types.mjs").ToolCall & { argumentKey: string }>}
  */
 function collectValidCalls(entries, known, { named = "", maxArgumentsBytes = TOOL_LIMITS.maxArgumentsBytes } = {}) {
   const list = Array.isArray(entries) ? entries : []
@@ -260,16 +245,16 @@ function collectValidCalls(entries, known, { named = "", maxArgumentsBytes = TOO
         args = parsed
       }
     }
-    if (args != null && typeof args !== "object") continue
-    const argsObject = args && Object.keys(args).length ? args : {}
-    // An argument payload larger than the limit is dropped, not truncated:
-    // a truncated JSON object is a different call than the model wrote.
-    if (JSON.stringify(argsObject).length > maxArgumentsBytes) continue
-
-    out.push({
-      name: declared,
-      arguments: argsObject
-    })
+    if ((args != null && typeof args !== "object") || Array.isArray(args)) continue
+    const argsObject = args ?? {}
+    let key
+    try {
+      key = argumentKey(argsObject)
+    } catch {
+      continue
+    }
+    if (Buffer.byteLength(key, "utf8") > maxArgumentsBytes) continue
+    out.push({ name: declared, arguments: argsObject, argumentKey: key })
   }
   return out
 }

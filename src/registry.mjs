@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { normaliseBaseURL, joinPath } from "./core/url.mjs"
 import { createTransport, createRawTransport, fetchWithRedirects } from "./core/http.mjs"
 import { createCache, createBreaker, credentialIdentity } from "./core/cache.mjs"
@@ -11,6 +12,9 @@ import { parseJsonSafe } from "./core/session.mjs"
 import { openVault, defaultVaultPath } from "./core/vault.mjs"
 import { buildInfo } from "./core/version.mjs"
 import { createDiagnostics, statusClassOf } from "./core/diagnostics.mjs"
+import { observeResponseTime, recommendationRequest, recommendModels } from "./core/recommendations.mjs"
+import { createToolReplayLedger } from "./core/tool-replay.mjs"
+import { openDuckAiBrowser } from "./auth/duckai-browser.mjs"
 
 // The version has ONE source: package.json, read at runtime by
 // src/core/version.mjs. A hardcoded copy here drifted (2.1.0 while the
@@ -23,6 +27,20 @@ function positiveInt(value, fallback, maximum) {
 }
 
 const CONVERSATION_HEADER = "x-multiverse-conversation-id"
+const AGENT_SCOPE_HEADER = "x-multiverse-agent-scope"
+const TOOL_TURN_KEY_HEADER = "x-multiverse-tool-turn-key"
+
+function toolReplayError(status, code, message) {
+  return Response.json({ error: { message, type: "tool_turn_guard", code } }, { status })
+}
+
+function conversationScope(headers) {
+  const session = sessionKey(headers?.get(CONVERSATION_HEADER)) ?? sessionKey(headers?.get("x-opencode-session"))
+  if (!session) return undefined
+  const agentScope = headers?.get(AGENT_SCOPE_HEADER)
+  // The NUL separator cannot be present in an accepted session header.
+  return /^[a-f0-9]{64}$/.test(agentScope || "") ? `${session}\0agent:${agentScope}` : session
+}
 
 function sessionKey(value) {
   return typeof value === "string" && /^[a-zA-Z0-9._:-]{1,256}$/.test(value) ? value : undefined
@@ -92,7 +110,8 @@ export function defineProvider(adapter) {
           ? opts.diagnostics
           : null
     const transports = new Map()
-    const seenAccounts = new Set()
+    let activeSingleAccount = null
+    let webSessionNoticeShown = false
 
     // --- bridge mode: per-account contexts ---------------------------------
 
@@ -108,6 +127,7 @@ export function defineProvider(adapter) {
       const raw = createRawTransport({
         origin: runtime.apiBase,
         timeoutMs: cfg.timeoutMs,
+        maxRedirects: adapter.strictBridgeRoutes ? 0 : undefined,
         log
       })
 
@@ -134,13 +154,8 @@ export function defineProvider(adapter) {
           const map = (this._inflight ??= new Map())
           const running = map.get(op)
           if (running) return running
-          const promise = (async () => {
-            try {
-              return await loader()
-            } finally {
-              map.delete(op)
-            }
-          })()
+          // Register before invoking loader, including synchronous throws.
+          const promise = Promise.resolve().then(loader).finally(() => map.delete(op))
           map.set(op, promise)
           return promise
         }
@@ -200,14 +215,12 @@ export function defineProvider(adapter) {
 
     function guardAccount(credential) {
       if (adapter.allowMultiAccount !== false) return
-      const key = credentialIdentity(adapter.id, credential)
-      seenAccounts.add(key)
-      if (seenAccounts.size > 1) {
-        log.warn(
-          `${adapter.label} is configured as single-account. ` +
-            `${seenAccounts.size} accounts were loaded in this host.`
-        )
+      const fingerprint = credentialIdentity(adapter.id, credential)
+      const key = accounts.get(fingerprint)?.key ?? fingerprint
+      if (activeSingleAccount && activeSingleAccount !== key) {
+        throw new Error(`${adapter.label} web bridge supports one account per plugin instance. Restart the host after switching accounts, or use the separate Arena API provider.`)
       }
+      activeSingleAccount = key
     }
 
     // The fetch magpie calls. Chat completions are translated by the
@@ -221,6 +234,7 @@ export function defineProvider(adapter) {
     function bridgeFetch(account) {
       const chatPath = (cfg.chatPath || "/chat/completions").replace(/\/+$/, "")
       const modelsPath = new URL(joinPath(runtime.apiBase, "/models")).pathname
+      const exactChatPath = new URL(joinPath(runtime.apiBase, chatPath)).pathname
       return async function bridge(input, init = {}) {
         const url =
           input instanceof Request
@@ -258,9 +272,12 @@ export function defineProvider(adapter) {
             }))
           })
         }
-        const isChat = url.pathname.endsWith(chatPath) && method === "POST"
+        const isChat = method === "POST" && (adapter.strictBridgeRoutes ? url.pathname === exactChatPath : url.pathname.endsWith(chatPath))
 
         if (!isChat) {
+          if (adapter.strictBridgeRoutes) {
+            return Response.json({ error: { message: "Only the configured models and chat routes are available.", type: "invalid_request" } }, { status: 404 })
+          }
           const passthrough = await account.raw(url, {
             method: init.method || input?.method || "GET",
             headers: init.headers,
@@ -290,15 +307,35 @@ export function defineProvider(adapter) {
         // the lane keeps generating — burning quota for an answer nobody will
         // see, and holding the account's single-flight slot.
         const signal = init.signal || (input instanceof Request ? input.signal : undefined)
-        const started = Date.now()
+        const started = performance.now()
+        let reservation
+        let toolCallsIssued = false
 
         try {
           const headers = adapter.conversationSessions
             ? new Headers(init.headers ?? (input instanceof Request ? input.headers : undefined))
             : null
+          const scope = conversationScope(headers)
+          const turnKey = adapter.toolTurnReplayGuard ? headers?.get(TOOL_TURN_KEY_HEADER) : null
+          if (turnKey != null && Array.isArray(parsed.tools) && parsed.tools.length > 0) {
+            if (!scope || !sessionKey(turnKey)) return toolReplayError(400, "tool_turn_key_invalid",
+              "A tool-turn key requires a stable conversation session and 1–256 ASCII letters, digits or ._:-.")
+            let ledger = account.state.get("toolReplayLedger")
+            if (!ledger) {
+              ledger = createToolReplayLedger()
+              account.state.set("toolReplayLedger", ledger)
+            }
+            reservation = ledger.reserve(scope, turnKey)
+            if (reservation.state === "in-flight") return toolReplayError(409, "tool_turn_in_flight",
+              "This tool turn is already in progress. Wait for the original response.")
+            if (reservation.state === "issued") return toolReplayError(409, "tool_turn_already_issued",
+              "Tool calls were already issued for this turn. Check the original response or tool result before taking another action.")
+            if (reservation.state === "full") return toolReplayError(429, "tool_turn_guard_full",
+              "This account has too many protected tool turns. Wait rather than starting an unprotected retry.")
+          }
           const response = await adapter.chat(account, parsed, {
-            conversationSession: sessionKey(headers?.get(CONVERSATION_HEADER)) ??
-              sessionKey(headers?.get("x-opencode-session")),
+            conversationSession: scope,
+            onToolCallsIssued: reservation ? () => { toolCallsIssued = true } : undefined,
             ensureCatalogue: () => ensureCatalogue(account),
             opts,
             cfg,
@@ -310,11 +347,23 @@ export function defineProvider(adapter) {
                   account.raw(url, { ...options, signal: options.signal || signal })
               : account.raw
           })
+          const elapsedMs = performance.now() - started
+          const liveModels = account.state.get("catalogue")
+          // Compare only plain streaming calls with exact IDs. JSON and tool
+          // turns have different buffering; a 2xx is not stream completion.
+          if (opts.modelTiming === true && parsed.stream === true && !parsed.tools?.length &&
+            response?.ok && !signal?.aborted &&
+            typeof parsed.model === "string" && parsed.model !== "arena-direct" &&
+            liveModels && Object.hasOwn(liveModels, parsed.model) && !account.state.has("catalogueFailure")) {
+            const timings = account.state.get("modelTimings") || new Map()
+            observeResponseTime(timings, parsed.model, elapsedMs)
+            account.state.set("modelTimings", timings)
+          }
           diag?.record({
             provider: cfg.id,
             operation: "chat",
             statusClass: statusClassOf(response?.status ?? 200),
-            durationMs: Date.now() - started,
+            durationMs: performance.now() - started,
             retryCount: 0,
             cacheHit: false,
             breakerState: "closed",
@@ -330,7 +379,7 @@ export function defineProvider(adapter) {
             provider: cfg.id,
             operation: "chat",
             statusClass: signal?.aborted ? "abort" : "error",
-            durationMs: Date.now() - started,
+            durationMs: performance.now() - started,
             retryCount: 0,
             cacheHit: false,
             breakerState: "closed",
@@ -346,6 +395,8 @@ export function defineProvider(adapter) {
             }),
             { status: 502, headers: { "content-type": "application/json" } }
           )
+        } finally {
+          reservation?.finish?.(toolCallsIssued)
         }
       }
     }
@@ -465,7 +516,13 @@ export function defineProvider(adapter) {
         async "chat.headers"(input, output) {
           const providerId = input?.model?.providerID ?? input?.provider?.id
           const id = sessionKey(input?.sessionID)
-          if (providerId === cfg.id && id && output?.headers) output.headers[CONVERSATION_HEADER] = id
+          if (providerId !== cfg.id || !id || !output?.headers) return
+          output.headers[CONVERSATION_HEADER] = id
+          const agent = typeof input?.agent === "string" ? input.agent.trim() : ""
+          delete output.headers[AGENT_SCOPE_HEADER]
+          if (agent && agent.length <= 256) {
+            output.headers[AGENT_SCOPE_HEADER] = createHash("sha256").update(agent).digest("hex")
+          }
         }
       } : {}),
 
@@ -484,7 +541,14 @@ export function defineProvider(adapter) {
 
         methods: adapter.methods(opts),
 
-        actions: adapter.actions || [],
+        actions: adapter.bridge
+          ? [
+              { id: "provider-health", label: "Check provider health and installed version" },
+              { id: "recommend-models", label: "Recommend models from this account" },
+              { id: "duckai-browser", label: "Open Duck.ai in browser (no sign-in)" },
+              ...(adapter.actions || [])
+            ]
+          : adapter.actions || [],
 
         async loader(getAuth) {
           const auth = await getAuth()
@@ -501,6 +565,10 @@ export function defineProvider(adapter) {
               )
             }
             guardAccount(credential)
+            if (adapter.webSession && !webSessionNoticeShown) {
+              webSessionNoticeShown = true
+              log.warn("This web bridge uses your own account session. Review the provider terms before use; the official API, when available, is a separate entry.")
+            }
             const account = accountFor(credential)
 
             // Warm the session in the background; the first chat must not
@@ -554,7 +622,17 @@ export function defineProvider(adapter) {
             if (!credential) return auth
             const account = accountFor(credential)
             if (adapter.refreshAuth) {
-              return adapter.refreshAuth(auth, account)
+              const next = await adapter.refreshAuth(auth, account)
+              const rotated = adapter.credentialOf(next)
+              if (rotated) {
+                const key = credentialIdentity(adapter.id, rotated)
+                if (key !== account.key && (!accounts.has(key) || accounts.get(key) === account)) {
+                  if (account.rotationKey && account.rotationKey !== key) accounts.delete(account.rotationKey)
+                  accounts.set(key, account)
+                  account.rotationKey = key
+                }
+              }
+              return next
             }
             return auth
           }
@@ -656,6 +734,8 @@ export function defineProvider(adapter) {
         },
 
         async action(name, getAuth, payload) {
+          // Duck.ai is browser-only and needs no host auth or action payload.
+          if (name === "duckai-browser" && adapter.bridge) return openDuckAiBrowser()
           const auth = await getAuth?.()
           const token = tokenOf(auth)
 
@@ -716,6 +796,71 @@ export function defineProvider(adapter) {
               }
             } catch (error) {
               return { ok: false, message: safeErrorMessage(error?.message || "Session refresh failed") }
+            }
+          }
+
+          if (name === "recommend-models" && adapter.bridge) {
+            const request = recommendationRequest(payload)
+            if (!request) return {
+              ok: false,
+              message: "Use profile general, fast, coding, or long-context; minContext must be an integer and tools a boolean."
+            }
+            const credential = adapter.credentialOf(auth) || capturedCredential()
+            if (!credential) return { ok: false, message: "Sign in to get account-specific model recommendations." }
+            const account = accountFor(credential)
+            if (!await ensureCatalogue(account)) {
+              return { ok: false, message: "Live catalogue unavailable. Run refresh-models; no models were guessed from a fallback." }
+            }
+            const source = visibleModels(account.state.get("catalogue") || {}, account)
+            const result = recommendModels(source, account.state.get("modelTimings"), request)
+            const chat = adapter.chatReadiness?.(account, { catalogue: "live", modelCount: result.eligibleCount })?.verification ?? "not-checked"
+            const basis = result.ranking === "observed-response-ready" ? "ordered by observed response-ready time when available"
+              : result.ranking === "declared-context" ? "ordered by declared context" : "in catalogue order (not a speed ranking)"
+            const readiness = chat === "browser-verification-required" ? " Arena still requires browser verification." : ""
+            const suggestions = result.models.map(({ name }) => safeErrorMessage(name)).join(", ")
+            return {
+              ok: result.models.length > 0, profile: request.profile, chat, ...result,
+              message: result.models.length
+                ? `${suggestions} — ${basis}.${readiness} No chat was sent and the selected model was not changed.`
+                : `No model in this account's catalogue matches the requested bridge capabilities.${readiness}`
+            }
+          }
+
+          if (name === "provider-health" && adapter.bridge) {
+            const build = { ...buildInfo() }
+            const prefix = `${cfg.label} · v${build.version} (${build.runtime} ${build.runtimeVersion}).`
+            const credential = adapter.credentialOf(auth) || capturedCredential()
+            if (!credential) {
+              return {
+                ok: false, build, auth: "not-signed-in", catalogue: "not-checked", modelCount: 0,
+                chat: "not-checked", message: `${prefix} Sign in to check the live catalogue. No chat was sent.`
+              }
+            }
+
+            // Respect the catalogue cooldown and share in-flight requests with
+            // the picker. Explicit refresh-models is available to retry now.
+            const account = accountFor(credential)
+            const available = await ensureCatalogue(account)
+            const models = account.state.get("catalogue")
+            const failure = available ? undefined : account.state.get("catalogueFailure")
+            const catalogue = available ? "available" : models ? "cached" : "unavailable"
+            const modelCount = Object.keys(visibleModels(models || {}, account)).length
+            const authState = failure === "session-unavailable" || failure === "unauthorized"
+              ? "session-unavailable" : "credential-configured"
+            const readiness = adapter.chatReadiness?.(account, { catalogue: available ? "live" : catalogue, modelCount })
+            const chat = readiness?.verification || "not-checked"
+            const explanation = available
+              ? `Catalogue available (${modelCount} selectable models).`
+              : `${models ? `Showing ${modelCount} cached models` : "Live catalogue unavailable"}${failure ? ` (${failure})` : ""}.`
+            const next = chat === "browser-verification-required"
+              ? "Arena requires browser verification; use arena-open-browser to test directly."
+              : chat === "one-attempt-available" ? "One attempt is staged; Arena must still accept it."
+                : "Chat execution has not been tested."
+            return {
+              ok: available && modelCount > 0 && chat !== "browser-verification-required",
+              build, auth: authState, catalogue, modelCount, chat,
+              ...(failure ? { failure } : {}),
+              message: `${prefix} ${explanation} ${next} No chat was sent.`
             }
           }
 
@@ -825,7 +970,7 @@ export function defineProvider(adapter) {
         id: cfg.id,
 
         async models(provider, { auth } = {}) {
-          const known = Object.keys(provider?.models || {}).length ? provider.models : adapter.fallbackModels
+          const known = !adapter.strictBridgeRoutes && Object.keys(provider?.models || {}).length ? provider.models : adapter.fallbackModels
           const token = tokenOf(auth)
 
           if (adapter.bridge) {
@@ -869,9 +1014,13 @@ export function defineProvider(adapter) {
         if (!force && now - (account.state.get("catalogueUpdatedAt") ?? -Infinity) < cfg.modelsTtlMs) {
           return true
         }
+        let failure = "transport-error"
         try {
           const session = adapter.session ? await adapter.session(account) : ""
-          if (adapter.session && !session) throw new Error("No catalogue session")
+          if (adapter.session && !session) {
+            failure = "session-unavailable"
+            throw new Error("No catalogue session")
+          }
           const headers = session
             ? adapter.headers(account, session, { accept: "application/json" })
             : { accept: "application/json", "user-agent": account.userAgent }
@@ -879,6 +1028,8 @@ export function defineProvider(adapter) {
           const response = await account.raw(cfg.modelsPath, { method: "GET", headers, signal })
           if (!response.ok) {
             void response.body?.cancel().catch(() => {})
+            failure = response.status === 401 ? "unauthorized" : response.status === 403 ? "access-denied"
+              : response.status === 402 ? "payment-required" : response.status === 429 ? "rate-limited" : "upstream-error"
             throw new Error(`Catalogue HTTP ${response.status}`)
           }
           const payload = await readModelCatalogue(response, signal)
@@ -888,6 +1039,7 @@ export function defineProvider(adapter) {
           const modes = adapter.mapModelModes?.(payload, models)
           const hasModeSections = modes && (modes.coding.sections.length || modes.agent.sections.length)
           if (!models || (!Object.keys(models).length && !hasModeSections && !adapter.isAuthoritativeEmptyCatalogue?.(payload))) {
+            failure = "invalid-catalogue"
             throw new Error("No usable catalogue entries")
           }
 
@@ -896,10 +1048,12 @@ export function defineProvider(adapter) {
           account.state.set("catalogue", models)
           account.state.set("catalogueUpdatedAt", Date.now())
           account.state.delete("catalogueRetryAt")
+          account.state.delete("catalogueFailure")
           log.debug(`${adapter.id}: catalogue loaded with ${Object.keys(models).length} models`)
           return true
         } catch {
           account.state.set("catalogueRetryAt", Date.now() + 10_000)
+          account.state.set("catalogueFailure", failure)
           log.debug(`${adapter.id}: live catalogue unavailable; keeping the last usable list`)
           return false
         }
