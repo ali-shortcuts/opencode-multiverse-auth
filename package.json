@@ -64,11 +64,12 @@
     "prepack": "node scripts/build-version.mjs",
     "postpack": "node scripts/build-version.mjs --clean",
     "build": "tsc -p tsconfig.json",
-    "test": "vitest run",
+    "test": "npx --yes bun test",
+    "test:vitest": "vitest run",
     "test:coverage": "vitest run --coverage",
-    "test:legacy": "bun test",
+    "test:legacy": "npx --yes bun test",
     "check": "bun test && bun --check index.mjs",
-    "doctor": "npm run -s build && node dist/cli.js doctor",
+    "doctor": "node bin/opencode-multiverse-auth.mjs doctor",
     "doctor:legacy": "node bin/opencode-multiverse-auth.mjs doctor",
     "typecheck": "tsc --noEmit",
     "prepublishOnly": "npm run build"
@@ -84,7 +85,7 @@
   },
   "bin": {
     "opencode-multiverse-auth": "./bin/opencode-multiverse-auth.mjs",
-    "opencode-multiverse-auth-doctor": "./dist/cli.js"
+    "opencode-multiverse-auth-doctor": "./bin/opencode-multiverse-auth.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.19.4",

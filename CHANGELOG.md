@@ -8,6 +8,7 @@ All notable changes to this project are documented here, following
 
 ### Added
 
+- Contract-aware public-provider catalogue checking and the TypeScript model registry.
 - Official AskAI Pro/Max API lane with required configured base URL.
 - Gemma models via OpenRouter as a filtered upstream alias.
 - T3 Chat and AskAI web browser handoffs with no executable model catalogue.
@@ -17,6 +18,20 @@ All notable changes to this project are documented here, following
 - Duck.ai, AskAI web, and T3 Chat now fail closed as action-only browser lanes;
   they no longer expose models that Magpie cannot execute.
 - OpenCode 1.x and 2.x exports include the new lanes while preserving existing exports.
+
+## [5.0.0] - 2026-12-09
+
+### Added
+
+- Official AskAI Pro/Max API lane with required configured base URL.
+- Gemma models via OpenRouter as a filtered upstream alias.
+- T3 Chat and AskAI web browser handoffs with no executable model catalogue.
+- TypeScript model registry, plugin and gateway build outputs.
+
+### Changed
+
+- OpenCode 1.x and 2.x exports include the new lanes while preserving existing exports.
+- Provider catalogues use bounded cache metadata and fail-closed capability handling.
 
 ## [4.0.0] - 2026-12-09
 
@@ -333,5 +348,6 @@ All notable changes to this project are documented here, following
 - Protocol notes last verified 2026-12-05 (PROTOCOL-ARENA.md,
   PROTOCOL-INFINALL.md).
 
-[Unreleased]: https://github.com/ali-shortcuts/opencode-multiverse-auth/compare/v2.2.0...HEAD
+[Unreleased]: https://github.com/ali-shortcuts/opencode-multiverse-auth/compare/v5.0.0...HEAD
+[5.0.0]: https://github.com/ali-shortcuts/opencode-multiverse-auth/releases/tag/v5.0.0
 [2.2.0]: https://github.com/ali-shortcuts/opencode-multiverse-auth/releases/tag/v2.2.0

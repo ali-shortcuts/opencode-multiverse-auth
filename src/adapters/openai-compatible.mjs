@@ -27,14 +27,15 @@ export function makeOpenAICompatibleAdapter({
   notice,
   actions = [],
   modelFilter,
-  requiresApiBase = false
+  requiresApiBase = false,
+  kind = "official-api"
 }) {
   return {
     id,
     label,
     sdk: "@ai-sdk/openai-compatible",
     bridge: false,
-    kind: "official-api",
+    kind,
     executable: true,
     requiresApiBase,
     ...(authScheme ? { authScheme } : {}),

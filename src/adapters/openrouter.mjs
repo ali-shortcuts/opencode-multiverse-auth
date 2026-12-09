@@ -10,15 +10,16 @@ function mapOpenRouterModels(payload, defaults = {}) {
       ? Number(raw.top_provider.max_completion_tokens)
       : defaults.limit?.output || 16384
     const pricing = raw.pricing || {}
-    const toolCall = Array.isArray(raw.supported_parameters)
-      ? raw.supported_parameters.includes("tools")
-      : /gpt|claude|gemini|llama|mistral|qwen|deepseek/i.test(raw.id)
+    // Metadata is the source of truth. An absent capability is intentionally
+    // false; guessing from a model name causes tool requests to fail at runtime.
+    const toolCall = Array.isArray(raw.supported_parameters) && raw.supported_parameters.includes("tools")
+    const reasoning = Array.isArray(raw.supported_parameters) && raw.supported_parameters.includes("reasoning")
     models[raw.id] = {
       id: raw.id,
       name: typeof raw.name === "string" && raw.name ? raw.name : raw.id,
       limit: { context, output },
       tool_call: toolCall,
-      reasoning: raw.supported_parameters?.includes?.("reasoning") === true,
+      reasoning,
       attachment: modalities.includes("image") || modalities.includes("file"),
       ...(pricing.prompt === "0" && pricing.completion === "0" ? { free: true } : {})
     }

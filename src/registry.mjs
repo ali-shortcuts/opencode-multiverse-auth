@@ -416,7 +416,9 @@ export function defineProvider(adapter) {
     const probeState = new Map()
 
     function scheduleProbe(token) {
-      if (opts.autodetect === false || adapter.bridge) return
+      // Discovery is an explicit opt-in for provider contracts that require a
+      // configured base. Those lanes must never guess endpoint paths or auth.
+      if (opts.autodetect === false || adapter.bridge || adapter.requiresApiBase) return
       const account = credentialIdentity(adapter.id, token)
       if (probeState.has(account)) return
       probeState.set(account, "started")

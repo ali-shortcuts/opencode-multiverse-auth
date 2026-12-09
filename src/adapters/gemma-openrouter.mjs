@@ -1,20 +1,22 @@
+import { makeOpenAICompatibleAdapter, apiKeyCredential } from "./openai-compatible.mjs"
 import { openrouterAdapter } from "./openrouter.mjs"
 
 const gemmaFallback = Object.fromEntries(
   Object.entries(openrouterAdapter.fallbackModels || {}).filter(([id]) => id.startsWith("google/gemma-"))
 )
 
-export const gemmaOpenrouterAdapter = {
-  ...openrouterAdapter,
+export const gemmaOpenrouterAdapter = makeOpenAICompatibleAdapter({
   id: "gemma-openrouter",
   label: "Gemma models via OpenRouter",
   kind: "upstream-alias",
-  executable: true,
+  apiBase: openrouterAdapter.defaults.apiBase,
+  vault: openrouterAdapter.defaults.vault,
+  modelsTtlMs: openrouterAdapter.defaults.modelsTtlMs,
+  methods: openrouterAdapter.methods,
+  credentialOf: (auth) => apiKeyCredential(auth, { pattern: /^sk-or-[A-Za-z0-9_-]{20,}$/, minLength: 26 }),
+  headers: openrouterAdapter.headers,
   fallbackModels: gemmaFallback,
-  mapModels(payload, defaults) {
-    const models = openrouterAdapter.mapModels(payload, defaults)
-    return Object.fromEntries(Object.entries(models).filter(([id, model]) =>
-      id.startsWith("google/gemma-") || /\bgemma\b/i.test(String(model?.name || ""))
-    ))
-  }
-}
+  modelDefaults: openrouterAdapter.modelDefaults,
+  mapModels: openrouterAdapter.mapModels,
+  modelFilter: (_model, id) => id.startsWith("google/gemma-")
+})

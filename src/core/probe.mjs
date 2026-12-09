@@ -47,6 +47,8 @@ export async function probeContract({ origin, token, timeoutMs = 8000, log }) {
         const url = `${apiBase}${path}`
         if (url.includes("/v1/v1/")) continue
 
+        const candidate = new URL(url)
+        if (candidate.origin !== root.origin) continue
         const result = await tryOnce(url, token, scheme, timeoutMs)
         if (!result.ok) continue
 
