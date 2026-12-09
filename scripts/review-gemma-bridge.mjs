@@ -3,6 +3,7 @@
 import { chromium } from "playwright-core"
 import { mkdir, writeFile } from "node:fs/promises"
 import { pathToFileURL } from "node:url"
+import { freshChat, discoverModels, selectModel } from "../src/browser/ui.mjs"
 import { siteById } from "../src/browser/sites.mjs"
 import { setTimeout as delay } from "node:timers/promises"
 import { BrowserRuntime } from "../src/browser/runtime.mjs"
@@ -20,7 +21,8 @@ export const GEMMA_CANDIDATE = Object.freeze({
 })
 
 export async function reviewGemmaBridge() {
-  if (process.env.CI !== "true" || process.env.MULTIVERSE_GEMMA_BRIDGE_REVIEW !== "yes") throw new Error("GEMMA_BRIDGE_OPT_IN_REQUIRED")
+  const preparationOnly = process.env.MULTIVERSE_GEMMA_BRIDGE_REVIEW === "prepare"
+  if (process.env.CI !== "true" || !["yes", "prepare"].includes(process.env.MULTIVERSE_GEMMA_BRIDGE_REVIEW)) throw new Error("GEMMA_BRIDGE_OPT_IN_REQUIRED")
   const report = { id: "gemma", timestamp: new Date().toISOString(), liveChatVerified: false, stage: "launch", firstCompleted: false, secondCompleted: false }
   const browser = await chromium.launch({ headless: false, chromiumSandbox: false })
   const context = await browser.newContext({ acceptDownloads: false })
@@ -42,6 +44,21 @@ export async function reviewGemmaBridge() {
     const selected = [...models.values()].filter((model) => model.name === selectedLabel)
     if (selected.length !== 1) throw new Error("BROWSER_CURRENT_MODEL_AMBIGUOUS")
     report.selectedUiLabel = selected[0].name
+    if (preparationOnly) {
+      report.stage = "prepare-new-tab"
+      const page = await context.newPage()
+      await page.goto(siteById("gemma").url, { waitUntil: "domcontentloaded", timeout: 35000 })
+      report.stage = "prepare-new-chat"
+      await freshChat(page, siteById("gemma"), GEMMA_CANDIDATE)
+      report.stage = "prepare-new-tab-catalogue"
+      const newModels = await discoverModels(page, siteById("gemma"), GEMMA_CANDIDATE)
+      const match = newModels.get(selected[0].id)
+      if (!match) throw new Error("BROWSER_MODEL_UNAVAILABLE")
+      report.stage = "prepare-model-selection"
+      await selectModel(page, GEMMA_CANDIDATE, match)
+      report.stage = "preparation-complete-no-dispatch"
+      report.dispatchAttempted = false
+    } else {
     const firstRequest = { model: selected[0].id, messages: [{ role: "user", content: "Reply with the single word OK." }] }
     report.stage = "first-turn"
     const first = await runtime.chatTurn(profile, firstRequest)
@@ -62,15 +79,17 @@ export async function reviewGemmaBridge() {
     report.retryServedFromMemory = cached.cached === true && cached.text === second.text
     report.stage = "two-turn-runtime-flow-completed"
     // Still not Magpie/Google/second-model/seven-site acceptance.
+    }
   } catch (error) {
     report.error = String(error.message).match(/^BROWSER_[A-Z_]+|net::[A-Z_]+/)?.[0] || "GEMMA_BRIDGE_REVIEW_FAILED"
     report.errorType = error.name
-    if (report.stage === "discover-models") {
+    if (report.stage === "discover-models" || preparationOnly) {
       // Clean guest page, before any dispatch. Keep only a bounded first line
       // to distinguish selector/JS errors; no stack, paths, URLs or identifiers.
       report.discoveryDiagnostic = String(error.message).split("\n")[0]
         .replace(/https?:\/\/\S+|[a-f0-9]{8}-[a-f0-9-]{27,}/gi, "[redacted]").slice(0, 250)
     }
+    if (preparationOnly) report.dispatchAttempted = false
     const pages = context.pages()
     const page = pages[pages.length - 1]
     if (page) {

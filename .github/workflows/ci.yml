@@ -131,7 +131,7 @@ jobs:
 
   gemma-bridge-review:
     name: opted-in Gemma two-turn runtime research
-    if: github.repository == 'ali-shortcuts/opencode-multiverse-auth' && github.event_name == 'push' && contains(github.event.head_commit.message, '[gemma-bridge-review]')
+    if: github.repository == 'ali-shortcuts/opencode-multiverse-auth' && github.event_name == 'push' && (contains(github.event.head_commit.message, '[gemma-bridge-review]') || contains(github.event.head_commit.message, '[gemma-prepare-review]'))
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
@@ -144,7 +144,7 @@ jobs:
       - name: Two guest turns through BrowserRuntime, no replay on failure
         env:
           CI: 'true'
-          MULTIVERSE_GEMMA_BRIDGE_REVIEW: 'yes'
+          MULTIVERSE_GEMMA_BRIDGE_REVIEW: ${{ contains(github.event.head_commit.message, '[gemma-prepare-review]') && 'prepare' || 'yes' }}
         run: xvfb-run --auto-servernum node scripts/review-gemma-bridge.mjs
       - uses: actions/upload-artifact@v4
         if: always()
