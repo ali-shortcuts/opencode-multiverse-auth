@@ -32,6 +32,7 @@ export class ModelRegistry {
   private readonly clock: () => number;
   private readonly cache = new Map<string, CacheEntry>();
   private readonly errors = new Map<string, LaneHealthError>();
+  private readonly refreshingLanes = new Map<string, Promise<ModelInfo[]>>();
   private refreshTimer: NodeJS.Timeout | null = null;
   private refreshing: Promise<void> | null = null;
 
@@ -49,25 +50,31 @@ export class ModelRegistry {
   async refreshLane(laneId: string): Promise<ModelInfo[]> {
     const source = this.sources[laneId];
     if (!source) return [];
-    try {
-      const models = await source();
-      this.cache.set(laneId, { models, fetchedAt: this.clock() });
-      this.errors.delete(laneId);
-      this.logger?.debug("registry_models_fetched", { lane: laneId, count: models.length });
-      return models;
-    } catch (err) {
-      const hadGood = this.cache.has(laneId);
-      const message = err instanceof Error ? err.message : String(err);
-      this.errors.set(laneId, { message, at: new Date().toISOString() });
-      this.logger?.warn("registry_models_fetch_failed", {
-        lane: laneId,
-        hadGood,
-        error: message
-      });
-      // keep last known good list; never fall back to a hardcoded list
-      // after the first successful fetch
-      return this.cache.get(laneId)?.models ?? [];
-    }
+    const inFlight = this.refreshingLanes.get(laneId);
+    if (inFlight) return inFlight;
+    const refresh = (async () => {
+      try {
+        const models = await source();
+        this.cache.set(laneId, { models, fetchedAt: this.clock() });
+        this.errors.delete(laneId);
+        this.logger?.debug("registry_models_fetched", { lane: laneId, count: models.length });
+        return models;
+      } catch (err) {
+        const hadGood = this.cache.has(laneId);
+        const message = err instanceof Error ? err.message : String(err);
+        this.errors.set(laneId, { message, at: new Date().toISOString() });
+        this.logger?.warn("registry_models_fetch_failed", {
+          lane: laneId,
+          hadGood,
+          error: message
+        });
+        // keep last known good list; never fall back to a hardcoded list
+        // after the first successful fetch
+        return this.cache.get(laneId)?.models ?? [];
+      }
+    })().finally(() => this.refreshingLanes.delete(laneId));
+    this.refreshingLanes.set(laneId, refresh);
+    return refresh;
   }
 
   async refreshAll(): Promise<void> {

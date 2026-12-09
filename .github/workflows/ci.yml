@@ -8,15 +8,29 @@ on:
 
 jobs:
   test:
-    name: test (${{ matrix.os }}, bun ${{ matrix.bun }})
+    name: test (${{ matrix.os }}, node ${{ matrix.node }}, bun ${{ matrix.bun }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     continue-on-error: ${{ matrix.bun == 'canary' }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        bun: [latest, canary]
+        include:
+          - os: ubuntu-latest
+            node: 20
+            bun: latest
+          - os: ubuntu-latest
+            node: 22
+            bun: latest
+          - os: macos-latest
+            node: 22
+            bun: latest
+          - os: windows-latest
+            node: 22
+            bun: latest
+          - os: ubuntu-latest
+            node: 22
+            bun: canary
     steps:
       - uses: actions/checkout@v4
 
@@ -26,7 +40,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: ${{ matrix.node }}
 
       - name: protocol reference freshness reminder
         if: github.event_name == 'schedule' && matrix.os == 'ubuntu-latest' && matrix.bun == 'latest'
@@ -55,6 +69,10 @@ jobs:
 
       - name: test
         run: bun test --timeout 20000
+
+      - name: deterministic benchmark smoke
+        if: matrix.os == 'ubuntu-latest' && matrix.bun == 'latest' && matrix.node == 22
+        run: npm run benchmark
 
   # Publishing once shipped a tarball missing an entry point (PR #4), and the
   # unit tests could not see it because they import from the checkout. This
@@ -113,6 +131,11 @@ jobs:
             // The test/tooling surface.
             const full = await import('opencode-multiverse-auth/index.mjs');
             assert.ok(full._internal, 'index.mjs did not expose _internal');
+
+            const typedPlugin = await import('opencode-multiverse-auth/plugin');
+            assert.ok(typeof typedPlugin.default.setup === 'function', 'plugin export did not load');
+            const gateway = await import('opencode-multiverse-auth/gateway');
+            assert.ok(typeof gateway.ModelRegistry === 'function', 'gateway export did not load');
 
             // A plugin actually instantiates from the installed copy.
             const live = await v1.InfinallAuthPlugin({});
