@@ -89,6 +89,11 @@ jobs:
         with:
           node-version: 22
 
+      - name: build package outputs
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
       - name: every declared file exists
         run: |
           node -e "

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { tmpdir } from "node:os"
+import { tmpdir, platform } from "node:os"
 import { loadCatalogue, saveCatalogue } from "../src/core/catalogue-cache.mjs"
 import { openrouterAdapter } from "../src/adapters/openrouter.mjs"
 import { gemmaOpenrouterAdapter } from "../src/adapters/gemma-openrouter.mjs"
@@ -36,8 +36,10 @@ describe("release hardening", () => {
     const loaded = loadCatalogue(key, { path, now: 1_700_000_000_002 })
     expect(Object.keys(loaded.models)).toEqual(["google/gemma-test"])
     expect(readFileSync(path, "utf8")).not.toContain("Authorization")
-    expect(statSync(path).mode & 0o777).toBe(0o600)
-    expect(statSync(dir).mode & 0o777).toBe(0o700)
+    if (platform() !== "win32") {
+      expect(statSync(path).mode & 0o777).toBe(0o600)
+      expect(statSync(dir).mode & 0o777).toBe(0o700)
+    }
   })
 
   test("OpenRouter unknown capabilities are false and Gemma has an isolated filter", () => {
