@@ -35,11 +35,37 @@ describe("closed browser-only policy", () => {
     expect(() => selectorMap(siteById("duckai"), { modelIdAttribute: "onclick" })).toThrow()
     expect(() => requireChatMapping({ composer: "textarea" })).toThrow("BROWSER_MAPPING_REQUIRED")
   })
-  test("unmapped sign-in fails with actionable mapping error before launching", async () => {
-    const runtime = new BrowserRuntime("duckai")
-    await expect(runtime.authorize()).rejects.toThrow("BROWSER_MAPPING_REQUIRED")
-    await runtime.dispose()
-  })
+  for (const site of SITES.filter((site) => !Object.keys(site.selectors).length)) {
+    for (const mode of ["browser", "cookies"]) {
+      test(`${site.id} ${mode}: opens setup without falsely connecting an unmapped site`, async () => {
+        const runtime = new BrowserRuntime(site.id)
+        const navigations = []
+        let opened = 0, closed = 0
+        const page = { goto: async (url) => navigations.push(url) }
+        runtime.context = async () => {
+          opened++
+          return { pages: () => [page], close: async () => { closed++ } }
+        }
+        try {
+          const flow = await runtime.authorize(mode)
+          expect(opened).toBe(1)
+          // Cookie mode deliberately navigates only after a scoped import.
+          expect(navigations).toEqual(mode === "browser" ? [site.url] : [])
+          expect(flow.instructions).toContain("not configured")
+          const html = await (await fetch(flow.url)).text()
+          expect(html).toContain("BROWSER_MAPPING_REQUIRED")
+          expect(html).toContain("not a successful plugin connection")
+          const response = await fetch(flow.url, { method: "POST", headers: { origin: new URL(flow.url).origin } })
+          expect(response.status).toBe(409)
+          expect(await response.text()).toContain("BROWSER_MAPPING_REQUIRED")
+          expect(runtime.catalogues.size).toBe(0)
+          await runtime.dispose()
+          await expect(flow.callback()).rejects.toThrow("BROWSER_SIGN_IN_CANCELLED")
+          expect(closed).toBe(1)
+        } finally { await runtime.dispose() }
+      })
+    }
+  }
   test("credentials are local profile references, bound to a site", () => {
     const auth = { type: "oauth", access: uuid, refresh: "browser:duckai" }
     expect(profileOf(auth, "duckai")).toBe(uuid)

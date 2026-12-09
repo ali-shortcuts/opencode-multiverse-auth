@@ -2,7 +2,7 @@
 
 ## Scope
 
-This test evidence was recorded in the repository checkout on the session's working branch. The major-version number is **6.0.0, unreleased**. The owner subsequently authorized finalizing/merging an installable test baseline, with live Magpie acceptance to follow. Merge is therefore no longer conditional on live acceptance for this test baseline. Source pushes, merge and an installable tarball do not establish live-site readiness or constitute npm publication; the incomplete site mappings below remain blockers to claiming seven working integrations.
+This test evidence was recorded in the repository checkout on the session's working branch. The major-version number is **6.0.1, unreleased test build**. The owner subsequently authorized finalizing/merging an installable test baseline, with live Magpie acceptance to follow. Merge is therefore no longer conditional on live acceptance for this test baseline. Source pushes, merge and an installable tarball do not establish live-site readiness or constitute npm publication; the incomplete site mappings below remain blockers to claiming seven working integrations.
 
 The unit suite intentionally changed with the architecture: tests for the deleted official/API-key adapters, direct web-protocol replay, email/password auth and manual cookie capture were retired with those implementations. They were not run unchanged and declared passing. Independent core utility tests were retained; new browser-specific regression coverage was added. See CHANGELOG.md and the repository diff for the migration.
 
@@ -11,7 +11,7 @@ The unit suite intentionally changed with the architecture: tests for the delete
 | Check | Result | What it establishes |
 |---|---|---|
 | `npm run typecheck` | passed | TypeScript surfaces build/typecheck |
-| `npm test` | **329 passed, 0 failed**, 29 test files | Unit, policy, host registration, confirmation security, profile path/config checks, retained core tests and unconditional CI security-audit regression |
+| `npm test` | **340 passed, 0 failed**, 29 test files | Unit, policy, host registration, confirmation security, profile path/config checks, retained core tests and unconditional CI security-audit regression |
 | `npm run test:browser` with installed test Chromium | **24 passed, 0 failed** | Real browser against synthetic UI fixtures; see below |
 | `npm run benchmark` | passed, 2,000 fixture models, one concurrent refresh | Registry utility sanity, not website speed |
 | `node examples/smoke.mjs` | passed | Exactly seven providers, two `oauth` methods each, zero invented startup models; no browser launch |
@@ -102,3 +102,7 @@ The sandbox has restricted outbound connectivity. These failures do **not** esta
 - All providers/models within G4F's provider selector or virtualized/lazy-loaded pickers. The generic driver reads the mapped picker for its current UI provider only.
 
 Use the per-site evidence, selector contract and **Done checklist** in [BROWSER-MAPPING.fa.md](BROWSER-MAPPING.fa.md) before marking a site live-verified. Tests passing is not permission to change that status automatically.
+
+## 6.0.1 setup regression
+
+The owner's Magpie screenshot showed `BROWSER_MAPPING_REQUIRED` before a browser opened. This was caused by `authorize()` requiring the chat map before launching the browser, not by a failed website login. Browser setup now opens without that map, but the helper clearly refuses successful confirmation when mapping is missing. Twelve unit cases (six sites, two methods each) verify browser-context access, navigation ordering, explicit warning, HTTP 409 confirmation, no catalogue, cancellation and cleanup. A further real-Chromium synthetic test covers opening the fixture with no mapping and no submission; its result must be recorded separately after execution. This change does not supply the missing live DOM maps.
