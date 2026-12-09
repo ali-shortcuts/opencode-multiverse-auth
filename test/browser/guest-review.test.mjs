@@ -37,3 +37,14 @@ test("full Gemma bridge research requires separate opt-in; text identity is an e
   expect(() => selectorMap(siteById("gemma"), { modelTrigger: "#picker", modelOptions: '[role="menuitem"]', modelIdAttribute: "text" })).not.toThrow()
   expect(() => selectorMap(siteById("gemma"), { modelTrigger: "#picker", modelOptions: '[role="menuitem"]', modelIdAttribute: "onclick" })).toThrow("INVALID_MODEL_ATTRIBUTE")
 })
+
+test("Gemma preparation mode has no guest dispatch path", async () => {
+  const source = readFileSync(new URL("../../scripts/review-gemma-bridge.mjs", import.meta.url), "utf8")
+  const preparation = source.split("if (preparationOnly) {")[1].split("} else {")[0]
+  expect(preparation).toContain("await freshChat(")
+  expect(preparation).toContain("await selectModel(")
+  expect(preparation).toContain('report.stage = "preparation-complete-no-dispatch"')
+  expect(preparation).not.toContain("chatTurn(")
+  expect(preparation).not.toContain("sendChat(")
+  expect(source).toContain('report.dispatchAttempted = false')
+})

@@ -59,26 +59,26 @@ export async function reviewGemmaBridge() {
       report.stage = "preparation-complete-no-dispatch"
       report.dispatchAttempted = false
     } else {
-    const firstRequest = { model: selected[0].id, messages: [{ role: "user", content: "Reply with the single word OK." }] }
-    report.stage = "first-turn"
-    const first = await runtime.chatTurn(profile, firstRequest)
-    report.firstCompleted = true
-    report.firstExactExpected = first.text.trim().replace(/[.!]/g, "") === "OK"
-    if (!report.firstExactExpected) throw new Error("BROWSER_UNEXPECTED_RESEARCH_REPLY")
-    const nextRequest = { model: selected[0].id, conversation_id: first.conversationId, messages: [...firstRequest.messages,
-      { role: "assistant", content: first.text }, { role: "user", content: "What word did you just reply with? Reply with that word only." }] }
-    report.stage = "same-tab-follow-up"
-    const second = await runtime.chatTurn(profile, nextRequest)
-    report.secondCompleted = true
-    report.sameConversationId = first.conversationId === second.conversationId
-    report.followUpExactExpected = second.text.trim().replace(/[.!]/g, "") === "OK"
-    report.managedConversationCount = runtime.pool(profile).entries.size
-    report.openPageCount = context.pages().length
-    report.stage = "local-cached-retry"
-    const cached = await runtime.chatTurn(profile, nextRequest)
-    report.retryServedFromMemory = cached.cached === true && cached.text === second.text
-    report.stage = "two-turn-runtime-flow-completed"
-    // Still not Magpie/Google/second-model/seven-site acceptance.
+      const firstRequest = { model: selected[0].id, messages: [{ role: "user", content: "Reply with the single word OK." }] }
+      report.stage = "first-turn"
+      const first = await runtime.chatTurn(profile, firstRequest)
+      report.firstCompleted = true
+      report.firstExactExpected = first.text.trim().replace(/[.!]/g, "") === "OK"
+      if (!report.firstExactExpected) throw new Error("BROWSER_UNEXPECTED_RESEARCH_REPLY")
+      const nextRequest = { model: selected[0].id, conversation_id: first.conversationId, messages: [...firstRequest.messages,
+        { role: "assistant", content: first.text }, { role: "user", content: "What word did you just reply with? Reply with that word only." }] }
+      report.stage = "same-tab-follow-up"
+      const second = await runtime.chatTurn(profile, nextRequest)
+      report.secondCompleted = true
+      report.sameConversationId = first.conversationId === second.conversationId
+      report.followUpExactExpected = second.text.trim().replace(/[.!]/g, "") === "OK"
+      report.managedConversationCount = runtime.pool(profile).entries.size
+      report.openPageCount = context.pages().length
+      report.stage = "local-cached-retry"
+      const cached = await runtime.chatTurn(profile, nextRequest)
+      report.retryServedFromMemory = cached.cached === true && cached.text === second.text
+      report.stage = "two-turn-runtime-flow-completed"
+      // Still not Magpie/Google/second-model/seven-site acceptance.
     }
   } catch (error) {
     report.error = String(error.message).match(/^BROWSER_[A-Z_]+|net::[A-Z_]+/)?.[0] || "GEMMA_BRIDGE_REVIEW_FAILED"
