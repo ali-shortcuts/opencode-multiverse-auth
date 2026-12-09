@@ -2,11 +2,12 @@ import { defineProvider } from "./src/registry.mjs"
 import { infinallAdapter } from "./src/adapters/infinall.mjs"
 import { arenaAdapter } from "./src/adapters/arena.mjs"
 import { arenaApiAdapter, ARENA_API_BASE } from "./src/adapters/arena-api.mjs"
+import { googleGeminiAdapter, GOOGLE_GEMINI_API_BASE } from "./src/adapters/google-gemini.mjs"
 import { g4fFreeAdapter } from "./src/adapters/g4f-free.mjs"
 import { g4fGroqAdapter } from "./src/adapters/g4f-groq.mjs"
 import { g4fAdapter } from "./src/adapters/g4f.mjs"
 import { openrouterAdapter } from "./src/adapters/openrouter.mjs"
-import { askaiAdapter } from "./src/adapters/askai.mjs"
+import { askaiAdapter, ASKAI_API_BASE } from "./src/adapters/askai.mjs"
 import { duckaiAdapter } from "./src/adapters/duckai.mjs"
 
 import * as url from "./src/core/url.mjs"
@@ -44,11 +45,26 @@ export const ArenaApiPlugin = (input, opts) => officialArena(input, {
   modelsPath: "/models", chatPath: "/chat/completions", vault: false
 })
 
+const officialAskAI = defineProvider(askaiAdapter)
+export const AskAIPlugin = (input, opts) => officialAskAI(input, {
+  ...opts,
+  // API keys are only sent to AskAI's documented first-party API origin.
+  apiBase: ASKAI_API_BASE, providerId: askaiAdapter.id,
+  modelsPath: "/models", chatPath: "/chat/completions", vault: false
+})
+
+const officialGoogleGemini = defineProvider(googleGeminiAdapter)
+export const GoogleGeminiPlugin = (input, opts) => officialGoogleGemini(input, {
+  ...opts,
+  // Keep the Google API key bound to Google's documented compatibility API.
+  apiBase: GOOGLE_GEMINI_API_BASE, providerId: googleGeminiAdapter.id,
+  modelsPath: "/models", chatPath: "/chat/completions", vault: false
+})
+
 export const G4FFreePlugin = defineProvider(g4fFreeAdapter)
 export const G4FGroqPlugin = defineProvider(g4fGroqAdapter)
 export const G4FPlugin = defineProvider(g4fAdapter)
 export const OpenRouterPlugin = defineProvider(openrouterAdapter)
-export const AskAIPlugin = defineProvider(askaiAdapter)
 export const DuckAIPlugin = defineProvider(duckaiAdapter)
 
 // _internal is a plain object, never a function, so hosts do not mistake
@@ -57,11 +73,13 @@ export const _internal = {
   defineProvider,
   infinallAdapter,
   arenaAdapter,
+  arenaApiAdapter,
+  askaiAdapter,
+  googleGeminiAdapter,
   g4fFreeAdapter,
   g4fGroqAdapter,
   g4fAdapter,
   openrouterAdapter,
-  askaiAdapter,
   duckaiAdapter,
   probeContract,
   diagnose,

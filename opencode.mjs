@@ -9,6 +9,7 @@ export {
   InfinallAuthPlugin,
   ArenaAuthPlugin,
   ArenaApiPlugin,
+  GoogleGeminiPlugin,
   G4FFreePlugin,
   G4FGroqPlugin,
   G4FPlugin,

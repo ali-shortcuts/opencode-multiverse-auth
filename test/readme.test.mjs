@@ -51,7 +51,7 @@ describe("readme: entry points are described as they behave", () => {
     const v1 = await import("../opencode.mjs")
     expect(Object.keys(v1).sort()).toEqual([
       "ArenaApiPlugin", "ArenaAuthPlugin", "AskAIPlugin", "DuckAIPlugin", "G4FFreePlugin",
-      "G4FGroqPlugin", "G4FPlugin", "InfinallAuthPlugin", "OpenRouterPlugin"
+      "G4FGroqPlugin", "G4FPlugin", "GoogleGeminiPlugin", "InfinallAuthPlugin", "OpenRouterPlugin"
     ])
     expect(v1._internal).toBeUndefined()
   })

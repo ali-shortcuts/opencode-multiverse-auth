@@ -63,10 +63,11 @@ describe("v4 official adapters", () => {
     expect(mapped["google/gemma-test:free"]).toMatchObject({ attachment: true, tool_call: true, free: true })
   })
 
-  test("AskAI is exported but fails closed instead of guessing its private protocol", async () => {
+  test("AskAI is exported with documented API key authentication", async () => {
     const hooks = await AskAIPlugin({}, {})
     expect(hooks.auth.provider).toBe("askai")
-    await expect(hooks.auth.loader(async () => undefined)).resolves.toBeTruthy()
+    expect(hooks.auth.methods[0].type).toBe("api")
+    await expect(hooks.auth.loader(async () => ({ type: "api", key: "bad-key" }))).rejects.toThrow()
     await expect(hooks.auth.action("unknown", async () => undefined)).resolves.toMatchObject({ ok: false })
   })
 

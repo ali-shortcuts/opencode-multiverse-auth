@@ -6,6 +6,25 @@ All notable changes to this project are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- AskAI.free documented API adapter with live available-model discovery,
+  pinned endpoints, tool-call rejection and buffered SSE compatibility.
+- Google Gemini OpenAI-compatible API provider with key-scoped model discovery
+  and pinned Google endpoints; this is separate from GemmaAI.online.
+- English integration-status report covering implemented providers, deliberate
+  non-integrations, security choices and local verification state.
+
+### Changed
+
+- AskAI authentication now requires a valid API key; the API is not an
+  anonymous replacement for the AskAI web chat.
+
+### Fixed
+
+- Synchronized `package-lock.json` with the package's current `4.0.0` version.
+- Increased the smoke subprocess test timeout to avoid load-related false failures.
+
 ## [4.0.0] - 2026-12-09
 
 ### Added

@@ -1,9 +1,9 @@
 # opencode-multiverse-auth
 
-An [OpenCode](https://opencode.ai) / **magpie** provider plugin that turns
-**your own Infinall** and **arena.ai (LMArena)** accounts into
-OpenAI-compatible models for any CLI coding agent routed through magpie —
-Claude Code, Codex, Gemini CLI, OpenCode, pi and friends.
+An [OpenCode](https://opencode.ai) / **magpie** provider plugin that connects
+your own Infinall and Arena web accounts, plus documented APIs from Arena,
+AskAI.free, Google Gemini, G4F and OpenRouter, to CLI coding agents — Claude
+Code, Codex, Gemini CLI, OpenCode, pi and friends.
 
 ```
 Claude Code / Codex / OpenCode / pi …
@@ -29,6 +29,10 @@ The two web bridges above translate the web apps’ protocols. For Arena
 coding in Magpie, prefer the separate **Arena API (official)** provider;
 it speaks OpenAI Chat Completions directly and does not use a website
 session or reCAPTCHA.
+
+See the [integration status report](docs/integration-status.md) for the
+status of every requested service, implementation limits, security decisions
+and the current local verification state.
 
 > **Disclaimer** — an engineering research plugin for personal use and
 > protocol interoperability with accounts you own. The two web protocols
@@ -123,6 +127,50 @@ This route uses [Arena's documented API](https://platform.arena.ai/docs/api).
 Your workspace must allow this API client and the selected model; responses
 can consume credits. It does not run Arena's website Agent Mode. See the
 [mode map and error guide](PROTOCOL-ARENA.md#arena-surface-map).
+
+### AskAI.free API
+
+Select **AskAI.free API** (`askai`) and enter an API key issued from the
+AskAI account page. API keys require an eligible paid Pro or Max account,
+verified email and a cleared first payment; the free trial alone does not
+include API access. The plugin calls only the documented `askai.free/v1`
+origin and loads the live plan-available models from `GET /models`.
+
+AskAI does not support upstream streaming. The plugin sends a non-streaming
+request and, when the CLI asks for SSE, buffers the completed answer before
+emitting compatible events. Tool calls are rejected because the API docs do
+not list them. Rate limits are 60 requests per minute and 2,000 per hour per
+key. See [PROTOCOL-ASKAI.md](PROTOCOL-ASKAI.md) and the [official API guide](https://askai.free/api).
+
+### Google Gemini API, including eligible Gemma models
+
+Select **Google Gemini API** (`google-gemini`) and enter a key created in
+[Google AI Studio](https://aistudio.google.com/apikey). The plugin uses
+Google's documented OpenAI-compatible endpoint and fetches the model list
+for that key. Gemma models appear only if Google's live API catalogue exposes
+them to the account and region. This connects to Google, not to the
+GemmaAI.online website. See [PROTOCOL-GOOGLE-GEMINI.md](PROTOCOL-GOOGLE-GEMINI.md)
+and [Google's compatibility guide](https://ai.google.dev/gemini-api/docs/openai).
+
+### G4F
+
+The plugin already includes documented G4F public lanes and the key-based
+G4F `/v1` lane. Public provider availability can change and the G4F service
+terms restrict use; do not rely on an anonymous lane for production or send
+sensitive data to third-party providers. The self-hosted GPT4Free API is
+available as a configurable OpenAI-compatible route. See
+[PROTOCOL-G4F.md](PROTOCOL-G4F.md).
+
+### Websites without a documented API
+
+T3 Chat and GemmaAI.online do not expose a supported chat API in the reviewed
+public documentation. Duck.ai's terms prohibit automated querying, so its
+plugin entry is browser-only and returns `BROWSER_ONLY` for chat requests.
+Infinall and Arena web bridges are legacy experimental connectors with
+private protocols; prefer their official API routes where available. AWS
+Quick's third-party Magpie extension relies on an unpublished protocol and
+is not copied into this plugin. No connector extracts browser cookies or
+bypasses CAPTCHA, MFA, anti-bot checks or service rate limits.
 
 ### Duck.ai — browser-only provider, no sign-in
 
@@ -437,7 +485,7 @@ restart than keep a second copy of it on disk.
 
 ```bash
 bun install        # dev only; the plugin has no runtime dependencies
-bun test           # 667 tests across 52 files
+bun test           # 671 tests across 53 files
 ```
 
 ### Trying it without an account

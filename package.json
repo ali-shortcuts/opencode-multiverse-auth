@@ -1,7 +1,7 @@
 {
   "name": "opencode-multiverse-auth",
   "version": "4.0.0",
-  "description": "Magpie / OpenCode provider plugin for Infinall, Arena, G4F, OpenRouter and documented provider routes",
+  "description": "Magpie / OpenCode provider plugin for Infinall, Arena, AskAI.free, Google Gemini, G4F and OpenRouter",
   "type": "module",
   "main": "./opencode.mjs",
   "exports": {
@@ -17,6 +17,7 @@
     "index.mjs",
     "src",
     "examples",
+    "docs",
     "README.md",
     "LICENSE",
     "SECURITY.md",
@@ -25,6 +26,7 @@
     "PROTOCOL-G4F.md",
     "PROTOCOL-OPENROUTER.md",
     "PROTOCOL-ASKAI.md",
+    "PROTOCOL-GOOGLE-GEMINI.md",
     "PROTOCOL-DUCKAI.md"
   ],
   "keywords": [
@@ -36,6 +38,8 @@
     "arena",
     "g4f",
     "openrouter",
+    "google-gemini",
+    "askai-free",
     "duckai",
     "lmarena",
     "web-bridge",

@@ -384,7 +384,7 @@ describe("conformance: hostile fake provider", () => {
       if (typeof value === "function") {
         expect([
           "InfinallAuthPlugin", "ArenaAuthPlugin", "ArenaApiPlugin",
-          "G4FFreePlugin", "G4FGroqPlugin", "G4FPlugin", "OpenRouterPlugin", "AskAIPlugin", "DuckAIPlugin"
+          "G4FFreePlugin", "G4FGroqPlugin", "G4FPlugin", "OpenRouterPlugin", "AskAIPlugin", "DuckAIPlugin", "GoogleGeminiPlugin"
         ]).toContain(name)
       }
     }

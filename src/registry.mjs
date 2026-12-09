@@ -60,12 +60,12 @@ export function defineProvider(adapter) {
     const cfg = {
       id: opts.providerId || adapter.id,
       label: adapter.label,
-      apiBase: normaliseBaseURL(opts.apiBase, adapter.label),
-      modelsPath: opts.modelsPath,
+      apiBase: normaliseBaseURL(adapter.pinnedEndpoints ? adapter.defaults.apiBase : opts.apiBase, adapter.label),
+      modelsPath: adapter.pinnedEndpoints ? adapter.defaults.modelsPath : opts.modelsPath,
       usagePath: opts.usagePath,
       checkinPath: opts.checkinPath,
       oauthTokenPath: opts.oauthTokenPath,
-      chatPath: opts.chatPath || "/chat/completions",
+      chatPath: adapter.pinnedEndpoints ? adapter.defaults.chatPath : (opts.chatPath || "/chat/completions"),
       timeoutMs: positiveInt(opts.timeoutMs, 120_000, 600_000),
       // Idle watchdog for a stream that goes quiet: abort only when no
       // chunk arrives for this long (0 disables it). Lanes that do not
@@ -195,6 +195,7 @@ export function defineProvider(adapter) {
     function tokenOf(auth) {
       const credential = adapter.credentialOf?.(auth)
       if (credential) return credential.value
+      if (adapter.strictCredential) return null
       if (!auth) return null
       if (auth.type === "api" && auth.key) return String(auth.key).trim()
       if (auth.type === "oauth" && auth.access) return String(auth.access).trim()
@@ -601,6 +602,9 @@ export function defineProvider(adapter) {
           }
 
           const token = tokenOf(auth)
+          if (adapter.strictCredential && auth && !token) {
+            throw new Error(`Invalid API key for ${cfg.label}. Use the key issued by the provider.`)
+          }
           if (!token && adapter.authScheme !== "none") return {}
 
           if (token.length < (adapter.minTokenLength ?? 8)) {

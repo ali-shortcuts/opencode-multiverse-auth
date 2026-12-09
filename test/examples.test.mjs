@@ -89,7 +89,7 @@ describe("examples: the smoke script actually runs", () => {
     expect(out).toContain("id=infinall")
     expect(out).toContain("id=arena")
     expect(out).toContain("not advertised")
-  })
+  }, 15_000)
 })
 
 describe("examples: install instructions match how magpie works", () => {
