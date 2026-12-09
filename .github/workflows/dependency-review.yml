@@ -1,6 +1,7 @@
-# Dependency review: on every pull request, fail if a new dependency is
-# changed dependency has a known vulnerability. CI separately restricts
-# runtime dependencies to the approved browser driver.
+# Every PR receives a lockfile-based audit, independently of GitHub's optional
+# Dependency Graph feature. No PR install scripts are executed in this job.
+# Native dependency-diff review is an additional check when an administrator
+# enables Dependency Graph and sets ENABLE_GITHUB_DEPENDENCY_REVIEW=true.
 name: dependency-review
 
 on:
@@ -16,9 +17,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/dependency-review-action@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install the exact lockfile without executing scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Audit all locked npm dependencies (moderate and above fail)
+        run: npm audit --audit-level=moderate
+      - name: Additional native GitHub dependency-diff review
+        if: vars.ENABLE_GITHUB_DEPENDENCY_REVIEW == 'true'
+        uses: actions/dependency-review-action@v4
         with:
           fail-on-severity: moderate
-          # Additional runtime dependencies require explicit policy review.
-          deny-licenses: ""

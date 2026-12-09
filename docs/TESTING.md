@@ -11,12 +11,12 @@ The unit suite intentionally changed with the architecture: tests for the delete
 | Check | Result | What it establishes |
 |---|---|---|
 | `npm run typecheck` | passed | TypeScript surfaces build/typecheck |
-| `npm test` | **328 passed, 0 failed**, 28 test files | Unit, policy, host registration, confirmation security, profile path/config checks, retained core tests |
+| `npm test` | **329 passed, 0 failed**, 29 test files | Unit, policy, host registration, confirmation security, profile path/config checks, retained core tests and unconditional CI security-audit regression |
 | `npm run test:browser` with installed test Chromium | **24 passed, 0 failed** | Real browser against synthetic UI fixtures; see below |
 | `npm run benchmark` | passed, 2,000 fixture models, one concurrent refresh | Registry utility sanity, not website speed |
 | `node examples/smoke.mjs` | passed | Exactly seven providers, two `oauth` methods each, zero invented startup models; no browser launch |
 | `npm pack`, separate temporary installation, `scripts/package-smoke.mjs <consumer-dir>` | passed | All five declared import entry points, declarations, seven providers and offline doctor load from the installed tarball, not just the checkout |
-| `npm audit --omit=dev` | 0 vulnerabilities reported | Registry audit result at execution time, not a complete security guarantee |
+| `npm audit --audit-level=moderate` | 0 vulnerabilities reported, including dev dependencies | Registry audit result at execution time, not a complete security guarantee |
 | `git diff --check` | passed | No whitespace errors |
 | `doctor --json` | expected **exit 1** | Honest incomplete configuration: source-reviewed G4F mapping, six unmapped sites, all liveChatVerified=false |
 
@@ -33,6 +33,10 @@ npm run test:browser
 ```
 
 `MULTIVERSE_TEST_CHROMIUM` can point tests at a suitable already installed executable. Production uses a **visible** local desktop browser and does not accept a headless/solver/stealth option.
+
+## CI dependency-security check
+
+The initial PR run's native `actions/dependency-review-action` failed because GitHub Dependency Graph was not enabled/supported for this repository, not because it reported a vulnerable dependency. The workflow now always installs the exact lockfile with scripts disabled and runs `npm audit --audit-level=moderate` against all npm dependencies. Audit/install failures are not ignored. A regression test checks that the audit is unconditional. The native dependency-diff action remains an additional, opt-in check when an administrator enables Dependency Graph and sets the repository variable `ENABLE_GITHUB_DEPENDENCY_REVIEW=true`. Lockfile auditing is not equivalent to dependency-diff review; it does not provide the latter's license/change policy checks. No repository settings were changed.
 
 ## What the 24 real-browser tests cover
 
