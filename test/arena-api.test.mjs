@@ -42,6 +42,7 @@ test("official Arena only lists authenticated API models, isolates keys and does
     expect(models["coding-router-preview"]).toMatchObject({ tool_call: true, limit: { context: 1_000_000 } })
     expect(models["Case/Direct-Model"].tool_call).toBe(false)
     expect((await (await loaded.fetch(`${BASE}/models`)).json()).data.map(({ id }) => id)).toEqual(Object.keys(models))
+    expect((await loaded.fetch(`${BASE}/models${"/".repeat(2048)}`)).status).toBe(200)
     expect(await hooks.provider.models({ models }, { auth: { type: "api", key: "fixture-Arena-key-B" } })).toEqual({})
     expect(await hooks.provider.models({ models }, { auth: { type: "api", key: "fixture-Arena-key-C" } })).toEqual({})
     expect(calls).toHaveLength(3)

@@ -26,6 +26,12 @@ function positiveInt(value, fallback, maximum) {
   return Math.min(n, maximum)
 }
 
+function trimTrailingSlashes(path) {
+  let end = path.length
+  while (end > 0 && path.charCodeAt(end - 1) === 47) end--
+  return path.slice(0, end)
+}
+
 const CONVERSATION_HEADER = "x-multiverse-conversation-id"
 const AGENT_SCOPE_HEADER = "x-multiverse-agent-scope"
 const TOOL_TURN_KEY_HEADER = "x-multiverse-tool-turn-key"
@@ -232,7 +238,7 @@ export function defineProvider(adapter) {
     }
 
     function bridgeFetch(account) {
-      const chatPath = (cfg.chatPath || "/chat/completions").replace(/\/+$/, "")
+      const chatPath = trimTrailingSlashes(cfg.chatPath || "/chat/completions")
       const modelsPath = new URL(joinPath(runtime.apiBase, "/models")).pathname
       const exactChatPath = new URL(joinPath(runtime.apiBase, chatPath)).pathname
       return async function bridge(input, init = {}) {
@@ -259,7 +265,7 @@ export function defineProvider(adapter) {
         // magpie posts chat requests at <apiBase>/chat/completions; the
         // suffix match keeps working whatever path the apiBase carries.
         const method = (init.method || input?.method || "GET").toUpperCase()
-        if (cfg.modelsPath && method === "GET" && url.pathname.replace(/\/+$/, "") === modelsPath) {
+        if (cfg.modelsPath && method === "GET" && trimTrailingSlashes(url.pathname) === modelsPath) {
           await ensureCatalogue(account)
           const models = visibleModels(account.state.get("catalogue") || adapter.fallbackModels || {}, account)
           return Response.json({
