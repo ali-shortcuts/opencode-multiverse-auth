@@ -64,15 +64,23 @@ export async function discoverModels(page, site, selectors) {
     return new Map([["current", { id: "current", name: "Current website model (catalogue not mapped)", value: null }]])
   }
   if (!rows.length || rows.length > 2000) throw new Error("BROWSER_CATALOGUE_UNAVAILABLE")
-  const models = new Map(), names = new Set()
+  const models = new Map(), names = new Set(), nativeLabels = new Map()
   for (const row of rows) {
     if (typeof row.value !== "string" || !row.value || row.value.length > 256 || typeof row.name !== "string") continue
-    const name = row.name.replace(/\s+/g, " ").trim().slice(0, 160)
+    const fullName = row.name.replace(/\s+/g, " ").trim()
+    const name = fullName.slice(0, 160)
     if (!name) continue
     if (selectors.modelIdAttribute === "text" && names.has(name)) throw new Error("BROWSER_CATALOGUE_AMBIGUOUS: duplicate visible model names")
     names.add(name)
     const id = modelId(row.value)
-    if (models.has(id)) throw new Error("BROWSER_CATALOGUE_AMBIGUOUS: duplicate option identifiers")
+    if (models.has(id)) {
+      // Repeated native options with exactly the same value and full label
+      // represent the same selectable value (e.g. Popular + All groups).
+      // Conflicting labels and all custom-picker duplicate IDs still fail.
+      if (selectors.modelSelect && models.get(id).value === row.value && nativeLabels.get(id) === fullName) continue
+      throw new Error("BROWSER_CATALOGUE_AMBIGUOUS: duplicate option identifiers")
+    }
+    nativeLabels.set(id, fullName)
     models.set(id, { id, name, value: row.value })
   }
   if (!models.size) throw new Error("BROWSER_CATALOGUE_UNAVAILABLE")

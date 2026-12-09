@@ -683,3 +683,16 @@ test("text-identity picker rejects duplicate displayed names even with different
     await assert.rejects(discoverModels(page, site, custom), /BROWSER_CATALOGUE_AMBIGUOUS/)
   } finally { await context.close() }
 })
+
+test("identical native model values and full labels are deduplicated, not confused with conflicting IDs", async () => {
+  const { context, page } = await fixture()
+  try {
+    await page.locator("#models").evaluate((select) => select.insertAdjacentHTML("beforeend", '<optgroup label="Popular"><option value="a">Model A</option></optgroup>'))
+    const models = await discoverModels(page, site, selectors)
+    assert.equal(models.size, 2)
+    await selectModel(page, selectors, [...models.values()][0])
+    assert.equal(await page.locator("#models").inputValue(), "a")
+    await page.locator("#models").evaluate((select) => select.insertAdjacentHTML("beforeend", '<option value="a">Different model</option>'))
+    await assert.rejects(discoverModels(page, site, selectors), /BROWSER_CATALOGUE_AMBIGUOUS/)
+  } finally { await context.close() }
+})

@@ -117,7 +117,8 @@ export async function reviewPublicUI() {
                 id: select.id, disabled: select.disabled, busy: select.getAttribute("aria-busy") === "true",
                 optionCount: select.options.length,
                 enabledValueCount: [...select.options].filter((option) => !option.disabled && !option.hidden && !option.closest("optgroup[disabled]") && option.value).length,
-                selectedHasValue: !!select.value
+                selectedHasValue: !!select.value,
+                duplicateValueCount: select.options.length - new Set([...select.options].map((option) => option.value)).size
               })))
             }
           }

@@ -64,6 +64,13 @@ export async function reviewGemmaBridge() {
     // Still not Magpie/Google/second-model/seven-site acceptance.
   } catch (error) {
     report.error = String(error.message).match(/^BROWSER_[A-Z_]+|net::[A-Z_]+/)?.[0] || "GEMMA_BRIDGE_REVIEW_FAILED"
+    report.errorType = error.name
+    if (report.stage === "discover-models") {
+      // Clean guest page, before any dispatch. Keep only a bounded first line
+      // to distinguish selector/JS errors; no stack, paths, URLs or identifiers.
+      report.discoveryDiagnostic = String(error.message).split("\n")[0]
+        .replace(/https?:\/\/\S+|[a-f0-9]{8}-[a-f0-9-]{27,}/gi, "[redacted]").slice(0, 250)
+    }
     const pages = context.pages()
     const page = pages[pages.length - 1]
     if (page) {
