@@ -31,3 +31,12 @@ test("only three observed model triggers may be opened; missing/ambiguous trigge
     expect((await reviewModelPicker(page, "duckai")).status).toBe("missing-or-ambiguous-trigger")
   }
 })
+
+test("guest message research requires an independent explicit opt-in and is limited to G4F", () => {
+  const source = readFileSync(new URL("../../scripts/review-public-ui.mjs", import.meta.url), "utf8")
+  expect(source).toContain('site.id === "g4f"')
+  expect(source).toContain('process.env.MULTIVERSE_GUEST_CHAT_REVIEW === "yes"')
+  expect(source.match(/await sendChat\(/g)).toHaveLength(1)
+  expect(source).toContain('prompt: "Reply with the single word OK."')
+  expect(source).not.toContain("row.guestChat.response =")
+})

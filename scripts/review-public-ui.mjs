@@ -1,5 +1,6 @@
 // Opt-in, read-only public UI research in a clean CI browser. NOT acceptance.
-// Never loads a user's profile, signs in, types, or submits messages.
+// Never loads a user's profile or signs in. The independent guest-chat opt-in
+// permits one non-sensitive G4F message, with no retries, selection or fallback.
 // May open only the reviewed model-picker triggers below; no option is selected.
 import { chromium } from "playwright-core"
 import { mkdir, writeFile } from "node:fs/promises"
@@ -7,7 +8,7 @@ import { resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { setTimeout as delay } from "node:timers/promises"
 import { SITES, isSitePage } from "../src/browser/sites.mjs"
-import { assertReady, discoverModels } from "../src/browser/ui.mjs"
+import { assertReady, discoverModels, freshChat, sendChat } from "../src/browser/ui.mjs"
 
 // Only used with fresh anonymous contexts, never a local account/profile.
 export function publicControlMetadata(nodes) {
@@ -26,7 +27,7 @@ export function publicControlMetadata(nodes) {
     const tag = node.tagName.toLowerCase()
     return { tag, attributes, editable: !!node.isContentEditable,
       // No text from textareas, inputs, contenteditable, or page/chat containers.
-      text: ["button", "a", "label", "option"].includes(tag) && (node.textContent || "").length <= 200 ? clean(node.textContent) : null,
+      text: (["button", "a", "label", "option"].includes(tag) || ["option", "menuitem", "menuitemradio", "radio"].includes(node.getAttribute("role"))) && (node.textContent || "").length <= 200 ? clean(node.textContent) : null,
       visible: !!node.getClientRects().length && !["hidden", "collapse"].includes(style.visibility),
       disabled: node.matches(":disabled") || node.getAttribute("aria-disabled") === "true" }
   })
@@ -49,14 +50,14 @@ export async function reviewModelPicker(page, siteId) {
   await trigger.click({ timeout: 5000 })
   try {
     await delay(700)
-    const controls = await page.locator('[role="menu"], [role="listbox"], [role="dialog"], [role="option"], [role="menuitemradio"], [role="radio"], input[type="radio"], [role="dialog"] button').evaluateAll(publicControlMetadata)
+    const controls = await page.locator('[role="menu"], [role="listbox"], [role="dialog"], [role="option"], [role="menuitemradio"], [role="radio"], [role="menuitem"], [role="menuitemcheckbox"], input[type="radio"], [role="menu"] button, [role="dialog"] button').evaluateAll(publicControlMetadata)
     return { status: "opened-no-selection-or-message", controls: controls.filter((row) => row.visible).slice(0, 30) }
   } finally { await page.keyboard.press("Escape") }
 }
 export async function reviewPublicUI() {
   if (process.env.CI !== "true" || process.env.MULTIVERSE_PUBLIC_UI_REVIEW !== "yes") throw new Error("PUBLIC_UI_REVIEW_OPT_IN_REQUIRED")
   const report = { format: "multiverse-public-ui-review-v1", timestamp: new Date().toISOString(),
-    scope: "clean anonymous public pages only; no login/typing/chat; reviewed model-picker opening only; not acceptance", sites: [] }
+    scope: process.env.MULTIVERSE_GUEST_CHAT_REVIEW === "yes" ? "one G4F guest message separately opted in; other sites public UI only; no account/login; not seven-site acceptance" : "clean anonymous public pages only; no login/typing/chat; reviewed model-picker opening only; not acceptance", sites: [] }
   let browser
   try {
     // CI-only disposable browser, same sandbox setting as the fixture suite.
@@ -93,6 +94,21 @@ export async function reviewPublicUI() {
                 await assertReady(page, site, site.selectors)
                 const models = await discoverModels(page, site, site.selectors)
                 row.currentMappedCatalogue = [...models.values()].map(({ id, name }) => ({ id, name }))
+                if (process.env.MULTIVERSE_GUEST_CHAT_REVIEW === "yes") {
+                  row.guestChat = { submitted: false, completed: false }
+                  try {
+                    await freshChat(page, site, site.selectors)
+                    const text = await sendChat(page, site, site.selectors, {
+                      prompt: "Reply with the single word OK.", timeoutMs: 60000,
+                      onSubmit: () => { row.guestChat.submitted = true }
+                    })
+                    row.guestChat.completed = true
+                    row.guestChat.responseCharacters = text.length
+                    row.guestChat.exactExpectedReply = text.trim().replace(/[.!]/g, "") === "OK"
+                  } catch (error) {
+                    row.guestChat.error = String(error.message).match(/^BROWSER_[A-Z_]+/)?.[0] || "GUEST_CHAT_NOT_VERIFIED"
+                  }
+                }
               } catch (error) { row.mappedReadiness = String(error.message).match(/^BROWSER_[A-Z_]+/)?.[0] || "MAPPED_UI_NOT_READY" }
             }
           }

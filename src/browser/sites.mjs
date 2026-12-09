@@ -6,7 +6,7 @@ const definitions = [
     id: "g4f", label: "G4F Chat", url: "https://g4f.dev/chat/", anonymous: true,
     // Source-reviewed, NOT live-chat verified. See docs/BROWSER-MAPPING.fa.md.
     selectors: {
-      composer: "#userInput", send: "#sendButton", newChat: ".new_convo_icon",
+      composer: "#userInput", send: "#sendButton", newChat: 'button[aria-label="Start a new conversation"]',
       assistant: ".message:has(> .assistant) .content_inner",
       busy: ".stop_generating:not(.stop_generating-hidden)", modelSelect: "#model"
     }

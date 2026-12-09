@@ -76,7 +76,7 @@ jobs:
 
   public-review:
     name: public browser review (NOT chat acceptance)
-    if: github.repository == 'ali-shortcuts/opencode-multiverse-auth' && github.event_name == 'push' && contains(github.event.head_commit.message, '[public-ui-review]')
+    if: github.repository == 'ali-shortcuts/opencode-multiverse-auth' && github.event_name == 'push' && (contains(github.event.head_commit.message, '[public-ui-review]') || contains(github.event.head_commit.message, '[guest-chat-review]'))
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -86,10 +86,11 @@ jobs:
           node-version: 22
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npx playwright-core install --with-deps chromium
-      - name: Read clean public pages once per site, without login or messages
+      - name: Review public pages (one G4F guest message only on separate opt-in)
         env:
           CI: 'true'
           MULTIVERSE_PUBLIC_UI_REVIEW: 'yes'
+          MULTIVERSE_GUEST_CHAT_REVIEW: ${{ contains(github.event.head_commit.message, '[guest-chat-review]') && 'yes' || 'no' }}
         run: xvfb-run --auto-servernum node scripts/review-public-ui.mjs
       - uses: actions/upload-artifact@v4
         if: always()

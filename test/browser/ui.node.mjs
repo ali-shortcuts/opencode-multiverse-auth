@@ -549,3 +549,17 @@ test("fresh public UI review excludes input values and redacts URL/email/UUID co
     assert.equal(submissions.length, 0)
   } finally { await context.close() }
 })
+
+test("G4F readiness uses visible observed sidebar New Conversation, not a hidden toolbar icon", async () => {
+  const { context, page } = await fixture()
+  try {
+    await page.locator("body").evaluate(() => {
+      document.getElementById("new").setAttribute("aria-label", "Start a new conversation")
+      document.body.insertAdjacentHTML("beforeend", '<button class="new_convo_icon" hidden>New</button>')
+    })
+    const observed = { ...selectors, newChat: siteById("g4f").selectors.newChat }
+    await assertReady(page, site, observed)
+    await freshChat(page, site, observed)
+    assert.equal(await page.locator(observed.newChat).count(), 1)
+  } finally { await context.close() }
+})
