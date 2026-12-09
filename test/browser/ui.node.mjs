@@ -4,7 +4,7 @@
 import { before, after, test } from "node:test"
 import assert from "node:assert/strict"
 import { chromium } from "playwright-core"
-import { controlMetadata, ACTION_LABELS, CONTROL_SELECTOR } from "../../bin/inspect-controls.mjs"
+import { controlMetadata, ACTION_LABELS, CONTROL_SELECTOR, captureControls } from "../../bin/inspect-controls.mjs"
 import { BrowserRuntime } from "../../src/browser/runtime.mjs"
 import { siteById } from "../../src/browser/sites.mjs"
 import { newProfileId, profilePath } from "../../src/browser/profiles.mjs"
@@ -457,6 +457,23 @@ test("privacy-preserving inspection produces unique live-DOM paths without submi
       assert.ok(row.path)
       assert.equal(await page.locator(row.path).count(), 1)
     }
+    assert.equal(submissions.length, 0)
+  } finally { await context.close() }
+})
+
+test("delayed inspection captures newly opened menu without activating controls", async () => {
+  const { context, page, submissions } = await fixture()
+  try {
+    await page.locator("body").evaluate((body) => {
+      body.insertAdjacentHTML("beforeend", '<div id="focus-menu" hidden><label>private-model-name<input type="radio" value="private-model-id" checked></label><div tabindex="0">private-option-name</div></div>')
+      window.addEventListener("blur", () => document.getElementById("focus-menu").hidden = true)
+      setTimeout(() => document.getElementById("focus-menu").hidden = false, 200)
+    })
+    const report = await captureControls(page, site, 1)
+    assert.ok(report.controls.some((row) => row.tag === "input" && row.visible && row.checked === true))
+    assert.ok(report.controls.some((row) => row.tag === "label" && row.visible))
+    assert.ok(!JSON.stringify(report).includes("private-"))
+    assert.equal(await page.locator("#focus-menu").isVisible(), true)
     assert.equal(submissions.length, 0)
   } finally { await context.close() }
 })

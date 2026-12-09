@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test"
-import { controlMetadata, ACTION_LABELS, CONTROL_SELECTOR } from "../../bin/inspect-controls.mjs"
+import { controlMetadata, ACTION_LABELS, CONTROL_SELECTOR, inspectionCommand, captureControls } from "../../bin/inspect-controls.mjs"
 
 function node(tag, attrs = {}, text = "", parent = null) {
   const element = { tagName: tag.toUpperCase(), textContent: text, parentElement: parent, children: [], disabled: false,
@@ -49,4 +49,42 @@ test("inspection handles exact UI hints, hidden/disabled controls, and caps expo
   expect(JSON.stringify(rows)).not.toContain("unexported model name")
   expect(controlMetadata(Array.from({ length: 510 }, () => a), ACTION_LABELS)).toHaveLength(500)
   expect(CONTROL_SELECTOR).toContain('[role="menuitemradio"]')
+})
+
+test("inspection accepts only bounded whole-second delays and explicit exit", () => {
+  expect(inspectionCommand("")).toEqual({ seconds: 0 })
+  expect(inspectionCommand(" Q ")).toEqual({ close: true })
+  for (const seconds of [1, 10, 30]) expect(inspectionCommand(String(seconds))).toEqual({ seconds })
+  for (const text of ["0", "31", "-1", "1.5", "1e2", "10;exit", "foo"]) expect(inspectionCommand(text)).toBeNull()
+})
+
+test("capture checks the origin and never performs focus, click or keyboard operations", async () => {
+  const calls = []
+  const page = {
+    url: () => "https://duck.ai/",
+    locator: (selector) => {
+      calls.push(selector)
+      return { evaluateAll: async () => [{ tag: "label" }] }
+    },
+    evaluate: async () => true
+  }
+  const report = await captureControls(page, { url: "https://duck.ai/" })
+  expect(report.documentFocused).toBe(true)
+  expect(report.controls).toEqual([{ tag: "label" }])
+  expect(calls).toHaveLength(1)
+  page.url = () => "https://accounts.google.com/"
+  await expect(captureControls(page, { url: "https://duck.ai/" })).rejects.toThrow("BROWSER_LOGIN_REQUIRED")
+  expect(calls).toHaveLength(1)
+  for (const delay of [-1, 31, NaN, 1.5]) await expect(captureControls(page, { url: "https://duck.ai/" }, delay)).rejects.toThrow("INVALID_CAPTURE_DELAY")
+})
+
+test("inspection includes native radio state without its value or raw label", () => {
+  const input = node("input", { type: "radio", value: "private-model-id" })
+  input.checked = true
+  const label = node("label", {}, "private-model-label")
+  const rows = controlMetadata([input, label], ACTION_LABELS)
+  expect(rows[0].checked).toBe(true)
+  expect(JSON.stringify(rows)).not.toContain("private-model")
+  expect(CONTROL_SELECTOR).toContain('input[type="radio"]')
+  expect(CONTROL_SELECTOR).toContain("[tabindex]")
 })

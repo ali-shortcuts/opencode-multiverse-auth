@@ -3,6 +3,7 @@
 import { createInterface } from "node:readline/promises"
 import { stdin, stdout } from "node:process"
 import { pathToFileURL } from "node:url"
+import { setTimeout as delay } from "node:timers/promises"
 import { BrowserRuntime } from "../src/browser/runtime.mjs"
 import { optionsForSite } from "../src/browser/config.mjs"
 import { siteById, isSitePage } from "../src/browser/sites.mjs"
@@ -17,11 +18,11 @@ export const ACTION_LABELS = Object.freeze({
   stop: ["stop", "stop generating", "stop generation", "stop response", "توقف", "توقف تولید"],
   copy: ["copy", "copy response", "copy message", "کپی", "کپی پاسخ"]
 })
-export const CONTROL_SELECTOR = 'textarea, [contenteditable="true"], button, select, [role="button"], [role="option"], [role="menuitem"], [role="menuitemradio"], [role="radio"], [role="combobox"]'
+export const CONTROL_SELECTOR = 'input[type="radio"], label, [tabindex], textarea, [contenteditable="true"], button, select, [role="button"], [role="option"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="listbox"], [role="menu"], [role="radio"], [role="combobox"]'
 
 // Must be self-contained: Playwright serializes this function into the page.
 export function controlMetadata(nodes, labels) {
-  const roles = new Set(["button", "option", "menuitem", "menuitemradio", "radio", "combobox", "tab", "textbox", "switch"])
+  const roles = new Set(["button", "option", "menuitem", "menuitemradio", "radio", "combobox", "tab", "textbox", "switch", "menuitemcheckbox", "listbox", "menu"])
   const popups = new Set(["true", "false", "menu", "listbox", "tree", "grid", "dialog"])
   const normalize = (text) => String(text || "").replace(/\s+/g, " ").trim().toLowerCase()
   const pathOf = (node) => {
@@ -48,6 +49,7 @@ export function controlMetadata(nodes, labels) {
     const popup = node.getAttribute("aria-haspopup")
     const row = { index: index + 1, tag: node.tagName.toLowerCase(), path: pathOf(node), hints,
       visible: !!node.getClientRects().length, disabled: !!node.disabled || node.getAttribute("aria-disabled") === "true" }
+    if (node.tagName === "INPUT" && node.getAttribute("type") === "radio") row.checked = !!node.checked
     if (roles.has(role)) row.role = role
     if (popups.has(popup)) row.popup = popup
     for (const name of ["expanded", "selected", "checked", "pressed", "busy"]) {
@@ -56,6 +58,27 @@ export function controlMetadata(nodes, labels) {
     }
     return row
   })
+}
+
+// Only an empty line, q, or an integer from 1 to 30 is a command.
+export function inspectionCommand(answer) {
+  const text = answer.trim().toLowerCase()
+  if (text === "q") return { close: true }
+  if (!text) return { seconds: 0 }
+  if (/^(?:[1-9]|[12][0-9]|30)$/.test(text)) return { seconds: Number(text) }
+  return null
+}
+
+export async function captureControls(page, site, seconds = 0) {
+  if (!Number.isInteger(seconds) || seconds < 0 || seconds > 30) throw new Error("INVALID_CAPTURE_DELAY")
+  if (seconds) await delay(seconds * 1000)
+  // Check AFTER the wait: never inspect a Google/login/unrelated tab.
+  if (!isSitePage(site, page.url())) throw new Error("BROWSER_LOGIN_REQUIRED")
+  // Reading metadata must not bring the terminal or page to the foreground,
+  // click a trigger, press keys, or otherwise dismiss a focus-sensitive menu.
+  const controls = await page.locator(CONTROL_SELECTOR).evaluateAll(controlMetadata, ACTION_LABELS)
+  const documentFocused = await page.evaluate(() => document.hasFocus())
+  return { controls, documentFocused }
 }
 
 export async function runInspection(siteId) {
@@ -68,14 +91,22 @@ export async function runInspection(siteId) {
     const page = context.pages()[0] || await context.newPage()
     await page.goto(site.url, { waitUntil: "domcontentloaded", timeout: 45_000 })
     console.log("Temporary browser / مرورگر موقت. Do not sign in or enter real messages. No clicks or messages are automated. No cookies, values, raw labels, IDs, classes or chat text are exported.")
+    console.log("For focus-sensitive menus: type 10 and Enter here, then switch to the browser and open the model menu. Stay in the browser until capture finishes; return here after 10 seconds. No menu is opened/clicked by the tool.")
     console.log("First show the empty composer. After the first report, open the model menu on the site and take another report. Reports contain structural paths and fixed action hints only, NOT a verified chat map.")
     let snapshot = 0
     while (true) {
-      const answer = await terminal.question("Enter = print report / چاپ گزارش; q then Enter = close / بستن: ")
-      if (answer.trim().toLowerCase() === "q") break
-      if (!isSitePage(site, page.url())) { console.log("BROWSER_LOGIN_REQUIRED: return to the original site before inspecting."); continue }
-      const controls = await page.locator(CONTROL_SELECTOR).evaluateAll(controlMetadata, ACTION_LABELS)
-      console.log(JSON.stringify({ format: "multiverse-controls-v2", site: site.id, snapshot: ++snapshot, structuralPathsOnly: true, controls }, null, 2))
+      const answer = await terminal.question("Enter = report now; 1-30 = delayed report / ثبت با تأخیر; q = close / بستن: ")
+      const command = inspectionCommand(answer)
+      if (!command) { console.log("Use Enter, q, or a whole number from 1 to 30."); continue }
+      if (command.close) break
+      if (command.seconds) console.log(`Capture in ${command.seconds} seconds. Switch to the browser, open the menu, and stay there until the delay has passed.`)
+      try {
+        const report = await captureControls(page, site, command.seconds)
+        console.log(JSON.stringify({ format: "multiverse-controls-v2", site: site.id, snapshot: ++snapshot, structuralPathsOnly: true, ...report }, null, 2))
+      } catch (error) {
+        if (error.message !== "BROWSER_LOGIN_REQUIRED") throw error
+        console.log("BROWSER_LOGIN_REQUIRED: return to the original site before inspecting.")
+      }
     }
   } catch {
     console.error("BROWSER_INSPECTION_FAILED: check local desktop, browser installation and site access. No credential output was produced.")
