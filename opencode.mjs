@@ -5,4 +5,13 @@
 // exports include anything but plugins, so `_internal` and every helper
 // live in index.mjs and are imported from there by tests and tooling.
 // OpenCode 2.x loads opencode2.mjs, which runs these.
-export { InfinallAuthPlugin, ArenaAuthPlugin, ArenaApiPlugin } from "./index.mjs"
+export {
+  InfinallAuthPlugin,
+  ArenaAuthPlugin,
+  ArenaApiPlugin,
+  G4FFreePlugin,
+  G4FGroqPlugin,
+  G4FPlugin,
+  OpenRouterPlugin,
+  AskAIPlugin
+} from "./index.mjs"

@@ -6,6 +6,22 @@ All notable changes to this project are documented here, following
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-12-09
+
+### Added
+
+- G4F Pollinations and Groq public OpenAI-compatible providers without sign-in.
+- G4F hosted Members API provider with API-key authentication.
+- OpenRouter provider with live model discovery and GemmaAI-compatible routing.
+- AskAI.free research-only placeholder that fails closed until an authorized protocol is documented.
+- Protocol references and offline adapter coverage for the new providers.
+
+### Changed
+
+- Public official providers can omit Authorization without sending a fake bearer token.
+- Duck.ai remains browser-only; T3.chat is not registered because it has no supported public API.
+- GemmaAI web chat is not automated; use the official OpenRouter route instead.
+
 ## [3.0.0] - 2026-12-08
 
 ### Added

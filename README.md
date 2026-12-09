@@ -71,9 +71,9 @@ The package carries two faces, the same split the reference plugin
 
 | File | Loaded by | Exports |
 | --- | --- | --- |
-| `opencode.mjs` | OpenCode 1.x and magpie (`main`) | `InfinallAuthPlugin`, `ArenaAuthPlugin`, `ArenaApiPlugin` only |
+| `opencode.mjs` | OpenCode 1.x and magpie (`main`) | all provider plugins only |
 | `opencode2.mjs` | OpenCode 2.x (`exports["."]`) | default `{ id, setup }` |
-| `index.mjs` | tests and tooling | the three plugins plus `_internal` |
+| `index.mjs` | tests and tooling | all provider plugins plus `_internal` |
 
 OpenCode 1.x refuses a package whose exports include anything but plugins,
 so `_internal` never appears on `opencode.mjs`. OpenCode 2.x looks only for a
@@ -436,7 +436,7 @@ restart than keep a second copy of it on disk.
 
 ```bash
 bun install        # dev only; the plugin has no runtime dependencies
-bun test           # 661 tests across 51 files
+bun test           # 667 tests across 52 files
 ```
 
 ### Trying it without an account

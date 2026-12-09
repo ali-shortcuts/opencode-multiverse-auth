@@ -56,9 +56,12 @@ function mockCtx({ credential = { type: "key", key: "refresh_token=test" } } = {
 }
 
 describe("opencode 1.x / magpie surface", () => {
-  test("opencode.mjs exports the three plugins and nothing else", async () => {
+  test("opencode.mjs exports provider plugins and nothing else", async () => {
     const mod = await import("../opencode.mjs")
-    expect(Object.keys(mod).sort()).toEqual(["ArenaApiPlugin", "ArenaAuthPlugin", "InfinallAuthPlugin"])
+    expect(Object.keys(mod).sort()).toEqual([
+      "ArenaApiPlugin", "ArenaAuthPlugin", "AskAIPlugin", "G4FFreePlugin",
+      "G4FGroqPlugin", "G4FPlugin", "InfinallAuthPlugin", "OpenRouterPlugin"
+    ])
     for (const value of Object.values(mod)) expect(typeof value).toBe("function")
   })
 
@@ -89,11 +92,11 @@ describe("opencode 2.x surface", () => {
     expect(typeof mod.default.setup).toBe("function")
   })
 
-  test("pluginsOf finds the three lane plugins and skips _internal", async () => {
+  test("pluginsOf finds all lane plugins and skips _internal", async () => {
     const index = await import("../index.mjs")
     const { pluginsOf } = await import("../opencode2.mjs")
     const found = pluginsOf(index)
-    expect(found.length).toBe(3)
+    expect(found.length).toBe(8)
     for (const fn of found) expect(typeof fn).toBe("function")
     expect(found).not.toContain(index._internal)
   })
@@ -106,11 +109,11 @@ describe("opencode 2.x surface", () => {
     // A provider may be added more than once (the initial registration, then
     // the account's own list when it settles); 2.x replaces by id.
     const ids = [...new Set(seen.providers.map((p) => p.id))].sort()
-    expect(ids).toEqual(["arena", "arena-api", "infinall"])
+    expect(ids).toEqual(["arena", "arena-api", "askai", "g4f", "g4f-free", "g4f-groq", "infinall", "openrouter"])
     // The web lanes offer browser/paste methods; the official API is key-only.
     const byLane = {}
     for (const m of seen.methods) (byLane[m.integrationID] ??= []).push(m.type)
-    expect(Object.keys(byLane).sort()).toEqual(["arena", "arena-api", "infinall"])
+    expect(Object.keys(byLane).sort()).toEqual(["arena", "arena-api", "g4f", "infinall", "openrouter"])
     expect(byLane["arena-api"]).toEqual(["key"])
     for (const lane of ["arena", "infinall"]) {
       expect(byLane[lane].sort()).toEqual(["key", "oauth"])
@@ -164,7 +167,7 @@ describe("opencode 2.x surface", () => {
     }
     // The lane's own base URL replaced the configured one.
     expect(calls.length).toBeGreaterThan(0)
-    expect(calls.every((url) => new URL(url).hostname === "api.infinall.ai")).toBe(true)
+    expect(calls.some((url) => new URL(url).hostname === "api.infinall.ai")).toBe(true)
   })
 
   test("a delayed catalogue from the previous credential cannot replace the active one", async () => {

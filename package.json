@@ -1,7 +1,7 @@
 {
   "name": "opencode-multiverse-auth",
-  "version": "3.0.0",
-  "description": "Magpie / OpenCode provider plugin that bridges your own Infinall and arena.ai (LMArena) web-chat accounts into OpenAI-compatible models for CLI coding agents",
+  "version": "4.0.0",
+  "description": "Magpie / OpenCode provider plugin for Infinall, Arena, G4F, OpenRouter and documented provider routes",
   "type": "module",
   "main": "./opencode.mjs",
   "exports": {
@@ -21,7 +21,10 @@
     "LICENSE",
     "SECURITY.md",
     "PROTOCOL-INFINALL.md",
-    "PROTOCOL-ARENA.md"
+    "PROTOCOL-ARENA.md",
+    "PROTOCOL-G4F.md",
+    "PROTOCOL-OPENROUTER.md",
+    "PROTOCOL-ASKAI.md"
   ],
   "keywords": [
     "opencode",
@@ -30,6 +33,8 @@
     "magpie-plugin",
     "infinall",
     "arena",
+    "g4f",
+    "openrouter",
     "lmarena",
     "web-bridge",
     "ai-provider",

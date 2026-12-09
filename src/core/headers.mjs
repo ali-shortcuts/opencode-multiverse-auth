@@ -11,7 +11,9 @@ export function signedHeaders(init, token, meta) {
   headers.delete("proxy-authorization")
   headers.delete("x-api-key")
 
-  if (meta.authScheme === "x-api-key") {
+  if (meta.authScheme === "none") {
+    headers.delete("authorization")
+  } else if (meta.authScheme === "x-api-key") {
     headers.set("x-api-key", token)
   } else {
     headers.set("authorization", `${meta.authPrefix || "Bearer"} ${token}`)

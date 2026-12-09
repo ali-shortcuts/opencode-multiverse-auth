@@ -601,9 +601,9 @@ export function defineProvider(adapter) {
           }
 
           const token = tokenOf(auth)
-          if (!token) return {}
+          if (!token && adapter.authScheme !== "none") return {}
 
-          if (token.length < (adapter.minTokenLength || 8)) {
+          if (token.length < (adapter.minTokenLength ?? 8)) {
             throw new Error(`The ${cfg.label} token looks too short.`)
           }
 
@@ -987,7 +987,7 @@ export function defineProvider(adapter) {
             return visibleModels(account.state.get("catalogue") || known, account)
           }
 
-          if (!token) return known
+          if (!token && adapter.authScheme !== "none") return known
 
           const result = await callMeta(token, runtime.modelsPath, { method: "GET" }, {
             ttlMs: cfg.modelsTtlMs,

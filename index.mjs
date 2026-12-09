@@ -2,6 +2,11 @@ import { defineProvider } from "./src/registry.mjs"
 import { infinallAdapter } from "./src/adapters/infinall.mjs"
 import { arenaAdapter } from "./src/adapters/arena.mjs"
 import { arenaApiAdapter, ARENA_API_BASE } from "./src/adapters/arena-api.mjs"
+import { g4fFreeAdapter } from "./src/adapters/g4f-free.mjs"
+import { g4fGroqAdapter } from "./src/adapters/g4f-groq.mjs"
+import { g4fAdapter } from "./src/adapters/g4f.mjs"
+import { openrouterAdapter } from "./src/adapters/openrouter.mjs"
+import { askaiAdapter } from "./src/adapters/askai.mjs"
 
 import * as url from "./src/core/url.mjs"
 import * as headers from "./src/core/headers.mjs"
@@ -38,12 +43,23 @@ export const ArenaApiPlugin = (input, opts) => officialArena(input, {
   modelsPath: "/models", chatPath: "/chat/completions", vault: false
 })
 
+export const G4FFreePlugin = defineProvider(g4fFreeAdapter)
+export const G4FGroqPlugin = defineProvider(g4fGroqAdapter)
+export const G4FPlugin = defineProvider(g4fAdapter)
+export const OpenRouterPlugin = defineProvider(openrouterAdapter)
+export const AskAIPlugin = defineProvider(askaiAdapter)
+
 // _internal is a plain object, never a function, so hosts do not mistake
 // it for a plugin. Helper functions live only here.
 export const _internal = {
   defineProvider,
   infinallAdapter,
   arenaAdapter,
+  g4fFreeAdapter,
+  g4fGroqAdapter,
+  g4fAdapter,
+  openrouterAdapter,
+  askaiAdapter,
   probeContract,
   diagnose,
   buildInfo,
