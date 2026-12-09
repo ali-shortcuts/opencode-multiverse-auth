@@ -199,6 +199,26 @@ test("browser authorization completes only after explicit user confirmation", as
     assert.ok(!JSON.stringify(credential).includes("cookie"))
   } finally { await runtime.dispose(); await context.close() }
 })
+test("unmapped browser opens the site but cannot confirm credentials or submit a message", async () => {
+  const { context, page, submissions } = await fixture()
+  const runtime = new BrowserRuntime("duckai")
+  runtime.context = async () => context
+  try {
+    await page.goto("about:blank")
+    const flow = await runtime.authorize()
+    assert.equal(page.url(), site.url)
+    assert.equal(await page.locator("#prompt").count(), 1)
+    const helperPage = await (await fetch(flow.url)).text()
+    assert.ok(helperPage.includes("BROWSER_MAPPING_REQUIRED"))
+    const response = await fetch(flow.url, { method: "POST", headers: { origin: new URL(flow.url).origin } })
+    assert.equal(response.status, 409)
+    assert.ok((await response.text()).includes("BROWSER_MAPPING_REQUIRED"))
+    assert.equal(runtime.catalogues.size, 0)
+    assert.equal(submissions.length, 0)
+    await runtime.dispose()
+    await assert.rejects(flow.callback(), /BROWSER_SIGN_IN_CANCELLED/)
+  } finally { await runtime.dispose(); await context.close() }
+})
 test("custom model picker uses stable attributes, filters locked/hidden options", async () => {
   const { context, page } = await fixture()
   const custom = { ...selectors, modelSelect: undefined, modelTrigger: "#picker", modelOptions: '[role="option"]', modelIdAttribute: "data-model-id" }

@@ -1,3 +1,10 @@
+# 6.0.1 — Browser setup hotfix (unreleased test build)
+
+- Fix the premature `BROWSER_MAPPING_REQUIRED` exception that prevented the browser/guest setup window from opening on unmapped sites.
+- Open the website for sign-in/inspection, while refusing successful credential confirmation/model discovery when the chat map is absent. Cookie mode still imports before navigating.
+- Show an explicit bilingual missing-map notice and a safe actionable confirmation error. Retrying sign-in/import does not supply a map.
+- Add per-site/per-method regression tests. This does not implement the six missing maps or establish live chat readiness.
+
 # 6.0.0 — Browser-only architecture (unreleased)
 
 Follow-up upgrade requested by the owner:

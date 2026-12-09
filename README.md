@@ -64,7 +64,7 @@ node bin/opencode-multiverse-auth.mjs doctor
 
 `inspect` requires an interactive terminal and graphical desktop. It opens a **temporary** separate profile, lets you inspect controls in DevTools, and prints bounded control metadata—not field values, messages, storage or cookies. It deletes that temporary profile on normal exit. Do not use real conversations while mapping. Force-killing the command may leave a temporary profile to delete manually.
 
-For an unmapped site, connection stops with `BROWSER_MAPPING_REQUIRED` before browser launch. Doctor returning exit code 1 for incomplete mapping is expected, not a successful live test.
+Since 6.0.1 an unmapped site no longer fails before browser launch: browser/guest mode opens the website for sign-in/inspection. Cookie mode opens the isolated browser and navigates after cookie import. The helper explicitly reports `BROWSER_MAPPING_REQUIRED` and refuses to confirm credentials or discover models until selectors are configured and the connection restarted. This fixes access to setup, not the missing chat integration. Doctor exit code 1 for incomplete mapping is still expected.
 
 ## Connect and use
 

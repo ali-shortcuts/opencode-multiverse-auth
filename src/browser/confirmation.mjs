@@ -4,7 +4,7 @@ import { MAX_COOKIE_BYTES } from "./cookies.mjs"
 
 // Browser sign-in receives an empty confirmation only. The explicitly chosen
 // cookie-import flow additionally accepts one bounded file on loopback only.
-export async function confirmationPage({ label, timeoutMs = 300_000, validate, importCookies }) {
+export async function confirmationPage({ label, timeoutMs = 300_000, validate, importCookies, mappingRequired = false }) {
   const nonce = randomBytes(32).toString("hex")
   const route = `/${nonce}`
   let settle, fail, settled = false, checking = false, imported = false, timer, origin
@@ -28,8 +28,9 @@ export async function confirmationPage({ label, timeoutMs = 300_000, validate, i
     }
     if (req.method === "GET" && !isImport) {
       res.setHeader("Content-Type", "text/html; charset=utf-8")
+      const mappingNotice = mappingRequired ? `<h2>Chat integration not configured / نگاشت چت تنظیم نشده است</h2><p>BROWSER_MAPPING_REQUIRED: The website browser is open for sign-in and inspection only. This is not a successful plugin connection. Configure a selector map using docs/BROWSER-MAPPING.fa.md, then cancel and restart the connection. Repeated sign-in or cookie import will not fix the missing map.</p>` : ""
       const cookieForm = importCookies ? `<h2>Import your own site-session cookies</h2><p>Choose a JSON cookie export for this site only. Never upload Google cookies or another person's session. The file is imported only into the local isolated browser, not saved in host credentials or sent to a remote API. Prefer browser sign-in if unsure.</p><form method="post" action="${route}/cookies" enctype="multipart/form-data"><input type="file" name="cookies" accept=".json,application/json" required><button>Import into local browser</button></form>` : ""
-      res.end(`<!doctype html><meta charset="utf-8"><title>Browser connection</title><h1>${label}: connect browser</h1><p>Use the separate browser window opened by the plugin. Choose Google on the site if offered, or guest access where allowed. Never provide passwords here.</p>${cookieForm}<p>Complete consent and open a text chat in that window.</p><form method="post" action="${route}"><button>Confirm session and discover models</button></form><p>Confirmation reads the model picker but sends no chat message. A verified selector map is required. This page expires after five minutes.</p>`)
+      res.end(`<!doctype html><meta charset="utf-8"><title>Browser connection</title><h1>${label}: connect browser</h1>${mappingNotice}<p>Use the separate browser window opened by the plugin. Choose Google on the site if offered, or guest access where allowed. Never provide passwords here.</p>${cookieForm}<p>Complete consent and open a text chat in that window.</p><form method="post" action="${route}"><button>Confirm session and discover models</button></form><p>Confirmation reads the model picker but sends no chat message. A verified selector map is required. This page expires after five minutes.</p>`)
       return
     }
     if (req.method !== "POST" || req.headers.origin !== origin || !isImport && (Number(req.headers["content-length"] || 0) > 0 || req.headers["transfer-encoding"])) {
@@ -62,6 +63,10 @@ export async function confirmationPage({ label, timeoutMs = 300_000, validate, i
         res.setHeader("Content-Type", "text/html; charset=utf-8")
         res.end(`<!doctype html><meta charset="utf-8"><p>Imported into the local browser. Check the website, finish any required consent, then confirm. Import alone does not verify login.</p><a href="${route}">Back to confirmation</a>`)
       } else {
+        if (mappingRequired) {
+          res.writeHead(409, { "Content-Type": "text/plain; charset=utf-8" }).end("BROWSER_MAPPING_REQUIRED: The browser was opened for sign-in/inspection, but chat/model integration is not configured. Configure selectors using docs/BROWSER-MAPPING.fa.md, then cancel and restart this connection. Signing in again or importing cookies cannot fix a missing map.")
+          return
+        }
         if (importCookies && !imported) { res.writeHead(409).end("Import your site cookie file first, or choose the browser/guest connection method."); return }
         await validate()
         res.end("Browser connected and models discovered. Return to Magpie / OpenCode.")

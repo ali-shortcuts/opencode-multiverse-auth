@@ -79,7 +79,10 @@ export class BrowserRuntime {
   }
   async authorize(mode = "browser") {
     if (!["browser", "cookies"].includes(mode)) throw new Error("INVALID_BROWSER_AUTH_MODE")
-    requireChatMapping(this.selectors)
+    // A missing chat map must not prevent the owner from opening the site.
+    // It still blocks confirmation: browser access is not a working chat bridge.
+    let mappingRequired = false
+    try { requireChatMapping(this.selectors) } catch { mappingRequired = true }
     const profile = newProfileId()
     const context = await this.context(profile)
     try {
@@ -88,7 +91,7 @@ export class BrowserRuntime {
       // anonymous session is silently combined with the supplied session.
       if (mode === "browser") await page.goto(this.site.url, { waitUntil: "domcontentloaded", timeout: 45_000 })
       const helper = await confirmationPage({
-        label: this.site.label,
+        label: this.site.label, mappingRequired,
         ...(mode === "cookies" ? { importCookies: async (text) => {
           const cookies = parseSiteCookies(text, this.site)
           await context.addCookies(cookies)
@@ -120,9 +123,9 @@ export class BrowserRuntime {
       completed.catch(() => {})
       return {
         url: helper.url, method: "auto",
-        instructions: mode === "cookies"
+        instructions: (mappingRequired ? "Chat integration is not configured for this site. The browser can be used for sign-in/inspection, but confirmation cannot connect models until a selector map is configured and the connection restarted. See docs/BROWSER-MAPPING.fa.md. " : "") + (mode === "cookies"
           ? "Select your own site's JSON cookie file on the local helper page. It is imported only into the separate browser, never into host credentials or an API client. Check the website, then confirm to discover models. Never provide Google cookies or share this file in chat."
-          : "Use the separate browser. Choose Google on the website where offered, or guest mode where permitted. Confirm on the local helper page to discover the session's models. No registration is forced on guest sites.",
+          : "Use the separate browser. Choose Google on the website where offered, or guest mode where permitted. Confirm on the local helper page to discover the session's models. No registration is forced on guest sites."),
         callback: () => completed
       }
     } catch {
