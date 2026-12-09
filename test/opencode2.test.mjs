@@ -59,7 +59,7 @@ describe("opencode 1.x / magpie surface", () => {
   test("opencode.mjs exports provider plugins and nothing else", async () => {
     const mod = await import("../opencode.mjs")
     expect(Object.keys(mod).sort()).toEqual([
-      "ArenaApiPlugin", "ArenaAuthPlugin", "AskAIPlugin", "G4FFreePlugin",
+      "ArenaApiPlugin", "ArenaAuthPlugin", "AskAIPlugin", "DuckAIPlugin", "G4FFreePlugin",
       "G4FGroqPlugin", "G4FPlugin", "InfinallAuthPlugin", "OpenRouterPlugin"
     ])
     for (const value of Object.values(mod)) expect(typeof value).toBe("function")
@@ -96,7 +96,7 @@ describe("opencode 2.x surface", () => {
     const index = await import("../index.mjs")
     const { pluginsOf } = await import("../opencode2.mjs")
     const found = pluginsOf(index)
-    expect(found.length).toBe(8)
+    expect(found.length).toBe(9)
     for (const fn of found) expect(typeof fn).toBe("function")
     expect(found).not.toContain(index._internal)
   })
@@ -109,7 +109,7 @@ describe("opencode 2.x surface", () => {
     // A provider may be added more than once (the initial registration, then
     // the account's own list when it settles); 2.x replaces by id.
     const ids = [...new Set(seen.providers.map((p) => p.id))].sort()
-    expect(ids).toEqual(["arena", "arena-api", "askai", "g4f", "g4f-free", "g4f-groq", "infinall", "openrouter"])
+    expect(ids).toEqual(["arena", "arena-api", "askai", "duckai", "g4f", "g4f-free", "g4f-groq", "infinall", "openrouter"])
     // The web lanes offer browser/paste methods; the official API is key-only.
     const byLane = {}
     for (const m of seen.methods) (byLane[m.integrationID] ??= []).push(m.type)

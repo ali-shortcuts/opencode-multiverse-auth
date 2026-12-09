@@ -124,15 +124,16 @@ Your workspace must allow this API client and the selected model; responses
 can consume credits. It does not run Arena's website Agent Mode. See the
 [mode map and error guide](PROTOCOL-ARENA.md#arena-surface-map).
 
-### Duck.ai — browser only, no sign-in
+### Duck.ai — browser-only provider, no sign-in
 
 Use the **Open Duck.ai in browser (no sign-in)** provider action
 (`duckai-browser`) or open [duck.ai](https://duck.ai/) directly. The action
 opens a fixed URL and sends no prompts, project data or credentials. It
 does not require an Infinall or Arena sign-in. Duck.ai's free web chat is
 account-free, but its [terms](https://duckduckgo.com/duckai/privacy-terms)
-disallow automated querying. There are no Duck.ai entries in the model
-picker or chat API, and the plugin does not call Duck.ai in the background.
+disallow automated querying. The plugin exposes a browser-only Duck.ai provider
+entry with model hints for discovery, but chat requests fail closed with
+`BROWSER_ONLY`; no Duck.ai request or anti-bot challenge is sent by the plugin.
 
 ### Web bridge sign-in
 

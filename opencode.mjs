@@ -13,5 +13,6 @@ export {
   G4FGroqPlugin,
   G4FPlugin,
   OpenRouterPlugin,
-  AskAIPlugin
+  AskAIPlugin,
+  DuckAIPlugin
 } from "./index.mjs"

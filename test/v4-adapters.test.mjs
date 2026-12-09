@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test"
-import { _internal, G4FFreePlugin, G4FGroqPlugin, G4FPlugin, OpenRouterPlugin, AskAIPlugin } from "../index.mjs"
+import { _internal, G4FFreePlugin, G4FGroqPlugin, G4FPlugin, OpenRouterPlugin, AskAIPlugin, DuckAIPlugin } from "../index.mjs"
 import { g4fFreeAdapter } from "../src/adapters/g4f-free.mjs"
 import { g4fGroqAdapter } from "../src/adapters/g4f-groq.mjs"
 import { g4fAdapter } from "../src/adapters/g4f.mjs"
 import { openrouterAdapter } from "../src/adapters/openrouter.mjs"
+import { duckaiAdapter } from "../src/adapters/duckai.mjs"
 
 const providers = [
   [G4FFreePlugin, g4fFreeAdapter],
@@ -67,6 +68,20 @@ describe("v4 official adapters", () => {
     expect(hooks.auth.provider).toBe("askai")
     await expect(hooks.auth.loader(async () => undefined)).resolves.toBeTruthy()
     await expect(hooks.auth.action("unknown", async () => undefined)).resolves.toMatchObject({ ok: false })
+  })
+
+  test("Duck.ai is anonymous and browser-only", async () => {
+    expect(duckaiAdapter.credentialOf()).toEqual({ kind: "anonymous", value: "anonymous" })
+    const hooks = await DuckAIPlugin({}, { autodetect: false })
+    const models = await hooks.provider.models({}, {})
+    expect(Object.keys(models)).toContain("gpt-6-luna")
+    const loaded = await hooks.auth.loader(async () => undefined)
+    const response = await loaded.fetch("https://duck.ai/chat/completions", {
+      method: "POST",
+      body: JSON.stringify({ model: "gpt-6-luna", messages: [] })
+    })
+    expect(response.status).toBe(502)
+    expect(await response.text()).toContain("BROWSER_ONLY")
   })
 
   test("the no-auth mode is implemented in the shared header signer", () => {

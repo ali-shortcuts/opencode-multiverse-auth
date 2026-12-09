@@ -24,7 +24,8 @@
     "PROTOCOL-ARENA.md",
     "PROTOCOL-G4F.md",
     "PROTOCOL-OPENROUTER.md",
-    "PROTOCOL-ASKAI.md"
+    "PROTOCOL-ASKAI.md",
+    "PROTOCOL-DUCKAI.md"
   ],
   "keywords": [
     "opencode",
@@ -35,6 +36,7 @@
     "arena",
     "g4f",
     "openrouter",
+    "duckai",
     "lmarena",
     "web-bridge",
     "ai-provider",

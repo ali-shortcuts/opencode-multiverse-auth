@@ -7,6 +7,7 @@ import { g4fGroqAdapter } from "./src/adapters/g4f-groq.mjs"
 import { g4fAdapter } from "./src/adapters/g4f.mjs"
 import { openrouterAdapter } from "./src/adapters/openrouter.mjs"
 import { askaiAdapter } from "./src/adapters/askai.mjs"
+import { duckaiAdapter } from "./src/adapters/duckai.mjs"
 
 import * as url from "./src/core/url.mjs"
 import * as headers from "./src/core/headers.mjs"
@@ -48,6 +49,7 @@ export const G4FGroqPlugin = defineProvider(g4fGroqAdapter)
 export const G4FPlugin = defineProvider(g4fAdapter)
 export const OpenRouterPlugin = defineProvider(openrouterAdapter)
 export const AskAIPlugin = defineProvider(askaiAdapter)
+export const DuckAIPlugin = defineProvider(duckaiAdapter)
 
 // _internal is a plain object, never a function, so hosts do not mistake
 // it for a plugin. Helper functions live only here.
@@ -60,6 +62,7 @@ export const _internal = {
   g4fAdapter,
   openrouterAdapter,
   askaiAdapter,
+  duckaiAdapter,
   probeContract,
   diagnose,
   buildInfo,
