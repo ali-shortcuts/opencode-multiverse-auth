@@ -1,5 +1,7 @@
 import { test, expect } from "bun:test"
 import { readFileSync } from "node:fs"
+import { reviewGemmaBridge } from "../../scripts/review-gemma-bridge.mjs"
+import { selectorMap, siteById } from "../../src/browser/sites.mjs"
 import { reviewGuestDOM, GUEST_CONTROLS, inspectOneGuestTurn } from "../../scripts/review-guest-dom.mjs"
 
 test("guest DOM research requires explicit opt-in and cannot run on unreviewed sites", async () => {
@@ -22,4 +24,16 @@ test("guest DOM probe has exactly one conservative dispatch attempt and no accou
   expect(source).not.toContain("ignoreHTTPSErrors")
   expect(source).not.toContain("fetch(")
   expect(source).toContain("liveChatVerified: false")
+})
+
+test("full Gemma bridge research requires separate opt-in; text identity is an explicit mapping mode", async () => {
+  const previous = process.env.MULTIVERSE_GEMMA_BRIDGE_REVIEW
+  delete process.env.MULTIVERSE_GEMMA_BRIDGE_REVIEW
+  try { await expect(reviewGemmaBridge()).rejects.toThrow("GEMMA_BRIDGE_OPT_IN_REQUIRED") }
+  finally {
+    if (previous === undefined) delete process.env.MULTIVERSE_GEMMA_BRIDGE_REVIEW
+    else process.env.MULTIVERSE_GEMMA_BRIDGE_REVIEW = previous
+  }
+  expect(() => selectorMap(siteById("gemma"), { modelTrigger: "#picker", modelOptions: '[role="menuitem"]', modelIdAttribute: "text" })).not.toThrow()
+  expect(() => selectorMap(siteById("gemma"), { modelTrigger: "#picker", modelOptions: '[role="menuitem"]', modelIdAttribute: "onclick" })).toThrow("INVALID_MODEL_ATTRIBUTE")
 })

@@ -113,6 +113,12 @@ export async function reviewPublicUI() {
                 row.mappedReadiness = String(error.message).match(/^BROWSER_[A-Z_]+/)?.[0] || "MAPPED_UI_NOT_READY"
                 if (process.env.MULTIVERSE_GUEST_CHAT_REVIEW === "yes") row.guestChat = { submitted: false, completed: false, error: row.mappedReadiness }
               }
+              row.nativePickerState = await page.locator("#model, #provider").evaluateAll((selects) => selects.map((select) => ({
+                id: select.id, disabled: select.disabled, busy: select.getAttribute("aria-busy") === "true",
+                optionCount: select.options.length,
+                enabledValueCount: [...select.options].filter((option) => !option.disabled && !option.hidden && !option.closest("optgroup[disabled]") && option.value).length,
+                selectedHasValue: !!select.value
+              })))
             }
           }
         }

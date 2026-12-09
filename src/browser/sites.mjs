@@ -38,7 +38,7 @@ export function selectorMap(site, custom = {}) {
       throw new Error("INVALID_SELECTORS: use only documented CSS selector fields")
     }
   }
-  if (custom.modelIdAttribute && !/^(?:data-[a-z0-9-]+|value|id)$/.test(custom.modelIdAttribute)) throw new Error("INVALID_MODEL_ATTRIBUTE")
+  if (custom.modelIdAttribute && custom.modelIdAttribute !== "text" && !/^(?:data-[a-z0-9-]+|value|id)$/.test(custom.modelIdAttribute)) throw new Error("INVALID_MODEL_ATTRIBUTE")
   const merged = { ...site.selectors, ...custom }
   const picker = ["modelTrigger", "modelOptions", "modelIdAttribute"].filter((key) => merged[key])
   if (picker.length && (picker.length !== 3 || merged.modelSelect)) throw new Error("INVALID_MODEL_PICKER: configure either modelSelect or the complete custom picker")

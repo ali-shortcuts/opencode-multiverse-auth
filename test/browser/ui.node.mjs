@@ -618,3 +618,68 @@ test("guest response metadata excludes arbitrary text, input values and long ide
     assert.ok(!JSON.stringify(result).includes("0123456789abcdef"))
   } finally { await context.close() }
 })
+
+test("native model discovery waits for actual asynchronous DOM options without sending", async () => {
+  const { context, page, submissions } = await fixture()
+  try {
+    await page.locator("#models").evaluate((select) => {
+      select.innerHTML = '<option value="" disabled>Loading</option>'
+      select.setAttribute("aria-busy", "true")
+      setTimeout(() => {
+        select.innerHTML = '<option value="loaded">Loaded from UI</option><option value="locked" disabled>Locked</option>'
+        select.setAttribute("aria-busy", "false")
+      }, 250)
+    })
+    const models = await discoverModels(page, site, selectors)
+    assert.deepEqual([...models.values()].map((row) => row.name), ["Loaded from UI"])
+    assert.equal(submissions.length, 0)
+  } finally { await context.close() }
+})
+
+test("native disabled or permanently loading catalogue fails closed without fake current model", async () => {
+  const { context, page, submissions } = await fixture()
+  try {
+    await page.locator("#models").evaluate((select) => { select.disabled = true })
+    await assert.rejects(discoverModels(page, site, selectors), /BROWSER_CATALOGUE_UNAVAILABLE/)
+    assert.equal(submissions.length, 0)
+  } finally { await context.close() }
+})
+
+test("text-identity model picker reads real labels, excludes mapped upgrade rows and avoids reselecting current choice", async () => {
+  const { context, page, submissions } = await fixture()
+  const custom = { ...selectors, modelSelect: undefined, modelTrigger: "#text-picker", modelOptions: '[role="menuitem"]:not(:has-text("Upgrade"))', modelIdAttribute: "text" }
+  try {
+    await page.locator("body").evaluate((body) => {
+      body.insertAdjacentHTML("beforeend", '<button id="text-picker">Model A</button><section id="text-options" hidden><div role="menuitem"><div>Model A</div><div>Basic</div></div><div role="menuitem"><div>Model B</div><div>Other</div></div><div role="menuitem"><div>Paid model</div><div>Upgrade</div></div></section>')
+      window.selectionClicks = 0
+      document.getElementById("text-picker").onclick = () => document.getElementById("text-options").hidden = false
+      document.addEventListener("keydown", (event) => { if (event.key === "Escape") document.getElementById("text-options").hidden = true })
+      document.querySelectorAll('[role="menuitem"]').forEach((option) => option.onclick = () => {
+        window.selectionClicks++
+        document.getElementById("text-picker").textContent = option.innerText.split("\n")[0]
+        document.getElementById("text-options").hidden = true
+      })
+    })
+    const models = await discoverModels(page, site, custom)
+    assert.deepEqual([...models.values()].map((model) => model.name), ["Model A", "Model B"])
+    await selectModel(page, custom, [...models.values()][0])
+    assert.equal(await page.evaluate(() => window.selectionClicks), 0)
+    await selectModel(page, custom, [...models.values()][1])
+    assert.equal(await page.locator("#text-picker").innerText(), "Model B")
+    assert.equal(await page.evaluate(() => window.selectionClicks), 1)
+    assert.equal(submissions.length, 0)
+  } finally { await context.close() }
+})
+
+test("text-identity picker rejects duplicate displayed names even with different descriptions", async () => {
+  const { context, page } = await fixture()
+  const custom = { ...selectors, modelSelect: undefined, modelTrigger: "#text-picker", modelOptions: '[role="menuitem"]', modelIdAttribute: "text" }
+  try {
+    await page.locator("body").evaluate((body) => {
+      body.insertAdjacentHTML("beforeend", '<button id="text-picker">Open</button><section id="text-options" hidden><div role="menuitem"><div>Same</div><div>One</div></div><div role="menuitem"><div>Same</div><div>Two</div></div></section>')
+      document.getElementById("text-picker").onclick = () => document.getElementById("text-options").hidden = false
+      document.addEventListener("keydown", (event) => { if (event.key === "Escape") document.getElementById("text-options").hidden = true })
+    })
+    await assert.rejects(discoverModels(page, site, custom), /BROWSER_CATALOGUE_AMBIGUOUS/)
+  } finally { await context.close() }
+})

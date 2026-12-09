@@ -36,27 +36,41 @@ export async function discoverModels(page, site, selectors) {
   if (selectors.modelSelect) {
     const select = page.locator(selectors.modelSelect)
     if (await select.count() !== 1) throw new Error("BROWSER_LAYOUT_CHANGED: model select is missing or ambiguous")
-    rows = await select.locator("option").evaluateAll((options) => options
-      .filter((option) => !option.disabled && !option.hidden && !option.closest("optgroup[disabled]") && option.value)
-      .map((option) => ({ value: option.value, name: option.label || option.textContent })))
+    // Catalogue population can finish after DOMContentLoaded. Observe the same
+    // DOM for a bounded interval; never reload, query an API, or invent a model.
+    const deadline = Date.now() + 10_000
+    do {
+      rows = await select.isEnabled() && await select.getAttribute("aria-busy") !== "true"
+        ? await select.locator("option").evaluateAll((options) => options
+          .filter((option) => !option.disabled && !option.hidden && !option.closest("optgroup[disabled]") && option.value)
+          .map((option) => ({ value: option.value, name: option.label || option.textContent })))
+        : []
+      if (rows.length) break
+      await delay(100)
+    } while (Date.now() < deadline)
   } else if (selectors.modelTrigger && selectors.modelOptions && selectors.modelIdAttribute) {
     await (await uniqueVisible(page, selectors.modelTrigger)).click({ timeout: 10_000 })
     try {
       await page.locator(selectors.modelOptions).filter({ visible: true }).first().waitFor({ state: "visible", timeout: 10_000 })
       rows = await page.locator(selectors.modelOptions).filter({ visible: true }).evaluateAll((options, attribute) => options
         .filter((option) => !option.disabled && option.getAttribute("aria-disabled") !== "true")
-        .map((option) => ({ value: option.getAttribute(attribute), name: option.textContent })), selectors.modelIdAttribute)
+        .map((option) => ({
+          value: attribute === "text" ? option.innerText.replace(/\s+/g, " ").trim() : option.getAttribute(attribute),
+          name: attribute === "text" ? option.innerText.split(/\r?\n/).map((line) => line.trim()).find(Boolean) : option.textContent
+        })), selectors.modelIdAttribute)
     } finally { await page.keyboard.press("Escape") }
   } else {
     // An explicitly labelled current selection, not an invented catalogue.
     return new Map([["current", { id: "current", name: "Current website model (catalogue not mapped)", value: null }]])
   }
   if (!rows.length || rows.length > 2000) throw new Error("BROWSER_CATALOGUE_UNAVAILABLE")
-  const models = new Map()
+  const models = new Map(), names = new Set()
   for (const row of rows) {
     if (typeof row.value !== "string" || !row.value || row.value.length > 256 || typeof row.name !== "string") continue
     const name = row.name.replace(/\s+/g, " ").trim().slice(0, 160)
     if (!name) continue
+    if (selectors.modelIdAttribute === "text" && names.has(name)) throw new Error("BROWSER_CATALOGUE_AMBIGUOUS: duplicate visible model names")
+    names.add(name)
     const id = modelId(row.value)
     if (models.has(id)) throw new Error("BROWSER_CATALOGUE_AMBIGUOUS: duplicate option identifiers")
     models.set(id, { id, name, value: row.value })
@@ -70,13 +84,19 @@ export async function selectModel(page, selectors, model) {
     await page.locator(selectors.modelSelect).selectOption(model.value, { timeout: 10_000 })
     return
   }
-  await (await uniqueVisible(page, selectors.modelTrigger)).click({ timeout: 10_000 })
+  const trigger = await uniqueVisible(page, selectors.modelTrigger)
+  // Text-mode discovery rejects duplicate names, so the exact displayed name
+  // can prove the current choice without reselecting and resetting a thread.
+  if (selectors.modelIdAttribute === "text" && (await trigger.innerText()).replace(/\s+/g, " ").trim() === model.name) return
+  await trigger.click({ timeout: 10_000 })
   const options = page.locator(selectors.modelOptions).filter({ visible: true })
   const matches = []
   for (let i = 0; i < await options.count(); i++) {
-    if (await options.nth(i).getAttribute(selectors.modelIdAttribute) === model.value) matches.push(options.nth(i))
+    const option = options.nth(i)
+    const value = selectors.modelIdAttribute === "text" ? (await option.innerText()).replace(/\s+/g, " ").trim() : await option.getAttribute(selectors.modelIdAttribute)
+    if (value === model.value) matches.push(option)
   }
-  if (matches.length !== 1) throw new Error("BROWSER_MODEL_UNAVAILABLE")
+  if (matches.length !== 1 || !await matches[0].isEnabled()) throw new Error("BROWSER_MODEL_UNAVAILABLE")
   await matches[0].click({ timeout: 10_000 })
 }
 export function transcriptOf(messages) {
