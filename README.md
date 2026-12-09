@@ -2,7 +2,9 @@
 
 Magpie / OpenCode connections for **Duck.ai, G4F Chat, AskAI.free, T3 Chat, Gemma AI, Infinall and Arena**. No official upstream API integration, API keys, email/password collection, cookie paste, or private-protocol replay. Every site has two host connection choices: browser/guest and explicit own-site JSON cookie import **into that local browser**, never into an HTTP client.
 
-> **Status: browser bridge implementation, not seven live-verified integrations.** Public pages were reviewed on 2026-12-09. G4F has a source-reviewed selector map; the other six require a locally verified DOM map before connection. All seven require owner-run live acceptance tests. Do not upgrade expecting them all to work out of the box. See the detailed [Persian mapping and implementation guide](docs/BROWSER-MAPPING.fa.md) and [test evidence](docs/TESTING.md).
+> **Status: browser bridge implementation, not seven live-verified integrations.** Public pages were reviewed on 2026-12-09. G4F has a source-reviewed map with a live-observed sidebar-control correction; the other six require a locally verified DOM map before connection. All seven require owner-run live acceptance tests. Do not upgrade expecting them all to work out of the box. See the detailed [Persian mapping and implementation guide](docs/BROWSER-MAPPING.fa.md) and [test evidence](docs/TESTING.md).
+
+The later [seven-site clean-browser review (Persian)](docs/PUBLIC-UI-REVIEW.fa.md) obtained public DOM evidence from six sites in CI; T3 returned HTTP 429. Public-page access is not successful sign-in/chat.
 
 For the new two-path sign-in, automatic session model discovery and stable conversation IDs, see [راهنمای فارسی نشست و گفتگو](docs/SESSIONS.fa.md).
 

@@ -4,7 +4,8 @@ const definitions = [
   { id: "duckai", label: "Duck.ai", url: "https://duck.ai/", anonymous: true },
   {
     id: "g4f", label: "G4F Chat", url: "https://g4f.dev/chat/", anonymous: true,
-    // Source-reviewed, NOT live-chat verified. See docs/BROWSER-MAPPING.fa.md.
+    // Controls inspected in clean CI; sidebar New Chat corrected from live DOM.
+    // Catalogue/chat still unverified; see docs/PUBLIC-UI-REVIEW.fa.md.
     selectors: {
       composer: "#userInput", send: "#sendButton", newChat: 'button[aria-label="Start a new conversation"]',
       assistant: ".message:has(> .assistant) .content_inner",

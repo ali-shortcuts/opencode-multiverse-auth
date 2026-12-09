@@ -109,7 +109,10 @@ export async function reviewPublicUI() {
                     row.guestChat.error = String(error.message).match(/^BROWSER_[A-Z_]+/)?.[0] || "GUEST_CHAT_NOT_VERIFIED"
                   }
                 }
-              } catch (error) { row.mappedReadiness = String(error.message).match(/^BROWSER_[A-Z_]+/)?.[0] || "MAPPED_UI_NOT_READY" }
+              } catch (error) {
+                row.mappedReadiness = String(error.message).match(/^BROWSER_[A-Z_]+/)?.[0] || "MAPPED_UI_NOT_READY"
+                if (process.env.MULTIVERSE_GUEST_CHAT_REVIEW === "yes") row.guestChat = { submitted: false, completed: false, error: row.mappedReadiness }
+              }
             }
           }
         }
