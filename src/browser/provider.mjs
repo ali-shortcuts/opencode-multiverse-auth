@@ -1,0 +1,140 @@
+import { randomUUID } from "node:crypto"
+import { BrowserRuntime, profileOf } from "./runtime.mjs"
+import { siteById } from "./sites.mjs"
+import { optionsForSite } from "./config.mjs"
+import { conversationScope, CONVERSATION_HEADER, AGENT_HEADER, validConversationKey, digest } from "./conversations.mjs"
+
+const DUMMY_BASE = "https://multiverse-browser.invalid/v1"
+const CODES = new Set([
+  "BROWSER_MAPPING_REQUIRED", "BROWSER_LAYOUT_CHANGED", "BROWSER_LOGIN_REQUIRED", "BROWSER_TEXT_ONLY",
+  "BROWSER_SEND_DISABLED", "BROWSER_CHAT_NOT_EMPTY", "BROWSER_SITE_ERROR", "BROWSER_AMBIGUOUS_RESPONSE",
+  "BROWSER_RESPONSE_TIMEOUT", "BROWSER_MODEL_UNAVAILABLE", "BROWSER_CATALOGUE_UNAVAILABLE",
+  "BROWSER_CATALOGUE_AMBIGUOUS", "BROWSER_TRANSCRIPT_TOO_LARGE", "BROWSER_USER_TURN_REQUIRED",
+  "BROWSER_MODEL_REQUIRED", "BROWSER_SINGLE_RESPONSE_ONLY", "BROWSER_UNSUPPORTED_PARAMETER", "INVALID_MESSAGES",
+  "BROWSER_INVALID_CONVERSATION", "BROWSER_CONVERSATION_CONFLICT", "BROWSER_CONVERSATION_CLOSED",
+  "BROWSER_CONVERSATION_ID_REQUIRED", "BROWSER_SESSION_CAPACITY", "BROWSER_TURN_UNCERTAIN", "BROWSER_CONVERSATION_BUSY"
+])
+export function safeFailure(error) {
+  const code = String(error?.message || "").split(":", 1)[0]
+  return CODES.has(code) ? code : error?.name === "AbortError" ? "BROWSER_CANCELLED" : "BROWSER_OPERATION_FAILED"
+}
+function modelRecords(models) {
+  return Object.fromEntries([...models.values()].map((model) => [model.id, {
+    id: model.id, name: model.name, tool_call: false, attachment: false,
+    // Unknown website limits are not represented as verified provider limits.
+    modalities: { input: ["text"], output: ["text"] }
+  }]))
+}
+export function responseFor(text, model, stream, conversationId) {
+  const headers = conversationId ? { [CONVERSATION_HEADER]: conversationId, "cache-control": "no-store" } : { "cache-control": "no-store" }
+  const conversation = conversationId ? { conversation_id: conversationId } : {}
+  const id = `chatcmpl-browser-${randomUUID()}`
+  const created = Math.floor(Date.now() / 1000)
+  if (!stream) return Response.json({ ...conversation, id, object: "chat.completion", created, model,
+    choices: [{ index: 0, message: { role: "assistant", content: text }, finish_reason: "stop" }] }, { headers })
+  // Buffered compatibility SSE. Website generation is confirmed before success;
+  // this does not pretend to be native token streaming or invent token usage.
+  const chunk = (delta, finish_reason = null) => `data: ${JSON.stringify({ ...conversation, id, object: "chat.completion.chunk", created, model, choices: [{ index: 0, delta, finish_reason }] })}\n\n`
+  return new Response(chunk({ role: "assistant", content: text }) + chunk({}, "stop") + "data: [DONE]\n\n", {
+    headers: { ...headers, "content-type": "text/event-stream" }
+  })
+}
+export function defineBrowserProvider(siteId) {
+  const site = siteById(siteId)
+  return async function plugin(_input, options = {}) {
+    const runtime = new BrowserRuntime(siteId, optionsForSite(siteId, options))
+    const refreshActions = [
+      { id: "refresh-models", label: "Refresh models from connected session" },
+      { id: "list-conversations", label: "List managed conversation IDs" },
+      { id: "close-conversation", label: "Close a managed conversation tab" }
+    ]
+    return {
+      dispose: () => runtime.dispose(),
+      async "chat.headers"(input, output) {
+        const provider = input?.model?.providerID ?? input?.provider?.id
+        if (provider !== siteId || !output?.headers || !validConversationKey(input?.sessionID)) return
+        output.headers[CONVERSATION_HEADER] = input.sessionID
+        delete output.headers[AGENT_HEADER]
+        if (typeof input.agent === "string" && input.agent.trim() && input.agent.length <= 256) output.headers[AGENT_HEADER] = digest(input.agent.trim())
+      },
+      async config(config) {
+        config.provider ||= {}
+        config.provider[siteId] = {
+          name: site.label, npm: "@ai-sdk/openai-compatible", api: DUMMY_BASE,
+          options: { baseURL: DUMMY_BASE, apiKey: "local-browser-only", maxRetries: 0 }, models: {}
+        }
+      },
+      auth: {
+        actions: refreshActions,
+        async action(name, getAuth, payload = {}) {
+          const profile = profileOf(await getAuth?.(), siteId)
+          if (!profile) return { ok: false, message: "BROWSER_LOGIN_REQUIRED" }
+          try {
+            if (name === "list-conversations") return { ok: true, conversations: [...runtime.pool(profile).entries.values()].map(({ id, model, lastUsed, agent }) => ({ id, model, lastUsed, agent })) }
+            if (name === "close-conversation") {
+              if (!validConversationKey(payload.conversationId) || payload.agent && !/^[a-f0-9]{64}$/.test(payload.agent)) return { ok: false, message: "BROWSER_INVALID_CONVERSATION" }
+              return { ok: await runtime.closeConversation(profile, payload.conversationId, payload.agent || ""), message: "Only the local tab is closed; website history is not deleted" }
+            }
+            if (name !== "refresh-models") return { ok: false, message: "Unknown browser action" }
+            return { ok: true, models: modelRecords(await runtime.models(profile)), message: "Live browser model list refreshed" }
+          } catch (error) { return { ok: false, message: safeFailure(error) } }
+        },
+        provider: siteId,
+        // 'oauth' is the HOST's asynchronous browser-flow type, not a claim
+        // that the website gives this plugin a Google OAuth client.
+        methods: [{
+          type: "oauth",
+          label: site.id === "duckai" ? "Connect browser · Guest (no registration)" : site.anonymous ? "Connect browser · Google if available / guest" : "Connect browser · Continue with Google",
+          authorize: () => runtime.authorize("browser")
+        }, {
+          type: "oauth", label: "Import own site cookies → local browser",
+          authorize: () => runtime.authorize("cookies")
+        }],
+        async loader(getAuth) {
+          return {
+            apiKey: "local-browser-only", baseURL: DUMMY_BASE, maxRetries: 0,
+            async fetch(input, init = {}) {
+              const request = input instanceof Request ? input : null
+              let url
+              try { url = new URL(typeof input === "string" || input instanceof URL ? input : input.url) }
+              catch { return Response.json({ error: { code: "BROWSER_ONLY_POLICY" } }, { status: 400 }) }
+              if (url.origin !== new URL(DUMMY_BASE).origin || url.pathname !== "/v1/chat/completions" || (init.method || request?.method || "GET").toUpperCase() !== "POST") {
+                return Response.json({ error: { code: "BROWSER_ONLY_POLICY", message: "Only the local browser chat bridge is available. No remote API fallback." } }, { status: 400 })
+              }
+              try {
+                const liveAuth = await getAuth()
+                const profile = profileOf(liveAuth, siteId)
+                if (!profile) throw new Error("BROWSER_LOGIN_REQUIRED")
+                const raw = init.body ?? (request ? await request.text() : "")
+                if (typeof raw !== "string" || raw.length > 512_000) return Response.json({ error: { code: "INVALID_MESSAGES" } }, { status: 400 })
+                let body
+                try { body = JSON.parse(raw) } catch { throw new Error("INVALID_MESSAGES") }
+                if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("INVALID_MESSAGES")
+                const signal = init.signal ?? request?.signal
+                const headers = new Headers(init.headers ?? request?.headers)
+                const scope = conversationScope(headers, body)
+                const result = await runtime.chatTurn(profile, body, signal, scope)
+                return responseFor(result.text, body.model, body.stream === true, result.conversationId)
+              } catch (error) {
+                const code = safeFailure(error)
+                return Response.json({ error: { code, message: `${code}. Check the browser window and selector mapping; no automatic retry was sent.`, type: "browser_bridge_error" } }, {
+                  status: code === "BROWSER_LOGIN_REQUIRED" ? 401 : code === "BROWSER_CANCELLED" ? 499 : code === "INVALID_MESSAGES" || code === "BROWSER_TEXT_ONLY" || code === "BROWSER_UNSUPPORTED_PARAMETER" || code === "BROWSER_INVALID_CONVERSATION" ? 400 : code.startsWith("BROWSER_CONVERSATION_") || code === "BROWSER_TURN_UNCERTAIN" ? 409 : 502
+                })
+              }
+            }
+          }
+        }
+      },
+      provider: {
+        id: siteId,
+        async models(_provider, { auth } = {}) {
+          const profile = profileOf(auth, siteId)
+          if (!profile) return {}
+          // No cross-account disk catalogue, hardcoded model names, or stale
+          // executable list if the live UI is no longer readable.
+          try { return modelRecords(await runtime.models(profile)) } catch { return {} }
+        }
+      },
+    }
+  }
+}

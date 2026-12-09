@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { ModelRegistry } from "../dist/registry/model-registry.js"
-import { openrouterAdapter } from "../src/adapters/openrouter.mjs"
+import { extractModels } from "../src/core/models.mjs"
 
 const payload = {
   data: [
@@ -11,7 +11,7 @@ const payload = {
 
 describe("TypeScript registry contract", () => {
   test("uses the same fixture model IDs and capability semantics as legacy normalisation", async () => {
-    const legacy = openrouterAdapter.mapModels(payload)
+    const legacy = extractModels(payload)
     const registry = new ModelRegistry({
       sources: {
         fixture: async () => Object.values(legacy).map((model) => ({
@@ -28,8 +28,8 @@ describe("TypeScript registry contract", () => {
     const models = await registry.getOrRefresh("fixture")
     expect(models.map(({ id }) => id)).toEqual(Object.keys(legacy))
     expect(models.map(({ supportsToolCalls, supportsReasoning }) => ({ supportsToolCalls, supportsReasoning }))).toEqual([
-      { supportsToolCalls: false, supportsReasoning: true },
-      { supportsToolCalls: true, supportsReasoning: false }
+      { supportsToolCalls: false, supportsReasoning: false },
+      { supportsToolCalls: false, supportsReasoning: false }
     ])
   })
 

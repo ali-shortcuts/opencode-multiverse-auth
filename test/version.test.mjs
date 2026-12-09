@@ -25,7 +25,7 @@ describe("version: one source of truth", () => {
   test("no source file hardcodes a package version", () => {
     // A second copy is how the drift happened. The version lives in
     // package.json and is read by version.mjs; nothing else may define it.
-    const sources = ["src/registry.mjs", "src/core/version.mjs", "opencode.mjs", "opencode2.mjs", "index.mjs"]
+    const sources = ["src/browser/runtime.mjs", "src/core/version.mjs", "opencode.mjs", "opencode2.mjs", "index.mjs"]
     for (const file of sources) {
       const text = readFileSync(new URL(`../${file}`, import.meta.url), "utf8")
       expect(text).not.toContain("PACKAGE_VERSION")

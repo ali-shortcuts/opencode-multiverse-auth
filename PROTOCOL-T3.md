@@ -1,7 +1,9 @@
-# T3 Chat protocol
+# T3 Chat — browser-only connection
 
-T3 Chat is registered as `t3-chat` with `kind: browser-handoff` and `executable: false`.
+The v5 HTTP/protocol adapter has been removed. No direct endpoint, key, cookie-paste or token-refresh integration is supported.
 
-The plugin does not log in, inspect cookies or sessions, reverse-engineer private endpoints, or automate the website. The only supported action is opening `https://t3.chat/` in the user's browser. The provider exposes no executable models and returns `BROWSER_ONLY` for programmable chat attempts.
+Public-page review: 2026-12-09. **Live chat / Google login: not verified.** A source-reviewed G4F selector map is available; the other sites require local DOM mapping.
 
-If T3 publishes a documented API and developer contract, add a separate official adapter rather than routing credentials through the website session.
+Use the website's Google button manually where offered, or guest access where permitted. Never bypass site restrictions.
+
+The detailed per-site evidence, unknowns, UI selectors, implementation steps and acceptance checklist are in [docs/BROWSER-MAPPING.fa.md](docs/BROWSER-MAPPING.fa.md). Read [README.md](README.md) for installation and migration.

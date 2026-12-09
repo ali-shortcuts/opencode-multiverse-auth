@@ -1,0 +1,91 @@
+import { describe, test, expect } from "bun:test"
+import { mkdtemp, rm, stat, symlink, realpath } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { SITES, siteById, isSitePage, selectorMap, requireChatMapping } from "../../src/browser/sites.mjs"
+import { validateOptions, profileOf, BrowserRuntime } from "../../src/browser/runtime.mjs"
+import { newProfileId, profilePath } from "../../src/browser/profiles.mjs"
+import { transcriptOf } from "../../src/browser/ui.mjs"
+import { safeFailure, responseFor } from "../../src/browser/provider.mjs"
+
+const uuid = newProfileId()
+describe("closed browser-only policy", () => {
+  test("exactly the requested sites; deeply immutable", () => {
+    expect(SITES.map((site) => site.id)).toEqual(["duckai", "g4f", "askai", "t3-chat", "gemma", "infinall", "arena"])
+    expect(SITES.every((site) => Object.isFrozen(site) && Object.isFrozen(site.selectors))).toBe(true)
+    expect(siteById("gemma").url).toBe("https://gemmaai.online/chat")
+    expect(() => siteById("openrouter")).toThrow("UNKNOWN_SITE")
+    expect(SITES.every((site) => !/chatID=|#[a-f0-9-]{36}|\/chat\/[a-f0-9-]{36}/.test(site.url))).toBe(true)
+  })
+  test("strict origin matching, not suffix or prefix matching", () => {
+    const site = siteById("duckai")
+    expect(isSitePage(site, "https://duck.ai/?chatID=local")).toBe(true)
+    for (const url of ["https://duck.ai.evil.test/", "https://evil.test/duck.ai", "http://duck.ai/", "https://accounts.google.com/", "invalid"]) expect(isSitePage(site, url)).toBe(false)
+  })
+  for (const key of ["apiBase", "apiKey", "baseURL", "url", "headers", "fetch", "solver", "oauthTokenPath", "recaptchaToken", "providerId", "args", "headless"]) {
+    test(`rejects transport escape hatch ${key}`, () => {
+      expect(() => validateOptions({ [key]: "forbidden" })).toThrow("BROWSER_ONLY_POLICY")
+    })
+  }
+  test("valid options cannot change origin", () => {
+    expect(() => validateOptions({ channel: "chrome", timeoutMs: 1000, selectors: {} })).not.toThrow()
+    expect(() => validateOptions({ channel: "arbitrary" })).toThrow()
+    expect(() => validateOptions({ timeoutMs: Infinity })).toThrow()
+    expect(() => selectorMap(siteById("duckai"), { url: "https://evil.test/" })).toThrow()
+    expect(() => selectorMap(siteById("duckai"), { modelIdAttribute: "onclick" })).toThrow()
+    expect(() => requireChatMapping({ composer: "textarea" })).toThrow("BROWSER_MAPPING_REQUIRED")
+  })
+  test("unmapped sign-in fails with actionable mapping error before launching", async () => {
+    const runtime = new BrowserRuntime("duckai")
+    await expect(runtime.authorize()).rejects.toThrow("BROWSER_MAPPING_REQUIRED")
+    await runtime.dispose()
+  })
+  test("credentials are local profile references, bound to a site", () => {
+    const auth = { type: "oauth", access: uuid, refresh: "browser:duckai" }
+    expect(profileOf(auth, "duckai")).toBe(uuid)
+    expect(profileOf(auth, "arena")).toBeNull()
+    for (const value of [null, { type: "api", key: uuid }, { ...auth, access: "../escape" }, { ...auth, access: "token" }]) expect(profileOf(value, "duckai")).toBeNull()
+  })
+})
+describe("browser profile hygiene", () => {
+  test("permissions and site/account isolation", async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "browser-profiles-")))
+    try {
+      const a = await profilePath("duckai", uuid, { root })
+      const b = await profilePath("arena", uuid, { root })
+      const c = await profilePath("duckai", newProfileId(), { root })
+      expect(new Set([a, b, c]).size).toBe(3)
+      if (process.platform !== "win32") expect((await stat(a)).mode & 0o777).toBe(0o700)
+      for (const id of ["../escape", "", "00000000-0000-0000-0000-000000000000"]) await expect(profilePath("duckai", id, { root })).rejects.toThrow("INVALID_BROWSER_PROFILE")
+    } finally { await rm(root, { recursive: true, force: true }) }
+  })
+  test.skipIf(process.platform === "win32")("rejects symlink profile directories", async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "browser-symlink-")))
+    const outside = await realpath(await mkdtemp(join(tmpdir(), "browser-outside-")))
+    try {
+      await symlink(outside, join(root, "duckai"))
+      await expect(profilePath("duckai", uuid, { root })).rejects.toThrow("UNSAFE_BROWSER_PROFILE")
+    } finally { await rm(root, { recursive: true, force: true }); await rm(outside, { recursive: true, force: true }) }
+  })
+})
+describe("honest text-only compatibility", () => {
+  test("all transcript turns are forwarded, roles are explicitly text", () => {
+    const text = transcriptOf([{ role: "system", content: "be concise" }, { role: "user", content: [{ type: "text", text: "hello" }] }])
+    expect(text).toContain("SYSTEM:\nbe concise")
+    expect(text).toContain("USER:\nhello")
+    expect(text).toContain("plain text")
+  })
+  for (const messages of [[], [{ role: "tool", content: "secret" }], [{ role: "user", content: [{ type: "image_url", image_url: "x" }] }], [{ role: "assistant", content: "done" }], [{ role: "user", content: "a".repeat(120001) }]]) {
+    test("refuses unsupported or oversized transcript", () => { expect(() => transcriptOf(messages)).toThrow() })
+  }
+  test("never emits raw browser exception messages or invents usage", async () => {
+    expect(safeFailure(new Error("https://site.test/?token=secret"))).toBe("BROWSER_OPERATION_FAILED")
+    expect(safeFailure(new Error("BROWSER_SITE_ERROR: secret"))).toBe("BROWSER_SITE_ERROR")
+    const json = await responseFor("hello", "current", false).json()
+    expect(json.choices[0].message.content).toBe("hello")
+    expect(json.usage).toBeUndefined()
+    const sse = await responseFor("hello", "current", true).text()
+    expect(sse).toContain('"finish_reason":"stop"')
+    expect(sse).toEndWith("data: [DONE]\n\n")
+  })
+})

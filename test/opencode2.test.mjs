@@ -1,261 +1,114 @@
-// test/opencode2.test.mjs
-//
-// The package ships two faces: opencode.mjs for OpenCode 1.x / magpie (plugin
-// functions and nothing else) and opencode2.mjs for OpenCode 2.x (a default
-// {id, setup}). Before opencode2.mjs existed, `exports["."]` pointed at
-// index.mjs, 2.x found no default export and registered nothing at all.
-//
-// The reference package (httpdone/magpie-aws-quick) documents the same split
-// in opencode.mjs/opencode2.mjs and the same 2.x contract, so these tests pin
-// the contract we depend on.
+import { test, expect } from "bun:test"
+import * as plugins from "../opencode.mjs"
+import { setup, pluginsOf, credentialOf, wrapFetch } from "../opencode2.mjs"
+import { newProfileId } from "../src/browser/profiles.mjs"
 
-import { describe, expect, test } from "bun:test"
-import { readFileSync } from "node:fs"
-
-const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"))
-
-// A 2.x context recording what the package asks of it. Only the surface
-// opencode2.mjs touches is modelled.
-function mockCtx({ credential = { type: "key", key: "refresh_token=test" } } = {}) {
-  const seen = { integrations: [], methods: [], providers: [], hooks: [], reloads: 0 }
-  const ctx = {
-    location: { directory: "/tmp" },
-    integration: {
-      transform: async (fn) => {
-        fn({
-          update: (id) => seen.integrations.push(id),
-          method: {
-            update: ({ integrationID, method }) =>
-              seen.methods.push({ integrationID, type: method?.type, label: method?.label })
-          }
-        })
-      },
-      connection: { active: async () => credential }
-    },
-    provider: {
-      transform: async (fn) => {
-        fn({
-          add: ({ info, models }) =>
-            seen.providers.push({ id: info.id, package: info.package, models: models.length })
-        })
-      },
-      reload: async () => {
-        seen.reloads++
-      }
-    },
-    model: { reload: async () => {} },
-    aisdk: {
-      hook: async (name, fn, opts) => {
-        seen.hooks.push({ name, providerID: opts?.providerID })
-        seen.sdkHook = fn
-      }
-    },
-    event: { subscribe: async function* () {} }
+const names = ["ArenaAuthPlugin", "AskAIPlugin", "DuckAIPlugin", "G4FPlugin", "GemmaPlugin", "InfinallAuthPlugin", "T3ChatPlugin"]
+test("1.x surface contains exactly seven provider functions", () => {
+  expect(Object.keys(plugins).sort()).toEqual(names)
+  expect(pluginsOf(plugins)).toHaveLength(7)
+  expect(Object.values(plugins).every((plugin) => typeof plugin === "function")).toBe(true)
+})
+test("each provider advertises valid OAuth host flow, no API/anonymous auth method", async () => {
+  for (const plugin of Object.values(plugins)) {
+    const hooks = await plugin({})
+    try {
+      expect(hooks.auth.methods).toHaveLength(2)
+      expect(hooks.auth.methods.every((method) => method.type === "oauth" && typeof method.authorize === "function")).toBe(true)
+      expect(hooks.auth.methods[0].type).toBe("oauth")
+      expect(typeof hooks.auth.methods[0].authorize).toBe("function")
+      expect(await hooks.provider.models({}, {})).toEqual({})
+      const config = {}
+      await hooks.config(config)
+      expect(config.provider[hooks.auth.provider].models).toEqual({})
+      expect(config.provider[hooks.auth.provider].options.maxRetries).toBe(0)
+    } finally { await hooks.dispose() }
   }
-  return { ctx, seen }
-}
-
-describe("opencode 1.x / magpie surface", () => {
-  test("opencode.mjs exports provider plugins and nothing else", async () => {
-    const mod = await import("../opencode.mjs")
-    expect(Object.keys(mod).sort()).toEqual([
-      "ArenaApiPlugin", "ArenaAuthPlugin", "AskAIApiPlugin", "AskAIPlugin", "DuckAIPlugin",
-      "G4FFreePlugin", "G4FGroqPlugin", "G4FPlugin", "GemmaOpenRouterPlugin",
-      "InfinallAuthPlugin", "OpenRouterPlugin", "T3ChatPlugin"
-    ])
-    for (const value of Object.values(mod)) expect(typeof value).toBe("function")
-  })
-
-  test("_internal never reaches the 1.x surface", async () => {
-    const surface = await import("../opencode.mjs")
-    expect(Object.keys(surface)).not.toContain("_internal")
-  })
-
-  test("index.mjs still carries _internal for tests and tooling", async () => {
-    const internal = await import("../index.mjs")
-    expect(typeof internal._internal).toBe("object")
-    expect(typeof internal._internal).not.toBe("function")
-  })
-
-  test("package.json points 1.x at opencode.mjs and 2.x at opencode2.mjs", () => {
-    expect(pkg.main).toBe("./opencode.mjs")
-    expect(pkg.exports["."]).toBe("./opencode2.mjs")
-    expect(pkg.exports["./index.mjs"]).toBe("./index.mjs")
-  })
 })
-
-describe("opencode 2.x surface", () => {
-  test("default export is {id, setup} as 2.x requires", async () => {
-    const mod = await import("../opencode2.mjs")
-    expect(typeof mod.default).toBe("object")
-    expect(typeof mod.default.id).toBe("string")
-    expect(mod.default.id.length).toBeGreaterThan(0)
-    expect(typeof mod.default.setup).toBe("function")
-  })
-
-  test("pluginsOf finds all lane plugins and skips _internal", async () => {
-    const index = await import("../index.mjs")
-    const { pluginsOf } = await import("../opencode2.mjs")
-    const found = pluginsOf(index)
-    expect(found.length).toBe(12)
-    for (const fn of found) expect(typeof fn).toBe("function")
-    expect(found).not.toContain(index._internal)
-  })
-
-  test("setup registers a sign-in method and a provider for each lane", async () => {
-    const { setup } = await import("../opencode2.mjs")
-    const { ctx, seen } = mockCtx()
-    const stop = await setup(ctx)
-
-    // A provider may be added more than once (the initial registration, then
-    // the account's own list when it settles); 2.x replaces by id.
-    const ids = [...new Set(seen.providers.map((p) => p.id))].sort()
-    expect(ids).toEqual(["arena", "arena-api", "askai", "askai-api", "duckai", "g4f", "g4f-free", "g4f-groq", "gemma-openrouter", "infinall", "openrouter", "t3-chat"])
-    // The web lanes offer browser/paste methods; the official API is key-only.
-    const byLane = {}
-    for (const m of seen.methods) (byLane[m.integrationID] ??= []).push(m.type)
-    expect(Object.keys(byLane).sort()).toEqual(["arena", "arena-api", "askai-api", "g4f", "gemma-openrouter", "infinall", "openrouter"])
-    expect(byLane["arena-api"]).toEqual(["key"])
-    for (const lane of ["arena", "infinall"]) {
-      expect(byLane[lane].sort()).toEqual(["key", "oauth"])
-    }
-    expect(typeof stop).toBe("function")
-    stop()
-  })
-
-  test("setup survives a plugin that throws", async () => {
-    const { setup } = await import("../opencode2.mjs")
-    const { ctx } = mockCtx()
-    const broken = {
-      InfinallAuthPlugin: () => {
-        throw new Error("boom")
-      },
-      ArenaAuthPlugin: async () => ({ config: () => {}, auth: { provider: "arena", methods: [] } })
-    }
-    // One lane failing must not take the other down, and setup() must not throw.
-    const stop = await setup(ctx, broken)
-    expect(typeof stop).toBe("function")
-  })
-
-  test("the sdk hook swaps the placeholder key and routes through the loader", async () => {
-    const { setup } = await import("../opencode2.mjs")
-    const { ctx, seen } = mockCtx()
-    ctx.integration.connection.active = async (id) => id === "infinall"
-      ? { type: "key", key: "refresh_token=test" }
-      : undefined
-    const calls = []
-    const original = globalThis.fetch
-    globalThis.fetch = async (url) => {
-      calls.push(String(url))
-      return new Response("{}", { status: 200 })
-    }
-    try {
-      await setup(ctx)
-
-      const lane = seen.hooks.find((h) => h.providerID === "infinall")
-      expect(lane).toBeTruthy()
-      const opts = { apiKey: "SDK-KEY", baseURL: "https://example.invalid/v1" }
-      await seen.sdkHook({ options: opts })
-      expect(opts.apiKey).toBe("opencode2-v1-key")
-      expect(typeof opts.fetch).toBe("function")
-      await opts.fetch(`${opts.baseURL}/chat/completions`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${opts.apiKey}` },
-        body: "{}"
-      })
-    } finally {
-      globalThis.fetch = original
-    }
-    // The lane's own base URL replaced the configured one.
-    expect(calls.length).toBeGreaterThan(0)
-    expect(calls.some((url) => new URL(url).hostname === "api.infinall.ai")).toBe(true)
-  })
-
-  test("a delayed catalogue from the previous credential cannot replace the active one", async () => {
-    const { setup } = await import("../opencode2.mjs")
-    const { ctx } = mockCtx()
-    let credential = "old-fixture"
-    let startedOld
-    const oldStarted = new Promise((resolve) => { startedOld = resolve })
-    let finishOld
-    const oldList = new Promise((resolve) => { finishOld = resolve })
-    let switchAccount
-    const switchSignal = new Promise((resolve) => { switchAccount = resolve })
-    let newPublished
-    const published = new Promise((resolve) => { newPublished = resolve })
-    const ids = []
-    ctx.integration.connection.active = async () => ({ type: "key", key: credential })
-    ctx.event.subscribe = async function* () {
-      await switchSignal
-      yield { type: "credential.switched", data: { integrationID: "fixture" } }
-    }
-    ctx.provider.transform = async (fn) => fn({ add: ({ models }) => {
-      ids.push(...models.map((entry) => entry.id))
-      if (ids.includes("new-model")) newPublished()
-    } })
-    const stop = await setup(ctx, {
-      InfinallAuthPlugin: async () => ({
-        auth: { provider: "fixture" },
-        provider: {
-          async models(_, { auth }) {
-            if (auth.key === "new-fixture") return { "new-model": { id: "new-model" } }
-            startedOld()
-            return oldList
-          }
-        }
-      })
-    })
-    try {
-      await oldStarted
-      credential = "new-fixture"
-      switchAccount()
-      await published
-      finishOld({ "old-model": { id: "old-model" } })
-      await new Promise((resolve) => setTimeout(resolve, 0))
-      expect(ids).toEqual(["new-model"])
-    } finally {
-      stop()
-    }
-  })
-
-  test("the sdk hook is idempotent for one options object", async () => {
-    const { setup } = await import("../opencode2.mjs")
-    const { ctx, seen } = mockCtx()
-    await setup(ctx)
-    const opts = { apiKey: "SDK-KEY", baseURL: "https://example.invalid/v1" }
-    await seen.sdkHook({ options: opts })
-    const afterFirst = opts.fetch
-    await seen.sdkHook({ options: opts })
-    expect(opts.fetch).toBe(afterFirst)
-  })
+test("2.x registers two methods per provider, routes requests locally, cleans up", async () => {
+  const methods = [], providers = [], sdk = []
+  const ctx = {
+    integration: {
+      transform: async (fn) => fn({ method: { update: (method) => methods.push(method) } }),
+      connection: { active: async () => undefined }
+    },
+    provider: { transform: async (fn) => fn({ add: (provider) => providers.push(provider) }) },
+    aisdk: { hook: async (_name, hook, options) => sdk.push({ hook, options }) }
+  }
+  const cleanup = await setup(ctx)
+  try {
+    expect(methods).toHaveLength(14)
+    expect(providers).toHaveLength(7)
+    expect(sdk).toHaveLength(7)
+    expect(methods.every(({ method }) => method.type === "oauth")).toBe(true)
+    expect(providers.every(({ models }) => models.length === 0)).toBe(true)
+    expect(new Set(methods.map(({ integrationID }) => integrationID)).size).toBe(7)
+  } finally { await cleanup() }
 })
-
-describe("opencode2 credential conversion", () => {
-  test("an api result becomes an oauth credential carrying the v1 auth", async () => {
-    const { credentialOf } = await import("../opencode2.mjs")
-    const cred = credentialOf("v1-0", { type: "success", key: "refresh_token=abc" })
-    expect(cred.type).toBe("oauth")
-    expect(cred.access).toBe("refresh_token=abc")
-    expect(cred.metadata.v1.type).toBe("api")
-    expect(cred.metadata.v1.key).toBe("refresh_token=abc")
-  })
-
-  test("an oauth result keeps access, refresh and expiry", async () => {
-    const { credentialOf } = await import("../opencode2.mjs")
-    const cred = credentialOf("v1-0", {
-      type: "success",
-      access: "at",
-      refresh: "rt",
-      expires: 1790000000000
-    })
-    expect(cred.access).toBe("at")
-    expect(cred.refresh).toBe("rt")
-    expect(cred.expires).toBe(1790000000000)
-    expect(cred.metadata.v1.type).toBe("oauth")
-  })
-
-  test("a failed sign-in throws with the plugin's message", async () => {
-    const { credentialOf } = await import("../opencode2.mjs")
-    expect(() => credentialOf("v1-0", { type: "failed", error: "bad cookie" })).toThrow("bad cookie")
-  })
+test("profile reference survives 2.x credential metadata", () => {
+  const profile = newProfileId()
+  const c = credentialOf("v1-0", { type: "success", access: profile, refresh: "browser:duckai", expires: 0 })
+  expect(c.type).toBe("oauth")
+  expect(c.metadata.v1).toEqual({ type: "oauth", access: profile, refresh: "browser:duckai", expires: 0 })
+  expect(() => credentialOf("v1-0", { type: "failed" })).toThrow()
+})
+test("loader never falls back to network, even if incoming URL requests an API", async () => {
+  const hooks = await plugins.DuckAIPlugin({})
+  try {
+    const loader = await hooks.auth.loader(async () => undefined)
+    expect((await loader.fetch("https://api.evil.test/v1/chat/completions", { method: "POST", body: "{}" })).status).toBe(400)
+    const response = await loader.fetch("https://multiverse-browser.invalid/v1/chat/completions", { method: "POST", body: "{}" })
+    expect(response.status).toBe(401)
+    expect((await response.json()).error.code).toBe("BROWSER_LOGIN_REQUIRED")
+  } finally { await hooks.dispose() }
+})
+test("loader reads current account for every request, never captures the previous profile", async () => {
+  let auth
+  const hooks = await plugins.DuckAIPlugin({})
+  try {
+    const loader = await hooks.auth.loader(async () => auth)
+    auth = { type: "oauth", access: newProfileId(), refresh: "browser:arena" }
+    const response = await loader.fetch(new Request("https://multiverse-browser.invalid/v1/chat/completions", { method: "POST", body: "{}" }))
+    expect(response.status).toBe(401)
+  } finally { await hooks.dispose() }
+})
+test("2.x fetch wrapper delegates instead of issuing a second network request", async () => {
+  let calls = 0
+  const wrapped = wrapFetch(() => { throw new Error("network must not be used") }, "https://multiverse-browser.invalid/v1", async () => ({
+    fetch: async () => { calls++; return Response.json({ local: true }) }
+  }))
+  expect(await (await wrapped("https://multiverse-browser.invalid/v1/chat/completions", { method: "POST", body: "{}" })).json()).toEqual({ local: true })
+  expect(calls).toBe(1)
+})
+test("2.x SDK unauthenticated requests fail locally and have retry disabled", async () => {
+  const sdk = []
+  const ctx = {
+    integration: {
+      transform: async (fn) => fn({ method: { update() {} } }),
+      connection: { active: async () => undefined }
+    },
+    provider: { transform: async (fn) => fn({ add() {} }) },
+    aisdk: { hook: async (_name, hook) => sdk.push(hook) }
+  }
+  const cleanup = await setup(ctx)
+  try {
+    const options = { baseURL: "https://multiverse-browser.invalid/v1", fetch: () => { throw new Error("network fallback") } }
+    await sdk[0]({ options })
+    expect(options.maxRetries).toBe(0)
+    const response = await options.fetch("https://multiverse-browser.invalid/v1/chat/completions", { method: "POST", body: "{}" })
+    expect(response.status).toBe(401)
+  } finally { await cleanup() }
+})
+test("host chat headers scope conversations by session, provider and agent", async () => {
+  const hooks = await plugins.DuckAIPlugin({})
+  try {
+    const output = { headers: {} }
+    await hooks["chat.headers"]({ model: { providerID: "duckai" }, sessionID: "session-one", agent: "planner" }, output)
+    expect(output.headers["x-multiverse-conversation-id"]).toBe("session-one")
+    expect(output.headers["x-multiverse-agent-scope"]).toMatch(/^[a-f0-9]{64}$/)
+    expect(JSON.stringify(output)).not.toContain("planner")
+    const unrelated = { headers: {} }
+    await hooks["chat.headers"]({ model: { providerID: "arena" }, sessionID: "session-two" }, unrelated)
+    expect(unrelated.headers).toEqual({})
+  } finally { await hooks.dispose() }
 })

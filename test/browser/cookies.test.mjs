@@ -1,0 +1,67 @@
+import { test, expect } from "bun:test"
+import { parseSiteCookies, MAX_COOKIE_BYTES } from "../../src/browser/cookies.mjs"
+import { siteById } from "../../src/browser/sites.mjs"
+import { confirmationPage } from "../../src/browser/confirmation.mjs"
+
+const cookie = { name: "session", value: "synthetic-only", domain: ".duck.ai", path: "/", httpOnly: true, secure: true, sameSite: "lax" }
+const parse = (rows) => parseSiteCookies(JSON.stringify(rows), siteById("duckai"))
+test("cookie import accepts scoped JSON, normalizes browser fields, drops unrelated metadata", () => {
+  expect(parse([cookie])[0]).toEqual({ ...cookie, sameSite: "Lax" })
+  expect(parse({ cookies: [{ ...cookie, expirationDate: Date.now() / 1000 + 3600, storeId: "0" }] })[0].expires).toBeGreaterThan(Date.now() / 1000)
+  expect(parse([{ ...cookie, session: true, expires: -1 }])[0].expires).toBeUndefined()
+  expect(parseSiteCookies(JSON.stringify([{ ...cookie, domain: ".infinall.ai" }]), siteById("infinall"))).toHaveLength(1)
+})
+for (const domain of ["accounts.google.com", ".google.com", "duck.ai.evil.test", ".ai", "t3.chat", undefined]) {
+  test(`rejects unrelated cookie domain ${domain}`, () => { expect(() => parse([{ ...cookie, domain }])).toThrow("COOKIE_IMPORT_WRONG_SITE") })
+}
+test("cookie import rejects expired, malformed, oversized and ambiguous data without values in errors", () => {
+  const invalid = [[], [cookie, cookie], [{ ...cookie, value: "line\nbreak" }], [{ ...cookie, name: "invalid;name" }], [{ ...cookie, expires: 1 }], [{ ...cookie, secure: "true" }], [{ ...cookie, sameSite: "whatever" }], [{ ...cookie, sameSite: "__proto__" }], [{ ...cookie, partitionKey: { topLevelSite: "https://duck.ai" } }], [{ ...cookie, sameSite: "none", secure: false }], [{ ...cookie, path: "relative" }], { cookies: [cookie], origins: [{}] }, [{ ...cookie, value: "x".repeat(8193) }]]
+  for (const input of invalid) {
+    try { parse(input); throw new Error("expected failure") }
+    catch (error) { expect(error.message).toStartWith("COOKIE_IMPORT_"); expect(error.message).not.toContain(cookie.value) }
+  }
+  expect(() => parseSiteCookies("x".repeat(MAX_COOKIE_BYTES + 1), siteById("duckai"))).toThrow("COOKIE_IMPORT_INVALID")
+})
+test("__Host cookies cannot be broadened into domain cookies", () => {
+  expect(() => parse([{ ...cookie, name: "__Host-session" }])).toThrow()
+  expect(parse([{ ...cookie, name: "__Host-session", domain: "duck.ai" }])[0].secure).toBe(true)
+})
+async function upload(helper, text, origin = new URL(helper.url).origin) {
+  const form = new FormData()
+  form.set("cookies", new Blob([text], { type: "application/json" }), "site.json")
+  return fetch(`${helper.url}/cookies`, { method: "POST", headers: { origin }, body: form })
+}
+test("cookie helper requires explicit mode, same origin, file import, validation and confirmation", async () => {
+  let imported = 0, validated = 0
+  const helper = await confirmationPage({ label: "Duck.ai", importCookies: async (text) => { parseSiteCookies(text, siteById("duckai")); imported++ }, validate: async () => { validated++ } })
+  const origin = new URL(helper.url).origin
+  try {
+    expect(await (await fetch(helper.url)).text()).toContain('type="file"')
+    expect((await fetch(helper.url, { method: "POST", headers: { origin } })).status).toBe(409)
+    expect((await upload(helper, JSON.stringify([cookie]), "https://evil.test")).status).toBe(403)
+    expect(imported).toBe(0)
+    const bad = await upload(helper, JSON.stringify([{ ...cookie, domain: ".google.com" }]))
+    expect(bad.status).toBe(409)
+    expect(await bad.text()).not.toContain(cookie.value)
+    expect((await upload(helper, JSON.stringify([cookie]))).status).toBe(200)
+    expect(imported).toBe(1)
+    expect(validated).toBe(0)
+    expect((await upload(helper, JSON.stringify([cookie]))).status).toBe(409)
+    expect((await fetch(helper.url, { method: "POST", headers: { origin } })).status).toBe(200)
+    await helper.completion
+    expect(validated).toBe(1)
+  } finally { helper.cancel() }
+})
+test("ordinary browser flow exposes no cookie upload endpoint", async () => {
+  const helper = await confirmationPage({ label: "Duck.ai", validate: async () => {} })
+  try { expect((await upload(helper, JSON.stringify([cookie]))).status).toBe(403) }
+  finally { helper.cancel() }
+})
+test("cookie import is size-bounded even for a valid multipart form", async () => {
+  let imported = false
+  const helper = await confirmationPage({ label: "Duck.ai", importCookies: async () => { imported = true }, validate: async () => {} })
+  try {
+    expect((await upload(helper, "x".repeat(MAX_COOKIE_BYTES + 5000))).status).toBe(413)
+    expect(imported).toBe(false)
+  } finally { helper.cancel() }
+})

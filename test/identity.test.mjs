@@ -87,16 +87,8 @@ describe("credential identity", () => {
     expect(credentialIdentity("arena", "base64-xyz")).toBe(keyFor("arena", "base64-xyz"))
   })
 
-  test("fingerprint stays available only for non-security identifiers", () => {
-    // The fast hash is still used for a chat-completion id and for the
-    // arena conversation hash-chain — both inside one account's own state,
-    // never as an account key. This test pins that the registry no longer
-    // uses it for account state.
-    const src = readFileSync(
-      new URL("../src/registry.mjs", import.meta.url),
-      "utf8"
-    )
-    expect(src).not.toContain("fingerprint(")
-    expect(src).toContain("credentialIdentity(")
+  test("browser identity uses a validated local profile, not a token hash", async () => {
+    const { profileOf } = await import("../src/browser/runtime.mjs")
+    expect(profileOf({ type: "api", key: COLLIDING_A }, "arena")).toBeNull()
   })
 })

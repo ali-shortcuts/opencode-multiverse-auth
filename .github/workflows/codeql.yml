@@ -1,6 +1,6 @@
 # CodeQL: static analysis for JavaScript, on pushes, pull requests and a
-# weekly schedule. The plugin talks to private APIs with pasted
-# credentials, so a taint or injection finding here is worth reading.
+# weekly schedule. Browser profiles contain sensitive session data;
+# review injection and accidental credential exposure findings carefully.
 name: codeql
 
 on:

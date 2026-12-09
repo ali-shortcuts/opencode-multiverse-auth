@@ -22,7 +22,7 @@
 // magpie; this file only makes 2.x load the package instead of ignoring it.
 
 import { readFileSync } from "node:fs"
-import * as v1 from "./index.mjs"
+import * as v1 from "./opencode.mjs"
 
 const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"))
 
@@ -224,12 +224,12 @@ async function setupPlugin(ctx, fn, live, options) {
         },
         variants: [],
         time: { released: 0 },
-        cost: [{ input: 0, output: 0 }],
+        cost: [],
         status: "active",
         enabled: true,
         limit: {
-          context: int(entry.limit?.context, 128000) || 128000,
-          output: int(entry.limit?.output, 8192) || 8192
+          context: int(entry.limit?.context),
+          output: int(entry.limit?.output)
         }
       }
     })
@@ -271,7 +271,7 @@ async function setupPlugin(ctx, fn, live, options) {
 
   const loaderOptions = async () => {
     const a = await getAuth()
-    if (!a) return {}
+    if (!a) return typeof auth?.loader === "function" ? record(await auth.loader(getAuth)) : {}
     const fp = JSON.stringify([a.type, a.access ?? a.key ?? "", a.refresh ?? ""])
     if (loaded?.fp !== fp) {
       const p = Promise.resolve()
@@ -293,6 +293,7 @@ async function setupPlugin(ctx, fn, live, options) {
         if (!opts || opts.__opencode2) return
         opts.__opencode2 = true
         opts.apiKey = PLACEHOLDER
+        opts.maxRetries = 0
         opts.fetch = wrapFetch(opts.fetch, opts.baseURL ?? baseURL, loaderOptions)
       },
       { providerID: authID }
@@ -352,7 +353,7 @@ async function setupPlugin(ctx, fn, live, options) {
     })()
   }
 
-  return directory
+  return hooks
 }
 
 // A 1.x sign-in result as a 2.x credential: OAuth for both kinds, the 1.x
@@ -384,16 +385,18 @@ export function credentialOf(methodID, r) {
 
 export async function setup(ctx, mod = v1) {
   const live = { on: true }
+  const hooks = []
   for (const fn of pluginsOf(mod)) {
     try {
-      await setupPlugin(ctx, fn, live, {})
+      hooks.push(await setupPlugin(ctx, fn, live, {}))
     } catch (e) {
       // one plugin failing to start leaves the package's others working
-      console.error(`${pkg.name}: ${e?.message ?? e}`)
+      console.error(`${pkg.name}: browser provider setup failed; check local configuration`)
     }
   }
-  return () => {
+  return async () => {
     live.on = false
+    await Promise.allSettled(hooks.map((hook) => hook?.dispose?.()))
   }
 }
 

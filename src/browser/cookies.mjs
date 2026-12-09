@@ -1,0 +1,40 @@
+// Import only the user's selected site's session cookies INTO its browser.
+// No Google cookie import, token extraction, HTTP Cookie headers or file writes.
+export const MAX_COOKIE_BYTES = 64 * 1024
+export function parseSiteCookies(text, site, now = Date.now() / 1000) {
+  if (typeof text !== "string" || Buffer.byteLength(text) > MAX_COOKIE_BYTES) throw new Error("COOKIE_IMPORT_INVALID")
+  let data
+  try { data = JSON.parse(text) } catch { throw new Error("COOKIE_IMPORT_INVALID") }
+  const rows = Array.isArray(data) ? data : data && Object.keys(data).length === 1 && Array.isArray(data.cookies) ? data.cookies : null
+  if (!rows || !rows.length || rows.length > 100) throw new Error("COOKIE_IMPORT_INVALID")
+  const host = new URL(site.url).hostname
+  const seen = new Set()
+  return rows.map((row) => {
+    if (!row || typeof row !== "object" || typeof row.name !== "string" || !/^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,256}$/.test(row.name)
+      || typeof row.value !== "string" || Buffer.byteLength(row.value) > 8192 || /[\x00-\x20\x7f;]/.test(row.value)) throw new Error("COOKIE_IMPORT_INVALID")
+    // Fixed selected-site cookie domains only. Infinall additionally permits
+    // its own parent domain. No sibling-service or Google cookie imports.
+    if (!(site.cookieDomains || [host]).some((domain) => row.domain === domain || row.domain === `.${domain}`)) throw new Error("COOKIE_IMPORT_WRONG_SITE")
+    const path = row.path ?? "/"
+    if (typeof path !== "string" || !path.startsWith("/") || path.length > 1024 || /[\x00-\x20\x7f;]/.test(path)) throw new Error("COOKIE_IMPORT_INVALID")
+    for (const key of ["secure", "httpOnly", "session"]) if (row[key] !== undefined && typeof row[key] !== "boolean") throw new Error("COOKIE_IMPORT_INVALID")
+    const rawExpiry = row.expires ?? row.expirationDate
+    let expires
+    if (rawExpiry !== undefined && rawExpiry !== -1 && row.session !== true) {
+      if (typeof rawExpiry !== "number" || !Number.isFinite(rawExpiry) || rawExpiry <= now) throw new Error("COOKIE_IMPORT_EXPIRED")
+      expires = rawExpiry
+    }
+    const sameSites = { strict: "Strict", lax: "Lax", none: "None", no_restriction: "None", unspecified: "Lax" }
+    const sameSiteKey = typeof row.sameSite === "string" ? row.sameSite.toLowerCase() : ""
+    const sameSite = row.sameSite === undefined ? "Lax" : Object.hasOwn(sameSites, sameSiteKey) ? sameSites[sameSiteKey] : undefined
+    if (row.partitionKey !== undefined || row.partitioned) throw new Error("COOKIE_IMPORT_INVALID")
+    if (!sameSite) throw new Error("COOKIE_IMPORT_INVALID")
+    const secure = row.secure ?? true
+    if (sameSite === "None" && !secure || row.name.startsWith("__Secure-") && !secure
+      || row.name.startsWith("__Host-") && (!secure || path !== "/" || row.domain.startsWith("."))) throw new Error("COOKIE_IMPORT_INVALID")
+    const key = `${row.name}\0${row.domain}\0${path}`
+    if (seen.has(key)) throw new Error("COOKIE_IMPORT_INVALID")
+    seen.add(key)
+    return { name: row.name, value: row.value, domain: row.domain, path, secure, httpOnly: row.httpOnly ?? false, sameSite, ...(expires === undefined ? {} : { expires }) }
+  })
+}

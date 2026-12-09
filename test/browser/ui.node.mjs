@@ -1,0 +1,421 @@
+// Real Chromium tests against a LOCAL fixture, not a live-provider claim.
+// Set MULTIVERSE_TEST_CHROMIUM to a browser executable or install with
+// npx playwright-core install chromium. No Google account is used here.
+import { before, after, test } from "node:test"
+import assert from "node:assert/strict"
+import { chromium } from "playwright-core"
+import { BrowserRuntime } from "../../src/browser/runtime.mjs"
+import { siteById } from "../../src/browser/sites.mjs"
+import { newProfileId, profilePath } from "../../src/browser/profiles.mjs"
+import { mkdtemp, rm, realpath } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { assertReady, freshChat, discoverModels, sendChat, selectModel } from "../../src/browser/ui.mjs"
+
+let browser
+before(async () => {
+  browser = await chromium.launch({
+    headless: true,
+    ...(process.env.MULTIVERSE_TEST_CHROMIUM ? { executablePath: process.env.MULTIVERSE_TEST_CHROMIUM } : {}),
+    args: ["--disable-dev-shm-usage"]
+  })
+})
+after(async () => { await browser?.close() })
+const site = siteById("duckai")
+const selectors = {
+  composer: "#prompt", send: "#send", newChat: "#new", assistant: ".answer",
+  busy: "#busy", error: "#error", modelSelect: "#models"
+}
+function html({ neverDone = false, siteError = false, ambiguous = false } = {}) {
+  return `<!doctype html><meta charset="utf-8">
+  <button id="new">New Chat</button><textarea id="prompt"></textarea><button id="send">Send</button>
+  <select id="models"><option value="a">Model A</option><option value="b">Model B</option><option value="paid" disabled>Locked model</option></select>
+  <div id="busy" hidden>Generating</div><div id="error" hidden>Error</div><section id="answers"></section>
+  <script>
+  document.getElementById('new').onclick=()=>{ document.getElementById('answers').replaceChildren(); document.getElementById('prompt').value=''; };
+  document.getElementById('send').onclick=()=>{
+    const prompt=document.getElementById('prompt').value;
+    window.recordSubmit?.({prompt,model:document.getElementById('models').value});
+    document.getElementById('busy').hidden=false;
+    const answer=document.createElement('div'); answer.className='answer'; answer.textContent='par'; document.getElementById('answers').append(answer);
+    setTimeout(()=>{
+      answer.textContent='Fixture answer';
+      if (${ambiguous}) { const duplicate=answer.cloneNode(true); document.getElementById('answers').append(duplicate); }
+      if (${siteError}) document.getElementById('error').hidden=false;
+      if (!${neverDone}) document.getElementById('busy').hidden=true;
+    },350);
+  };
+  </script>`
+}
+async function fixture(options = {}) {
+  const context = await browser.newContext()
+  const submissions = []
+  await context.exposeBinding("recordSubmit", (_source, entry) => submissions.push(entry))
+  await context.route("**/*", (route) => {
+    if (route.request().url() === site.url) return route.fulfill({ contentType: "text/html", body: html(options) })
+    return route.abort()
+  })
+  const page = await context.newPage()
+  await page.goto(site.url)
+  return { context, page, submissions }
+}
+
+test("real DOM model discovery lists only enabled options and selects exact ID", async () => {
+  const { context, page } = await fixture()
+  try {
+    await assertReady(page, site, selectors)
+    const models = await discoverModels(page, site, selectors)
+    assert.deepEqual([...models.values()].map((model) => model.name), ["Model A", "Model B"])
+    assert.deepEqual([...models.keys()], [...(await discoverModels(page, site, selectors)).keys()])
+    await selectModel(page, selectors, [...models.values()][1])
+    assert.equal(await page.locator("#models").inputValue(), "b")
+  } finally { await context.close() }
+})
+test("current-model placeholder is explicitly labelled, never a fake catalogue", async () => {
+  const { context, page } = await fixture()
+  try {
+    const models = await discoverModels(page, site, { ...selectors, modelSelect: undefined })
+    assert.equal(models.size, 1)
+    assert.match(models.get("current").name, /catalogue not mapped/)
+  } finally { await context.close() }
+})
+test("one submit, full response, no partial success before generation finishes", async () => {
+  const { context, page, submissions } = await fixture()
+  try {
+    await freshChat(page, site, selectors)
+    const text = await sendChat(page, site, selectors, { prompt: "hello", timeoutMs: 2000 })
+    assert.equal(text, "Fixture answer")
+    assert.equal(submissions.length, 1)
+  } finally { await context.close() }
+})
+test("uncertain completion times out without replaying a paid turn", async () => {
+  const { context, page, submissions } = await fixture({ neverDone: true })
+  try {
+    await assert.rejects(sendChat(page, site, selectors, { prompt: "hello", timeoutMs: 500 }), /BROWSER_RESPONSE_TIMEOUT/)
+    assert.equal(submissions.length, 1)
+  } finally { await context.close() }
+})
+test("visible website error is not returned as an assistant success", async () => {
+  const { context, page, submissions } = await fixture({ siteError: true })
+  try {
+    await assert.rejects(sendChat(page, site, selectors, { prompt: "hello", timeoutMs: 2000 }), /BROWSER_SITE_ERROR/)
+    assert.equal(submissions.length, 1)
+  } finally { await context.close() }
+})
+test("multiple response columns are refused, not accidentally combined", async () => {
+  const { context, page } = await fixture({ ambiguous: true })
+  try { await assert.rejects(sendChat(page, site, selectors, { prompt: "hello", timeoutMs: 2000 }), /BROWSER_AMBIGUOUS_RESPONSE/) }
+  finally { await context.close() }
+})
+test("missing or duplicate composer is caught before any message is sent", async () => {
+  const { context, page, submissions } = await fixture()
+  try {
+    await page.locator("#prompt").evaluate((node) => node.remove())
+    await assert.rejects(sendChat(page, site, selectors, { prompt: "hello" }), /BROWSER_LAYOUT_CHANGED/)
+    await page.locator("body").evaluate((node) => { node.insertAdjacentHTML("beforeend", '<textarea id="prompt"></textarea><textarea id="prompt"></textarea>') })
+    await assert.rejects(sendChat(page, site, selectors, { prompt: "hello" }), /BROWSER_LAYOUT_CHANGED/)
+    assert.equal(submissions.length, 0)
+  } finally { await context.close() }
+})
+test("old answer must be cleared by new-chat control before sending", async () => {
+  const { context, page, submissions } = await fixture()
+  try {
+    await page.locator("#answers").evaluate((node) => node.innerHTML = '<div class="answer">Private old history</div>')
+    await assert.rejects(sendChat(page, site, selectors, { prompt: "hello" }), /BROWSER_CHAT_NOT_EMPTY/)
+    await freshChat(page, site, selectors)
+    assert.equal(await page.locator(".answer").count(), 0)
+    assert.equal(submissions.length, 0)
+  } finally { await context.close() }
+})
+test("a broken new-chat control cannot reuse a conversation", async () => {
+  const { context, page } = await fixture()
+  try {
+    await page.locator("#answers").evaluate((node) => node.innerHTML = '<div class="answer">Old answer</div>')
+    await page.locator("#new").evaluate((node) => node.onclick = () => {})
+    await assert.rejects(freshChat(page, site, selectors), /BROWSER_CHAT_NOT_EMPTY/)
+  } finally { await context.close() }
+})
+test("abort stops waiting and never sends another message", async () => {
+  const { context, page, submissions } = await fixture({ neverDone: true })
+  const controller = new AbortController()
+  try {
+    const pending = sendChat(page, site, selectors, { prompt: "hello", signal: controller.signal })
+    setTimeout(() => controller.abort(), 250)
+    await assert.rejects(pending, { name: "AbortError" })
+    assert.equal(submissions.length, 1)
+  } finally { await context.close() }
+})
+test("runtime queues same-profile turns with bounded retained conversation tabs", async () => {
+  const { context, page, submissions } = await fixture()
+  const runtime = new BrowserRuntime("duckai", { selectors, timeoutMs: 2000 })
+  runtime.context = async () => context // Only the test injects a real local fixture browser.
+  const profile = newProfileId()
+  try {
+    const listed = await runtime.models(profile)
+    const model = [...listed.values()].find((entry) => entry.name === "Model B").id
+    const request = (content) => ({ model, messages: [{ role: "system", content: "instructions" }, { role: "user", content }] })
+    const answers = await Promise.all([runtime.chat(profile, request("first")), runtime.chat(profile, request("second"))])
+    assert.deepEqual(answers, ["Fixture answer", "Fixture answer"])
+    assert.equal(submissions.length, 2)
+    assert.ok(submissions[0].prompt.includes("SYSTEM:\ninstructions"))
+    assert.ok(submissions[0].prompt.includes("USER:\nfirst"))
+    assert.ok(!submissions[1].prompt.includes("USER:\nfirst"))
+    assert.equal(submissions[1].model, "b")
+    assert.equal(context.pages().length, 3) // Catalogue/user tab plus two distinct conversations.
+  } finally { await runtime.dispose(); await context.close() }
+})
+test("unknown model and unsupported features fail before submit", async () => {
+  const { context, submissions } = await fixture()
+  const runtime = new BrowserRuntime("duckai", { selectors })
+  runtime.context = async () => context
+  const profile = newProfileId()
+  try {
+    const base = { model: "not-a-model", messages: [{ role: "user", content: "hello" }] }
+    await assert.rejects(runtime.chat(profile, base), /BROWSER_MODEL_UNAVAILABLE/)
+    await assert.rejects(runtime.chat(profile, { ...base, tools: [{}] }), /BROWSER_TEXT_ONLY/)
+    await assert.rejects(runtime.chat(profile, { ...base, temperature: 0 }), /BROWSER_UNSUPPORTED_PARAMETER/)
+    assert.equal(submissions.length, 0)
+    assert.equal(context.pages().length, 1)
+  } finally { await runtime.dispose(); await context.close() }
+})
+test("browser authorization completes only after explicit user confirmation", async () => {
+  const { context } = await fixture()
+  const runtime = new BrowserRuntime("duckai", { selectors })
+  runtime.context = async () => context
+  try {
+    const flow = await runtime.authorize()
+    assert.equal(flow.method, "auto")
+    let resolved = false
+    const result = flow.callback().then((credential) => { resolved = true; return credential })
+    await new Promise((resolve) => setTimeout(resolve, 25))
+    assert.equal(resolved, false)
+    const response = await fetch(flow.url, { method: "POST", headers: { origin: new URL(flow.url).origin } })
+    assert.equal(response.status, 200)
+    const credential = await result
+    assert.equal(runtime.catalogues.get(credential.access).size, 2)
+    assert.equal(credential.type, "success")
+    assert.equal(credential.refresh, "browser:duckai")
+    assert.match(credential.access, /^[0-9a-f-]{36}$/)
+    assert.ok(!JSON.stringify(credential).includes("cookie"))
+  } finally { await runtime.dispose(); await context.close() }
+})
+test("custom model picker uses stable attributes, filters locked/hidden options", async () => {
+  const { context, page } = await fixture()
+  const custom = { ...selectors, modelSelect: undefined, modelTrigger: "#picker", modelOptions: '[role="option"]', modelIdAttribute: "data-model-id" }
+  try {
+    await page.locator("body").evaluate((node) => {
+      node.insertAdjacentHTML("beforeend", '<button id="picker">Models</button><section id="options" hidden><button role="option" data-model-id="hidden" hidden>Hidden</button><button role="option" data-model-id="one">Same label</button><button role="option" data-model-id="two">Same label</button><button role="option" data-model-id="locked" aria-disabled="true">Locked</button></section>')
+      document.getElementById("picker").onclick = () => document.getElementById("options").hidden = false
+      document.addEventListener("keydown", (event) => { if (event.key === "Escape") document.getElementById("options").hidden = true })
+      document.querySelectorAll('[role="option"]').forEach((button) => button.onclick = () => {
+        document.getElementById("picker").dataset.selected = button.dataset.modelId
+        document.getElementById("options").hidden = true
+      })
+    })
+    const models = await discoverModels(page, site, custom)
+    assert.equal(models.size, 2)
+    assert.deepEqual([...models.values()].map((entry) => entry.value), ["one", "two"])
+    assert.equal(await page.locator("#options").isVisible(), false)
+    await selectModel(page, custom, [...models.values()][1])
+    assert.equal(await page.locator("#picker").getAttribute("data-selected"), "two")
+  } finally { await context.close() }
+})
+test("a duplicate model identifier fails discovery instead of silently aliasing models", async () => {
+  const { context, page } = await fixture()
+  try {
+    await page.locator("#models").evaluate((node) => node.insertAdjacentHTML("beforeend", '<option value="a">Different model, duplicate ID</option>'))
+    await assert.rejects(discoverModels(page, site, selectors), /BROWSER_CATALOGUE_AMBIGUOUS/)
+  } finally { await context.close() }
+})
+test("queued cancellation returns promptly and never dispatches after previous turn", async () => {
+  const { context, submissions } = await fixture()
+  const runtime = new BrowserRuntime("duckai", { selectors, timeoutMs: 2000 })
+  runtime.context = async () => context
+  const profile = newProfileId()
+  try {
+    const model = [...(await runtime.models(profile)).keys()][0]
+    const request = { model, messages: [{ role: "user", content: "first" }] }
+    const first = runtime.chat(profile, request)
+    const controller = new AbortController()
+    const queued = runtime.chat(profile, request, controller.signal)
+    controller.abort()
+    await assert.rejects(queued, { name: "AbortError" })
+    await first
+    // Once predecessor settles, the cancelled queued operation also settles
+    // without opening a tab or dispatching another message.
+    await Promise.allSettled([...runtime.queues.values()])
+    assert.equal(submissions.length, 1)
+  } finally { await runtime.dispose(); await context.close() }
+})
+
+test("browser-managed session persists on restart but never crosses account/site profiles", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "browser-persist-")))
+  const profile = newProfileId()
+  const same = await profilePath("duckai", profile, { root })
+  const otherAccount = await profilePath("duckai", newProfileId(), { root })
+  const otherSite = await profilePath("arena", profile, { root })
+  const options = {
+    headless: true,
+    ...(process.env.MULTIVERSE_TEST_CHROMIUM ? { executablePath: process.env.MULTIVERSE_TEST_CHROMIUM } : {}),
+    args: ["--disable-dev-shm-usage"]
+  }
+  async function open(path, write = false) {
+    const context = await chromium.launchPersistentContext(path, options)
+    try {
+      await context.route("**/*", (route) => route.request().url() === site.url
+        ? route.fulfill({ contentType: "text/html", body: "<h1>Synthetic profile fixture</h1>" }) : route.abort())
+      const page = context.pages()[0] || await context.newPage()
+      await page.goto(site.url)
+      if (write) await page.evaluate(() => { document.cookie = "fixture_session=synthetic; Max-Age=3600; Path=/; Secure; SameSite=Lax" })
+      return await page.evaluate(() => document.cookie.includes("fixture_session=synthetic"))
+    } finally { await context.close() }
+  }
+  try {
+    assert.equal(await open(same, true), true)
+    assert.equal(await open(same), true)
+    assert.equal(await open(otherAccount), false)
+    assert.equal(await open(otherSite), false)
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+test("follow-up reuses its ID/tab, submits only the new turn and caches an exact retry", async () => {
+  const { context, submissions } = await fixture()
+  const runtime = new BrowserRuntime("duckai", { selectors, timeoutMs: 2000 })
+  runtime.context = async () => context
+  const profile = newProfileId()
+  try {
+    const model = [...(await runtime.models(profile)).keys()][0]
+    const firstMessages = [{ role: "user", content: "initial question" }]
+    const first = await runtime.chatTurn(profile, { model, messages: firstMessages }, undefined, { key: "host-session-one" })
+    const nextMessages = [...firstMessages, { role: "assistant", content: first.text }, { role: "user", content: "follow-up question" }]
+    const second = await runtime.chatTurn(profile, { model, messages: nextMessages, conversation_id: first.conversationId })
+    assert.equal(first.conversationId, second.conversationId)
+    assert.equal(runtime.pool(profile).entries.size, 1)
+    assert.equal(context.pages().length, 2) // one catalogue tab, one conversation
+    assert.equal(submissions.length, 2)
+    assert.ok(submissions[1].prompt.includes("follow-up question"))
+    assert.ok(!submissions[1].prompt.includes("initial question"))
+    const retry = await runtime.chatTurn(profile, { model, messages: nextMessages, conversation_id: first.conversationId })
+    assert.equal(retry.cached, true)
+    assert.equal(retry.text, second.text)
+    assert.equal(submissions.length, 2)
+    await runtime.models(profile)
+    await runtime.models(profile)
+    assert.equal(context.pages().length, 2) // discovery does not create any chat/tab
+  } finally { await runtime.dispose(); await context.close() }
+})
+test("missing host ID is inferred from an exact transcript continuation, without another tab", async () => {
+  const { context, submissions } = await fixture()
+  const runtime = new BrowserRuntime("duckai", { selectors, timeoutMs: 2000 })
+  runtime.context = async () => context
+  const profile = newProfileId()
+  try {
+    const model = [...(await runtime.models(profile)).keys()][0]
+    const messages = [{ role: "user", content: "first" }]
+    const first = await runtime.chatTurn(profile, { model, messages })
+    const next = await runtime.chatTurn(profile, { model, messages: [...messages, { role: "assistant", content: first.text }, { role: "user", content: "next" }] })
+    assert.equal(first.conversationId, next.conversationId)
+    assert.equal(submissions.length, 2)
+    assert.equal(context.pages().length, 2)
+  } finally { await runtime.dispose(); await context.close() }
+})
+test("tab cap evicts LRU and old IDs cannot silently start a new website chat", async () => {
+  const { context, submissions } = await fixture()
+  const runtime = new BrowserRuntime("duckai", { selectors, timeoutMs: 2000, maxConversations: 1 })
+  runtime.context = async () => context
+  const profile = newProfileId()
+  try {
+    const model = [...(await runtime.models(profile)).keys()][0]
+    const first = await runtime.chatTurn(profile, { model, conversation_id: "session-a", messages: [{ role: "user", content: "a" }] })
+    await runtime.chatTurn(profile, { model, conversation_id: "session-b", messages: [{ role: "user", content: "b" }] })
+    assert.equal(context.pages().length, 2)
+    assert.equal(runtime.pool(profile).entries.size, 1)
+    await assert.rejects(runtime.chatTurn(profile, { model, conversation_id: first.conversationId, messages: [{ role: "user", content: "a" }] }), /BROWSER_CONVERSATION_CLOSED/)
+    assert.equal(submissions.length, 2)
+    assert.equal(await runtime.closeConversation(profile, "session-b"), true)
+    assert.equal(context.pages().length, 1)
+  } finally { await runtime.dispose(); await context.close() }
+})
+test("external history edits or model changes block continuation before another Send", async () => {
+  const { context, submissions } = await fixture()
+  const runtime = new BrowserRuntime("duckai", { selectors, timeoutMs: 2000 })
+  runtime.context = async () => context
+  const profile = newProfileId()
+  try {
+    const model = [...(await runtime.models(profile)).keys()][0]
+    const messages = [{ role: "user", content: "first" }]
+    const first = await runtime.chatTurn(profile, { model, messages, conversation_id: "protected" })
+    const entry = runtime.pool(profile).entries.get(first.conversationId)
+    await entry.page.locator(".answer").evaluate((node) => node.textContent = "changed outside plugin")
+    await assert.rejects(runtime.chatTurn(profile, { model, conversation_id: first.conversationId, messages: [...messages, { role: "assistant", content: first.text }, { role: "user", content: "next" }] }), /BROWSER_CONVERSATION_CONFLICT/)
+    assert.equal(submissions.length, 1)
+    assert.equal(entry.page.isClosed(), true)
+  } finally { await runtime.dispose(); await context.close() }
+})
+test("cookie connection seeds only its isolated browser, discovers models and saves no raw cookie", async () => {
+  const { context } = await fixture()
+  const runtime = new BrowserRuntime("duckai", { selectors })
+  runtime.context = async () => context
+  try {
+    const flow = await runtime.authorize("cookies")
+    const form = new FormData()
+    form.set("cookies", new Blob([JSON.stringify([{ name: "fixture_session", value: "synthetic-import", domain: "duck.ai", path: "/", secure: true, httpOnly: false }, { name: "__Host-fixture", value: "synthetic-host", domain: "duck.ai", path: "/", secure: true, httpOnly: false }])], { type: "application/json" }), "own-site.json")
+    const origin = new URL(flow.url).origin
+    const imported = await fetch(`${flow.url}/cookies`, { method: "POST", headers: { origin }, body: form })
+    assert.equal(imported.status, 200)
+    const sessionPage = context.pages()[0]
+    assert.equal(await sessionPage.evaluate(() => document.cookie.includes("fixture_session=synthetic-import") && document.cookie.includes("__Host-fixture=synthetic-host")), true)
+    assert.equal((await fetch(flow.url, { method: "POST", headers: { origin } })).status, 200)
+    const credential = await flow.callback()
+    assert.equal(runtime.catalogues.get(credential.access).size, 2)
+    assert.equal(JSON.stringify(credential).includes("synthetic-import"), false)
+    assert.equal(credential.refresh, "browser:duckai")
+  } finally { await runtime.dispose(); await context.close() }
+})
+test("invalid model never evicts an existing valid conversation at capacity", async () => {
+  const { context, submissions } = await fixture()
+  const runtime = new BrowserRuntime("duckai", { selectors, maxConversations: 1 })
+  runtime.context = async () => context
+  const profile = newProfileId()
+  try {
+    const model = [...(await runtime.models(profile)).keys()][0]
+    const first = await runtime.chatTurn(profile, { model, conversation_id: "valid", messages: [{ role: "user", content: "hello" }] })
+    const entry = runtime.pool(profile).entries.get(first.conversationId)
+    await assert.rejects(runtime.chatTurn(profile, { model: "missing", conversation_id: "bad", messages: [{ role: "user", content: "hello" }] }), /BROWSER_MODEL_UNAVAILABLE/)
+    assert.equal(entry.page.isClosed(), false)
+    assert.equal(submissions.length, 1)
+  } finally { await runtime.dispose(); await context.close() }
+})
+test("host bridge preserves identity across two turns and exposes close/list actions without history", async () => {
+  const { context, submissions } = await fixture()
+  const original = BrowserRuntime.prototype.context
+  BrowserRuntime.prototype.context = async () => context
+  const { defineBrowserProvider } = await import("../../src/browser/provider.mjs")
+  const hooks = await defineBrowserProvider("duckai")({}, { selectors, timeoutMs: 2000 })
+  const auth = { type: "oauth", access: newProfileId(), refresh: "browser:duckai" }
+  try {
+    const model = Object.keys(await hooks.provider.models({}, { auth }))[0]
+    const loader = await hooks.auth.loader(async () => auth)
+    const headers = { "x-multiverse-conversation-id": "sdk-session" }
+    const send = (messages) => loader.fetch("https://multiverse-browser.invalid/v1/chat/completions", { method: "POST", headers, body: JSON.stringify({ model, messages }) })
+    const firstMessages = [{ role: "user", content: "first" }]
+    const response = await send(firstMessages)
+    assert.equal(response.status, 200)
+    const first = await response.json()
+    assert.equal(response.headers.get("x-multiverse-conversation-id"), first.conversation_id)
+    const messages = [...firstMessages, first.choices[0].message, { role: "user", content: "next" }]
+    const second = await (await send(messages)).json()
+    assert.equal(second.conversation_id, first.conversation_id)
+    assert.equal((await send(messages)).status, 200)
+    assert.equal(submissions.length, 2)
+    const listed = await hooks.auth.action("list-conversations", async () => auth)
+    assert.equal(listed.conversations.length, 1)
+    assert.deepEqual(Object.keys(listed.conversations[0]).sort(), ["agent", "id", "lastUsed", "model"])
+    assert.equal((await hooks.auth.action("close-conversation", async () => auth, { conversationId: first.conversation_id })).ok, true)
+    assert.equal((await send(messages)).status, 409)
+    assert.equal(submissions.length, 2)
+  } finally {
+    await hooks.dispose()
+    BrowserRuntime.prototype.context = original
+    await context.close()
+  }
+})

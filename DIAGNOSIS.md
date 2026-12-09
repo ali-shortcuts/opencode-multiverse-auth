@@ -1,30 +1,37 @@
-# Release and CI diagnosis
+# Browser-only diagnostics (v6)
 
-## Repository architecture map
+The v5 direct HTTP/API transports and cookie-capture sign-in are removed. Old instructions to paste tokens, supply API bases or replay private protocols do not apply.
 
-| Public entry point | Canonical implementation | Registry / cache / transport | Covering checks |
-| --- | --- | --- | --- |
-| `.` | `opencode2.mjs` | legacy registry in `src/registry.mjs`; in-memory account catalogue plus `src/core/catalogue-cache.mjs`; `src/core/http.mjs` | `test/opencode2.test.mjs`, `test/catalogue-refresh.test.mjs` |
-| `./server` | `opencode.mjs` | legacy registry and adapter `.mjs` files; account cache and redirect-safe HTTP transport | `test/package.test.mjs`, legacy Bun suite |
-| `./index.mjs` | `index.mjs` | same legacy `.mjs` registry; exposes `_internal` for fixtures and diagnostics | `test/conformance.test.mjs`, `test/selftest.test.mjs` |
-| `./plugin` | `dist/plugin.js` from `src/plugin.ts` | TypeScript plugin/core types; build output only, no legacy runtime import | `npm run build`, `npm run typecheck`, tarball smoke |
-| `./gateway` | `dist/gateway/server.js` from `src/gateway/server.ts` | TypeScript gateway/model registry; separate from legacy catalogue cache | `npm run build`, tarball smoke |
+## “not an oauth method”
 
-The `.mjs` registry remains the runtime source for the OpenCode/Magpie entry
-points. The TypeScript tree is a separately built public surface; its shared
-wire types and model-registry tests are the parity boundary, not an implicit
-replacement of the legacy implementation. No live endpoint or authenticated
-chat is verified by this diagnosis.
+The old browser-only handoff adapters returned `type: anonymous` without an authorize function. The v6 registrations use valid host `oauth` browser flows with authorize/callback. This resolves that registration defect in code and mocked host tests. If the installed host still shows the old methods/providers, replace its installed plugin package, restart it, remove obsolete saved provider registrations and reconnect. Editing a checkout does not update a previously installed package automatically. Do not delete unrelated providers such as AWS Quick.
 
-## Verified failures
+## Browser setup
 
-- GitHub release runs [v2.9.1](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48120244986) and [v2.10.0](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48127864277): tag check, tests, lockfile install/typecheck, pack, tarball doctor, SBOM and asset upload all succeeded. Only **publish to npm (provenance)** failed. The npm registry returned 404 for the package on inspection. GitHub's log download endpoint returned EOF for both runs; the exact npm error (permissions, credential, provenance or otherwise) is not available. Do not treat the absence of a package as evidence of one particular credential failure.
-- [Scheduled CI #62](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48116722779): the package, Linux and Windows jobs passed. Both macOS jobs had **no recorded steps**. GitHub annotated the macOS latest job: “The job was not acquired by Runner of type hosted even after multiple attempts” and reported macOS arm64 runner capacity constraints. [CI #72](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48127829101) also had a cancelled macOS latest job with no steps. Long run duration is not evidence of an assertion or Bun hang in these cases. A job timeout cannot fix runner acquisition.
+Run:
 
-## Local reproduction and resource audit
+```sh
+node bin/opencode-multiverse-auth.mjs doctor --json
+```
 
-Reproduce the credential-free stages with `npm ci --no-audit --no-fund`, `bun test --timeout 20000`, `npm run typecheck`, `npm pack`, install the resulting tarball in a temporary directory, run its `doctor`, and generate `npm sbom --sbom-format cyclonedx --omit dev`. Verify registry visibility with `npm view opencode-multiverse-auth@<version> version`; only a configured publishing workflow should publish.
+Doctor is offline and does not read a profile or test an upstream API. Exit 1 is expected while mappings are incomplete. G4F has a source-reviewed map; six other sites require local DOM mapping. None is marked live-verified.
 
-The audit found a stale abort listener on successful transport backoff (`sleep`) and timers that could keep an otherwise idle process alive (`sleep`, `withTimeout`). Request scopes already removed the parent abort listener in `dispose`. Capture and callback server tests close their fixtures in `finally`; the CI package smoke's background fake server did not have a failure-path trap. These are lifecycle hardening changes, not explanations for macOS jobs that never started. The account-level refresh single-flight and atomic vault rename already existed; retain both and regression-test the rotating path.
+| Diagnostic | Meaning / next step |
+|---|---|
+| `BROWSER_MAPPING_REQUIRED` | Complete the site's UI selector map using the Persian mapping guide; do not add an API fallback. |
+| `BROWSER_LAUNCH_FAILED` | Install desktop Chrome/Edge, use a graphical local session, check channel/executable path, close conflicting profile users. |
+| `BROWSER_LOGIN_REQUIRED` | Finish the website's Google sign-in where offered, or guest consent where supported. Never paste a cookie into the host. |
+| `BROWSER_LAYOUT_CHANGED` | A mapped control is absent or ambiguous. Review selectors in the current UI. |
+| `BROWSER_CHAT_NOT_EMPTY` | New Chat did not clear old answers. Stop rather than mixing history. |
+| `BROWSER_CATALOGUE_UNAVAILABLE` / `AMBIGUOUS` | Picker did not expose a usable enabled-only unique list. Review mapping/provider mode. |
+| `BROWSER_MODEL_UNAVAILABLE` | Selected UI model disappeared/changed. Refresh models; no substitute was selected. |
+| `BROWSER_SEND_DISABLED` | Finish consent/login, check site quota/plan manually. No extra Send was issued. |
+| `BROWSER_SITE_ERROR` | A mapped error element is visible. Inspect the website yourself; no raw page/account data is logged. |
+| `BROWSER_RESPONSE_TIMEOUT` | Completion was not confirmed; do not blindly retry a turn that may already have been submitted/billed. |
+| `BROWSER_AMBIGUOUS_RESPONSE` | Multiple responses, e.g. compare/battle mode. Use a properly mapped single-model text mode. |
+| `BROWSER_UNSUPPORTED_PARAMETER` / `TEXT_ONLY` | Omit API-only parameters, tools and attachments. The bridge is text-only. |
+| `BROWSER_ONLY_POLICY` | Unsupported transport/configuration/request option. Only fixed-site browser UI is allowed. |
 
-The current package installed and loaded both host entry points from its tarball, and generated an SBOM. Its doctor JSON was valid; both live TLS probes reported unreachable in this sandbox. Tests use fixtures and do not establish authenticated live compatibility. The npm publish/verify shell path was exercised against a stub, not the real registry. No release candidate or final tag was created.
+Google may refuse an automation-controlled browser. The plugin does not bypass that refusal. Duck.ai must not be forced into invented Google OAuth. The local confirmation page is not Google's callback and contains no credential form.
+
+See [mapping guide](docs/BROWSER-MAPPING.fa.md), [test evidence](docs/TESTING.md), [README](README.md) and [security model](SECURITY.md). The recorded direct sandbox browser navigation to all seven sites failed with `net::ERR_CONNECTION_CLOSED`; local synthetic Chromium tests passed. These are different kinds of evidence.

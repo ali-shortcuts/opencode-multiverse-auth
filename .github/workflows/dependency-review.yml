@@ -1,6 +1,6 @@
 # Dependency review: on every pull request, fail if a new dependency is
-# introduced (the plugin has zero runtime dependencies by design) or if a
-# changed dependency has a known vulnerability.
+# changed dependency has a known vulnerability. CI separately restricts
+# runtime dependencies to the approved browser driver.
 name: dependency-review
 
 on:
@@ -20,6 +20,5 @@ jobs:
       - uses: actions/dependency-review-action@v4
         with:
           fail-on-severity: moderate
-          # The zero-runtime-dependency rule, enforced at the manifest
-          # level as well as in the test job.
+          # Additional runtime dependencies require explicit policy review.
           deny-licenses: ""

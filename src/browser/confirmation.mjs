@@ -1,0 +1,86 @@
+import { createServer } from "node:http"
+import { randomBytes } from "node:crypto"
+import { MAX_COOKIE_BYTES } from "./cookies.mjs"
+
+// Browser sign-in receives an empty confirmation only. The explicitly chosen
+// cookie-import flow additionally accepts one bounded file on loopback only.
+export async function confirmationPage({ label, timeoutMs = 300_000, validate, importCookies }) {
+  const nonce = randomBytes(32).toString("hex")
+  const route = `/${nonce}`
+  let settle, fail, settled = false, checking = false, imported = false, timer, origin
+  const completion = new Promise((resolve, reject) => { settle = resolve; fail = reject })
+  completion.catch(() => {})
+  const close = () => { clearTimeout(timer); server.close(); server.closeAllConnections() }
+  const finish = (error) => {
+    if (settled) return
+    settled = true
+    close()
+    if (error) fail(error)
+    else settle()
+  }
+  const server = createServer(async (req, res) => {
+    res.setHeader("Cache-Control", "no-store")
+    res.setHeader("Content-Security-Policy", "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+    res.setHeader("X-Content-Type-Options", "nosniff")
+    const isImport = req.url === `${route}/cookies` && typeof importCookies === "function"
+    if (req.headers.host !== new URL(origin).host || req.url !== route && !isImport || req.headers.origin && req.headers.origin !== origin) {
+      res.writeHead(403).end("Forbidden"); return
+    }
+    if (req.method === "GET" && !isImport) {
+      res.setHeader("Content-Type", "text/html; charset=utf-8")
+      const cookieForm = importCookies ? `<h2>Import your own site-session cookies</h2><p>Choose a JSON cookie export for this site only. Never upload Google cookies or another person's session. The file is imported only into the local isolated browser, not saved in host credentials or sent to a remote API. Prefer browser sign-in if unsure.</p><form method="post" action="${route}/cookies" enctype="multipart/form-data"><input type="file" name="cookies" accept=".json,application/json" required><button>Import into local browser</button></form>` : ""
+      res.end(`<!doctype html><meta charset="utf-8"><title>Browser connection</title><h1>${label}: connect browser</h1><p>Use the separate browser window opened by the plugin. Choose Google on the site if offered, or guest access where allowed. Never provide passwords here.</p>${cookieForm}<p>Complete consent and open a text chat in that window.</p><form method="post" action="${route}"><button>Confirm session and discover models</button></form><p>Confirmation reads the model picker but sends no chat message. A verified selector map is required. This page expires after five minutes.</p>`)
+      return
+    }
+    if (req.method !== "POST" || req.headers.origin !== origin || !isImport && (Number(req.headers["content-length"] || 0) > 0 || req.headers["transfer-encoding"])) {
+      res.writeHead(403).end("Forbidden"); return
+    }
+    if (checking || settled) { res.writeHead(409).end("Operation already in progress"); return }
+    checking = true
+    try {
+      if (isImport) {
+        if (imported) { res.writeHead(409).end("Already imported. Confirm the session or start a new connection."); return }
+        const limit = MAX_COOKIE_BYTES + 4096
+        if (!/^multipart\/form-data;\s*boundary=/i.test(req.headers["content-type"] || "") || Number(req.headers["content-length"] || 0) > limit) {
+          res.writeHead(413).end("Use one small JSON cookie file"); return
+        }
+        const chunks = []
+        let bytes = 0
+        for await (const chunk of req) {
+          bytes += chunk.length
+          if (bytes > limit) { res.writeHead(413).end("Cookie import too large"); return }
+          chunks.push(chunk)
+        }
+        const buffer = Buffer.concat(chunks)
+        try {
+          const form = await new Request(`${origin}${route}`, { method: "POST", headers: { "content-type": req.headers["content-type"] }, body: buffer }).formData()
+          const files = form.getAll("cookies")
+          if ([...form.keys()].length !== 1 || files.length !== 1 || typeof files[0]?.text !== "function" || files[0].size > MAX_COOKIE_BYTES) throw new Error("COOKIE_IMPORT_INVALID")
+          await importCookies(await files[0].text())
+          imported = true
+        } finally { buffer.fill(0); for (const chunk of chunks) chunk.fill(0) }
+        res.setHeader("Content-Type", "text/html; charset=utf-8")
+        res.end(`<!doctype html><meta charset="utf-8"><p>Imported into the local browser. Check the website, finish any required consent, then confirm. Import alone does not verify login.</p><a href="${route}">Back to confirmation</a>`)
+      } else {
+        if (importCookies && !imported) { res.writeHead(409).end("Import your site cookie file first, or choose the browser/guest connection method."); return }
+        await validate()
+        res.end("Browser connected and models discovered. Return to Magpie / OpenCode.")
+        finish()
+      }
+    } catch {
+      // Never echo a parser, browser error, filename, cookie or imported value.
+      res.writeHead(409, { "Content-Type": "text/plain; charset=utf-8" }).end("Not ready. Check the selected site's cookie file, session, consent and selector mapping locally, then try confirmation again. No raw error or credential is shown.")
+    } finally { checking = false }
+  })
+  server.headersTimeout = 5_000
+  server.requestTimeout = 10_000
+  server.maxHeadersCount = 32
+  await new Promise((resolve, reject) => {
+    server.once("error", reject)
+    server.listen(0, "127.0.0.1", resolve)
+  })
+  origin = `http://127.0.0.1:${server.address().port}`
+  timer = setTimeout(() => finish(new Error("BROWSER_SIGN_IN_TIMEOUT")), timeoutMs)
+  timer.unref?.()
+  return { url: `${origin}${route}`, completion, cancel: () => finish(new Error("BROWSER_SIGN_IN_CANCELLED")) }
+}

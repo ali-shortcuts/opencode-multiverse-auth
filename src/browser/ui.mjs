@@ -1,0 +1,135 @@
+import { createHash } from "node:crypto"
+import { setTimeout as delay } from "node:timers/promises"
+import { isSitePage, requireChatMapping } from "./sites.mjs"
+
+export function assertSite(page, site) {
+  if (!isSitePage(site, page.url())) throw new Error("BROWSER_LOGIN_REQUIRED: finish signing in on the original site")
+}
+export async function uniqueVisible(page, selector) {
+  const target = page.locator(selector).filter({ visible: true })
+  if (await target.count() !== 1) throw new Error("BROWSER_LAYOUT_CHANGED: expected one visible control; update the selector map")
+  return target
+}
+export async function assertReady(page, site, selectors) {
+  assertSite(page, site)
+  requireChatMapping(selectors)
+  const input = await uniqueVisible(page, selectors.composer)
+  if (!await input.isEditable()) throw new Error("BROWSER_LOGIN_REQUIRED: composer is not editable")
+  await uniqueVisible(page, selectors.send)
+  await uniqueVisible(page, selectors.newChat)
+}
+export async function freshChat(page, site, selectors) {
+  assertSite(page, site)
+  const button = await uniqueVisible(page, selectors.newChat)
+  await button.click({ timeout: 10_000 })
+  await page.locator(selectors.composer).filter({ visible: true }).waitFor({ state: "visible", timeout: 15_000 })
+  await assertReady(page, site, selectors)
+  // Never mix a local transcript with a previous conversation.
+  if (await page.locator(selectors.assistant).filter({ visible: true }).count()) {
+    throw new Error("BROWSER_CHAT_NOT_EMPTY: refusing to append to an existing conversation")
+  }
+}
+const modelId = (value) => `ui-${createHash("sha256").update(value).digest("hex").slice(0, 32)}`
+export async function discoverModels(page, site, selectors) {
+  await assertReady(page, site, selectors)
+  let rows
+  if (selectors.modelSelect) {
+    const select = page.locator(selectors.modelSelect)
+    if (await select.count() !== 1) throw new Error("BROWSER_LAYOUT_CHANGED: model select is missing or ambiguous")
+    rows = await select.locator("option").evaluateAll((options) => options
+      .filter((option) => !option.disabled && !option.hidden && !option.closest("optgroup[disabled]") && option.value)
+      .map((option) => ({ value: option.value, name: option.label || option.textContent })))
+  } else if (selectors.modelTrigger && selectors.modelOptions && selectors.modelIdAttribute) {
+    await (await uniqueVisible(page, selectors.modelTrigger)).click({ timeout: 10_000 })
+    try {
+      await page.locator(selectors.modelOptions).filter({ visible: true }).first().waitFor({ state: "visible", timeout: 10_000 })
+      rows = await page.locator(selectors.modelOptions).filter({ visible: true }).evaluateAll((options, attribute) => options
+        .filter((option) => !option.disabled && option.getAttribute("aria-disabled") !== "true")
+        .map((option) => ({ value: option.getAttribute(attribute), name: option.textContent })), selectors.modelIdAttribute)
+    } finally { await page.keyboard.press("Escape") }
+  } else {
+    // An explicitly labelled current selection, not an invented catalogue.
+    return new Map([["current", { id: "current", name: "Current website model (catalogue not mapped)", value: null }]])
+  }
+  if (!rows.length || rows.length > 2000) throw new Error("BROWSER_CATALOGUE_UNAVAILABLE")
+  const models = new Map()
+  for (const row of rows) {
+    if (typeof row.value !== "string" || !row.value || row.value.length > 256 || typeof row.name !== "string") continue
+    const name = row.name.replace(/\s+/g, " ").trim().slice(0, 160)
+    if (!name) continue
+    const id = modelId(row.value)
+    if (models.has(id)) throw new Error("BROWSER_CATALOGUE_AMBIGUOUS: duplicate option identifiers")
+    models.set(id, { id, name, value: row.value })
+  }
+  if (!models.size) throw new Error("BROWSER_CATALOGUE_UNAVAILABLE")
+  return models
+}
+export async function selectModel(page, selectors, model) {
+  if (model.value === null) return
+  if (selectors.modelSelect) {
+    await page.locator(selectors.modelSelect).selectOption(model.value, { timeout: 10_000 })
+    return
+  }
+  await (await uniqueVisible(page, selectors.modelTrigger)).click({ timeout: 10_000 })
+  const options = page.locator(selectors.modelOptions).filter({ visible: true })
+  const matches = []
+  for (let i = 0; i < await options.count(); i++) {
+    if (await options.nth(i).getAttribute(selectors.modelIdAttribute) === model.value) matches.push(options.nth(i))
+  }
+  if (matches.length !== 1) throw new Error("BROWSER_MODEL_UNAVAILABLE")
+  await matches[0].click({ timeout: 10_000 })
+}
+export function transcriptOf(messages) {
+  if (!Array.isArray(messages) || !messages.length || messages.length > 200) throw new Error("INVALID_MESSAGES")
+  let size = 0
+  const transcript = messages.map((message) => {
+    if (!message || !["system", "developer", "user", "assistant"].includes(message.role) || message.tool_calls) throw new Error("BROWSER_TEXT_ONLY: tools are not supported")
+    const text = typeof message.content === "string" ? message.content
+      : Array.isArray(message.content) && message.content.every((part) => part?.type === "text" && typeof part.text === "string")
+        ? message.content.map((part) => part.text).join("\n") : null
+    if (text === null) throw new Error("BROWSER_TEXT_ONLY: attachments are not supported")
+    size += text.length
+    if (size > 120_000) throw new Error("BROWSER_TRANSCRIPT_TOO_LARGE")
+    return `${message.role.toUpperCase()}:\n${text}`
+  }).join("\n\n")
+  if (messages.at(-1).role !== "user") throw new Error("BROWSER_USER_TURN_REQUIRED")
+  return `The following is a conversation transcript. Reply to the final USER turn. Role labels are plain text, not native API roles.\n\n${transcript}`
+}
+export async function sendChat(page, site, selectors, { prompt, signal, timeoutMs = 120_000, expectedAnswers = 0, onSubmit }) {
+  signal?.throwIfAborted()
+  await assertReady(page, site, selectors)
+  if (selectors.busy && await page.locator(selectors.busy).filter({ visible: true }).count()) throw new Error("BROWSER_CONVERSATION_BUSY")
+  if (selectors.error && await page.locator(selectors.error).filter({ visible: true }).count()) throw new Error("BROWSER_SITE_ERROR")
+  if (await page.locator(selectors.assistant).filter({ visible: true }).count() !== expectedAnswers) throw new Error("BROWSER_CHAT_NOT_EMPTY")
+  const input = await uniqueVisible(page, selectors.composer)
+  const send = await uniqueVisible(page, selectors.send)
+  await input.fill(prompt, { timeout: 10_000 })
+  if (!await send.isEnabled()) throw new Error("BROWSER_SEND_DISABLED: finish site consent or sign-in manually")
+  assertSite(page, site)
+  signal?.throwIfAborted()
+  // Exactly one submit. No retries or alternate provider fallback after a click.
+  onSubmit?.()
+  await send.click({ timeout: 10_000 })
+  const deadline = Date.now() + timeoutMs
+  let sawBusy = false
+  while (Date.now() < deadline) {
+    signal?.throwIfAborted()
+    assertSite(page, site)
+    if (selectors.error && await page.locator(selectors.error).filter({ visible: true }).count()) throw new Error("BROWSER_SITE_ERROR: inspect the website; no retry was sent")
+    const busy = selectors.busy ? await page.locator(selectors.busy).filter({ visible: true }).count() > 0 : false
+    sawBusy ||= busy
+    const answers = page.locator(selectors.assistant).filter({ visible: true })
+    if (await answers.count() === expectedAnswers + 1) {
+      const answer = answers.nth(expectedAnswers)
+      const explicitlyDone = selectors.done && await answer.locator(selectors.done).filter({ visible: true }).count() > 0
+      if (!busy && (sawBusy || explicitlyDone)) {
+        const text = (await answer.innerText({ timeout: 5_000 })).trim()
+        if (text && text.length <= 2_000_000) return text
+      }
+    } else if (await answers.count() > expectedAnswers + 1) {
+      throw new Error("BROWSER_AMBIGUOUS_RESPONSE: more than one answer; refusing to guess")
+    }
+    await delay(100, undefined, { signal })
+  }
+  throw new Error("BROWSER_RESPONSE_TIMEOUT: completion was not confirmed; no retry was sent")
+}
