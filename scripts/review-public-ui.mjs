@@ -103,6 +103,21 @@ export async function reviewPublicUI() {
             row.controls = await page.locator('button, a, textarea, input, select, label, option, [contenteditable="true"], [role="menuitemradio"], [role="option"]').evaluateAll(publicControlMetadata)
             row.modelPicker = await reviewModelPicker(page, site.id)
             if (["askai", "arena", "infinall"].includes(site.id)) row.publicNavigation = await reviewPublicNavigation(page)
+            // Follow ONLY this observed public chat link, never a form/auth/trial.
+            if (site.id === "askai" && row.publicNavigation.links.some((link) => link.path === "/ai-chat")) {
+              const chatPage = await context.newPage()
+              try {
+                const chatResponse = await chatPage.goto(new URL("/ai-chat", site.url).href, { waitUntil: "domcontentloaded", timeout: 35000 })
+                row.publicChatPage = { httpStatus: chatResponse?.status(), sameOrigin: isSitePage(site, chatPage.url()), liveChatVerified: false }
+                await delay(2500)
+                if (!row.publicChatPage.sameOrigin || row.publicChatPage.httpStatus >= 400) row.publicChatPage.status = "access-stop"
+                else if (await chatPage.locator("body").evaluate((body) => /verify you are human|just a moment|checking your browser|security verification|captcha/i.test((body.innerText || "").slice(0, 8000)))) row.publicChatPage.status = "challenge-stop"
+                else {
+                  row.publicChatPage.status = "observed-public-link-no-message"
+                  row.publicChatPage.navigation = await reviewPublicNavigation(chatPage)
+                }
+              } finally { await chatPage.close() }
+            }
             // Read the existing mapped native select without changing selection.
             if (site.id === "g4f" && site.selectors.modelSelect) {
               try {
@@ -148,6 +163,7 @@ export async function reviewPublicUI() {
       // evidence remains accessible when artifact-storage hosts are unavailable.
       const notice = { ...row, controls: row.controls?.slice(0, 90), currentMappedCatalogue: row.currentMappedCatalogue?.slice(0, 8), modelPicker: row.modelPicker ? { ...row.modelPicker, controls: row.modelPicker.controls?.slice(0, 8) } : undefined }
       while (Buffer.byteLength(JSON.stringify(notice)) > 3300 && notice.controls?.length) notice.controls.pop()
+      while (Buffer.byteLength(JSON.stringify(notice)) > 3300 && notice.publicChatPage?.navigation?.actions?.length) notice.publicChatPage.navigation.actions.pop()
       notice.noticeTruncated = (notice.controls?.length ?? 0) < (row.controls?.length ?? 0)
       const message = JSON.stringify(notice).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A")
       console.log(`::notice title=Public UI ${site.id} (not acceptance)::${message}`)

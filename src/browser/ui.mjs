@@ -58,7 +58,12 @@ export async function discoverModels(page, site, selectors) {
           value: attribute === "text" ? option.innerText.replace(/\s+/g, " ").trim() : option.getAttribute(attribute),
           name: attribute === "text" ? option.innerText.split(/\r?\n/).map((line) => line.trim()).find(Boolean) : option.textContent
         })), selectors.modelIdAttribute)
-    } finally { await page.keyboard.press("Escape") }
+    } finally {
+      await page.keyboard.press("Escape")
+      // Escape can start an exit transition. A subsequent catalogue read must
+      // not toggle the still-closing menu and then wait on a closed picker.
+      await page.locator(selectors.modelOptions).filter({ visible: true }).first().waitFor({ state: "hidden", timeout: 5000 })
+    }
   } else {
     // An explicitly labelled current selection, not an invented catalogue.
     return new Map([["current", { id: "current", name: "Current website model (catalogue not mapped)", value: null }]])
@@ -98,6 +103,7 @@ export async function selectModel(page, selectors, model) {
   if (selectors.modelIdAttribute === "text" && (await trigger.innerText()).replace(/\s+/g, " ").trim() === model.name) return
   await trigger.click({ timeout: 10_000 })
   const options = page.locator(selectors.modelOptions).filter({ visible: true })
+  await options.first().waitFor({ state: "visible", timeout: 10_000 })
   const matches = []
   for (let i = 0; i < await options.count(); i++) {
     const option = options.nth(i)
@@ -163,7 +169,12 @@ export async function sendChat(page, site, selectors, { prompt, signal, timeoutM
       const explicitlyDone = selectors.done && await answer.locator(selectors.done).filter({ visible: true }).count() > 0
       if (!busy && (sawBusy || explicitlyDone)) {
         const text = (await answer.innerText({ timeout: 5_000 })).trim()
-        if (text && text.length <= 2_000_000) return text
+        if (text && text.length <= 2_000_000) {
+          // The site may expose its error in the same render that hides Stop,
+          // after the loop's initial error check. Do not return it as success.
+          if (selectors.error && await page.locator(selectors.error).filter({ visible: true }).count()) throw new Error("BROWSER_SITE_ERROR: inspect the website; no retry was sent")
+          return text
+        }
       }
     } else if (await answers.count() > expectedAnswers + 1) {
       throw new Error("BROWSER_AMBIGUOUS_RESPONSE: more than one answer; refusing to guess")

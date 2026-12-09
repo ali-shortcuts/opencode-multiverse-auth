@@ -751,3 +751,26 @@ test("public navigation review exports only observed safe same-origin static pat
     assert.equal(submissions.length, 0)
   } finally { await context.close() }
 })
+
+test("repeated catalogue reads wait for asynchronous Escape dismissal before reopening", async () => {
+  const { context, page, submissions } = await fixture()
+  const custom = { ...selectors, modelSelect: undefined, modelTrigger: "#animated-picker", modelOptions: '[role="menuitem"]', modelIdAttribute: "data-model-id" }
+  try {
+    await page.locator("body").evaluate((body) => {
+      body.insertAdjacentHTML("beforeend", '<button id="animated-picker">Models</button><section id="animated-options" hidden><button role="menuitem" data-model-id="one">Model A</button></section>')
+      const menu = document.getElementById("animated-options")
+      let closing = false
+      document.getElementById("animated-picker").onclick = () => { if (!closing) menu.hidden = !menu.hidden }
+      document.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape") return
+        closing = true
+        setTimeout(() => { menu.hidden = true; closing = false }, 200)
+      })
+    })
+    const first = await discoverModels(page, site, custom)
+    assert.equal(await page.locator("#animated-options").isVisible(), false)
+    const second = await discoverModels(page, site, custom)
+    assert.deepEqual([...second], [...first])
+    assert.equal(submissions.length, 0)
+  } finally { await context.close() }
+})
