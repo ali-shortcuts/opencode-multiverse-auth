@@ -4,6 +4,7 @@
 import { before, after, test } from "node:test"
 import assert from "node:assert/strict"
 import { chromium } from "playwright-core"
+import { publicControlMetadata } from "../../scripts/review-public-ui.mjs"
 import { controlMetadata, ACTION_LABELS, CONTROL_SELECTOR, captureControls } from "../../bin/inspect-controls.mjs"
 import { BrowserRuntime } from "../../src/browser/runtime.mjs"
 import { siteById } from "../../src/browser/sites.mjs"
@@ -532,5 +533,19 @@ test("inspection resolves deep and open-shadow controls", async () => {
       assert.equal(await page.locator(row.path).count(), 1)
     }
 
+  } finally { await context.close() }
+})
+
+test("fresh public UI review excludes input values and redacts URL/email/UUID control labels", async () => {
+  const { context, page, submissions } = await fixture()
+  try {
+    await page.locator("body").evaluate((body) => {
+      body.insertAdjacentHTML("beforeend", '<input value="private-cookie-value"><textarea>private-message</textarea><button aria-label="contact@example.test">https://example.test/token 12345678-1234-1234-1234-123456789012</button>')
+    })
+    const rows = await page.locator("button, textarea, input").evaluateAll(publicControlMetadata)
+    const serialized = JSON.stringify(rows)
+    for (const secret of ["private-cookie-value", "private-message", "contact@example.test", "example.test/token", "12345678-1234"]) assert.ok(!serialized.includes(secret))
+    assert.ok(serialized.includes("[redacted]"))
+    assert.equal(submissions.length, 0)
   } finally { await context.close() }
 })
