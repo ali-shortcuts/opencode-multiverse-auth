@@ -774,3 +774,28 @@ test("repeated catalogue reads wait for asynchronous Escape dismissal before reo
     assert.equal(submissions.length, 0)
   } finally { await context.close() }
 })
+
+test("an error appearing after the loop's error check still blocks final success", async () => {
+  const { context, page, submissions } = await fixture()
+  const locator = page.locator.bind(page)
+  let exposed = false
+  page.locator = (selector, ...args) => {
+    const result = locator(selector, ...args)
+    if (selector !== selectors.error) return result
+    return { filter: (options) => ({ count: async () => {
+      const count = await result.filter(options).count()
+      // Simulate a site's completion render landing between the driver's
+      // initial error observation and its subsequent answer observation.
+      if (!exposed && !count && submissions.length && await locator(".answer").count() && !await locator("#busy").isVisible()) {
+        exposed = true
+        await result.evaluate((node) => { node.hidden = false })
+      }
+      return count
+    } }) }
+  }
+  try {
+    await assert.rejects(sendChat(page, site, selectors, { prompt: "one message", timeoutMs: 3000 }), /BROWSER_SITE_ERROR/)
+    assert.equal(exposed, true)
+    assert.equal(submissions.length, 1)
+  } finally { await context.close() }
+})
