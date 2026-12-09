@@ -967,3 +967,21 @@ test("new-chat settling catches delayed stale history instead of opening a picke
     assert.equal(submissions.length, 0)
   } finally { await context.close() }
 })
+
+test("Arena access-gate probe fills only the reviewed composer without sending", async () => {
+  const { inspectAccessGate } = await import("../../scripts/review-access-gates.mjs")
+  const context = await browser.newContext()
+  const sends = []
+  await context.exposeBinding("recordSend", () => sends.push(true))
+  await context.route("**/*", (route) => route.fulfill({ contentType: "text/html", body: '<!doctype html><meta charset="utf-8"><div role="textbox" contenteditable="true" aria-label="Ask anything…" style="min-height:30px"></div><button onclick="window.recordSend()" aria-label="Send message">Send</button><button>Log in</button>' }))
+  try {
+    const page = await context.newPage()
+    await page.goto(siteById("arena").url)
+    const result = await inspectAccessGate(page, "arena")
+    assert.equal(result.stage, "arena-composer-filled-not-submitted")
+    assert.equal(result.dispatchCount, 0)
+    assert.equal(result.liveChatVerified, false)
+    assert.equal(sends.length, 0)
+    assert.equal(result.controls.some((row) => row.attributes["aria-label"] === "Send message"), true)
+  } finally { await context.close() }
+})

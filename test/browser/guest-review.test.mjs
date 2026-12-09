@@ -82,3 +82,21 @@ test("new live flow cannot run accidentally or replay the old guest prompt", asy
   expect(source).toContain('if (!report.firstExactExpected) throw new Error(')
   expect(source).toContain('report.dispatchCount++')
 })
+
+test("public access-gate review cannot launch accidentally, sign in or submit an unreviewed site", async () => {
+  const { reviewAccessGates, inspectAccessGate, ACCESS_GATE_SITES } = await import("../../scripts/review-access-gates.mjs")
+  const previous = process.env.MULTIVERSE_ACCESS_GATE_REVIEW
+  delete process.env.MULTIVERSE_ACCESS_GATE_REVIEW
+  try { await expect(reviewAccessGates()).rejects.toThrow("ACCESS_GATE_OPT_IN_REQUIRED") }
+  finally {
+    if (previous === undefined) delete process.env.MULTIVERSE_ACCESS_GATE_REVIEW
+    else process.env.MULTIVERSE_ACCESS_GATE_REVIEW = previous
+  }
+  expect(ACCESS_GATE_SITES).toEqual(["askai", "arena", "infinall"])
+  await expect(inspectAccessGate({}, "t3-chat")).rejects.toThrow("ACCESS_SITE_NOT_REVIEWED")
+  await expect(inspectAccessGate({ url: () => "https://evil.test/" }, "arena")).rejects.toThrow("BROWSER_LOGIN_REQUIRED")
+  const source = readFileSync(new URL("../../scripts/review-access-gates.mjs", import.meta.url), "utf8")
+  expect(source).not.toMatch(/\.(?:addCookies|cookies|storageState|screenshot|request|fetch)\s*\(/)
+  expect(source).toContain('getByRole("button", { name: "Ask AI", exact: true })')
+  expect(source).toContain('report.dispatchCount = 1')
+})

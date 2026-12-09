@@ -203,3 +203,28 @@ jobs:
           path: test-results/live-flow/report.json
           if-no-files-found: error
           retention-days: 3
+
+  access-gates-review:
+    name: opted-in remaining public access gates
+    if: github.repository == 'ali-shortcuts/opencode-multiverse-auth' && github.event_name == 'push' && contains(github.event.head_commit.message, '[access-gates-review]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npx playwright-core install --with-deps chromium
+      - name: One AskAI form attempt, Arena compose-only, Infinall read-only
+        env:
+          CI: 'true'
+          MULTIVERSE_ACCESS_GATE_REVIEW: 'yes'
+        run: xvfb-run --auto-servernum node scripts/review-access-gates.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: access-gates-${{ github.sha }}
+          path: test-results/access-gates/report.json
+          if-no-files-found: error
+          retention-days: 3
