@@ -1,0 +1,79 @@
+import { test, expect } from "bun:test"
+import { ConversationPool, messageKeys, conversationScope, CONVERSATION_HEADER } from "../../src/browser/conversations.mjs"
+const page = () => ({ closed: false, isClosed() { return this.closed }, async close() { this.closed = true } })
+const first = [{ role: "user", content: "hello" }]
+const follow = [...first, { role: "assistant", content: "answer" }, { role: "user", content: "next" }]
+const identity = (messages, key = "host-session") => ({ key, agent: "", model: "model", keys: messageKeys(messages) })
+async function completed(pool, key = "host-session") {
+  const entry = await pool.create(page(), identity(first, key))
+  pool.complete(entry, messageKeys(first), "answer")
+  return entry
+}
+test("one conversation ID for exact continuation and idempotent retry", async () => {
+  const pool = new ConversationPool()
+  const entry = await completed(pool)
+  expect(pool.find(identity(follow)).entry.id).toBe(entry.id)
+  expect(pool.find(identity(first)).cached).toBe(true)
+  expect(pool.find(identity(follow, entry.id)).entry.id).toBe(entry.id)
+  expect(pool.entries.size).toBe(1)
+})
+test("safe prefix inference works without host ID; duplicate initial requests require an ID", async () => {
+  const pool = new ConversationPool()
+  const entry = await completed(pool, null)
+  expect(pool.find(identity(follow, null)).entry).toBe(entry)
+  expect(() => pool.find(identity(first, null))).toThrow("BROWSER_CONVERSATION_ID_REQUIRED")
+})
+test("branch, changed model and agent cannot silently reuse a conversation", async () => {
+  const pool = new ConversationPool()
+  const entry = await completed(pool)
+  expect(() => pool.find(identity([{ role: "user", content: "edited" }]))).toThrow("BROWSER_CONVERSATION_CONFLICT")
+  expect(() => pool.find({ ...identity(follow), model: "different" })).toThrow("BROWSER_CONVERSATION_CONFLICT")
+  expect(() => pool.find({ ...identity(follow, entry.id), agent: "a".repeat(64) })).toThrow("BROWSER_CONVERSATION_CONFLICT")
+})
+test("account pools never share conversations, even with identical host IDs", async () => {
+  const a = new ConversationPool(), b = new ConversationPool()
+  const ea = await completed(a), eb = await completed(b)
+  expect(ea.id).not.toBe(eb.id)
+  expect(() => b.find(identity(follow, ea.id))).toThrow("BROWSER_CONVERSATION_CLOSED")
+})
+test("LRU eviction bounds tabs and refuses silent reopening of evicted IDs", async () => {
+  const pool = new ConversationPool({ maximum: 1 })
+  const old = await completed(pool)
+  const next = await completed(pool, "other-session")
+  expect(old.page.closed).toBe(true)
+  expect(pool.entries.size).toBe(1)
+  expect(next.page.closed).toBe(false)
+  expect(() => pool.find(identity(follow))).toThrow("BROWSER_CONVERSATION_CLOSED")
+  expect(() => pool.find(identity(follow, old.id))).toThrow("BROWSER_CONVERSATION_CLOSED")
+})
+test("idle tabs close, explicit close is scoped, and URLs/history are not persisted", async () => {
+  let now = 100
+  const pool = new ConversationPool({ idleMs: 10, clock: () => now })
+  const entry = await completed(pool)
+  expect(await pool.close(entry.id, "wrong-agent")).toBe(false)
+  now = 120
+  await pool.sweep()
+  expect(entry.page.closed).toBe(true)
+  expect(entry.answer).toBe("")
+  expect(pool.entries.size).toBe(0)
+  const second = await completed(pool, "new-session")
+  expect(await pool.close(second.id)).toBe(true)
+})
+test("uncertain no-ID turn is never automatically replayed", () => {
+  const pool = new ConversationPool()
+  pool.markUncertain(messageKeys(first))
+  expect(() => pool.find(identity(first, null))).toThrow("BROWSER_TURN_UNCERTAIN")
+})
+test("host scope validates and never treats request URLs as conversation identities", () => {
+  expect(conversationScope(new Headers({ [CONVERSATION_HEADER]: "session-1" }))).toEqual({ key: "session-1", agent: "" })
+  expect(conversationScope(new Headers(), { conversation_id: "conv-local" }).key).toBe("conv-local")
+  expect(() => conversationScope(new Headers(), { conversation_id: "https://evil.test/" })).toThrow("BROWSER_INVALID_CONVERSATION")
+  expect(() => conversationScope(new Headers({ [CONVERSATION_HEADER]: "one" }), { conversation_id: "two" })).toThrow()
+})
+test("even no-ID repeats of a closed initial turn cannot silently create extra chats", async () => {
+  const pool = new ConversationPool()
+  const entry = await completed(pool, null)
+  await pool.retire(entry)
+  expect(() => pool.find(identity(first, null))).toThrow("BROWSER_CONVERSATION_CLOSED")
+  expect(pool.closedRequests.size).toBe(1)
+})

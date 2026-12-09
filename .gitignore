@@ -10,3 +10,14 @@ secret.key
 .DS_Store
 
 /src/core/version.generated.mjs
+
+# Browser sessions are credentials. Never commit them or diagnostic recordings.
+browser-profiles/
+playwright-report/
+test-results/
+*.har
+*.trace.zip
+
+# User-supplied cookie exports are local credentials, not project configuration.
+*.cookies.json
+cookie-export*.json

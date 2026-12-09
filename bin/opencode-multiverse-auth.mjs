@@ -1,70 +1,53 @@
 #!/usr/bin/env node
-// bin/opencode-multiverse-auth.mjs — the `npx opencode-multiverse-auth` CLI.
-//
-// Usage:
-//   npx opencode-multiverse-auth doctor [--json] [--vault] [--verbose] [--auth]
-//
-// doctor is a safe pre-flight check. It never prints, reads or rotates a
-// credential, and it never sends one: --auth only probes whether the auth
-// endpoint demands a credential. Exit 0 when every check passes, 1 when
-// any check fails.
+import { createInterface } from "node:readline/promises"
+import { stdin, stdout } from "node:process"
+import { runDoctor, formatReport } from "../src/doctor.mjs"
+import { BrowserRuntime } from "../src/browser/runtime.mjs"
+import { optionsForSite } from "../src/browser/config.mjs"
+import { siteById } from "../src/browser/sites.mjs"
+import { newProfileId, removeProfile } from "../src/browser/profiles.mjs"
 
-import { runDoctor, formatReport, maskPath } from "../src/doctor.mjs"
-import { defaultVaultPath } from "../src/core/vault.mjs"
-import { statSync, existsSync } from "node:fs"
-
-const args = process.argv.slice(2)
-const command = args.find((a) => !a.startsWith("-"))
-const flags = new Set(args.filter((a) => a.startsWith("-")))
-const json = flags.has("--json")
-const verbose = flags.has("--verbose")
-const vaultOnly = flags.has("--vault")
-const auth = flags.has("--auth")
-
-if (command !== "doctor") {
-  console.log(
-    [
-      "opencode-multiverse-auth — a magpie / OpenCode provider plugin for Infinall and arena.ai",
-      "",
-      "Usage:",
-      "  npx opencode-multiverse-auth doctor [--json] [--vault] [--verbose] [--auth]",
-      "",
-      "  doctor   safe pre-flight check: versions, entry points, vault,",
-      "           DNS/TLS reachability, parsers and fallback models.",
-      "  --json   machine-readable report instead of human-readable lines.",
-      "  --vault  show the rotated-token vault path and its permissions.",
-      "  --verbose  show full paths (otherwise your home directory is masked).",
-      "  --auth   also probe whether the auth endpoint demands a credential",
-      "           (no credential is ever sent)."
-    ].join("\n")
-  )
-  process.exit(command ? 1 : 0)
-}
-
-const report = await runDoctor({ verbose, auth })
-
-if (vaultOnly) {
-  const path = defaultVaultPath()
-  const shown = maskPath(path, { verbose })
-  const exists = existsSync(path)
-  let detail = `${shown} — ${exists ? "exists" : "not created yet"}`
-  if (exists) {
-    try {
-      const mode = statSync(path).mode & 0o777
-      detail += `, mode ${mode.toString(8)}${process.platform === "win32" || mode === 0o600 ? " (safe)" : " (expected 600 on Unix)"}`
-    } catch {}
+const [command, siteId, ...rest] = process.argv.slice(2)
+if (command === "doctor") {
+  const report = await runDoctor()
+  console.log(process.argv.includes("--json") ? JSON.stringify(report, null, 2) : formatReport(report))
+  process.exitCode = report.ok ? 0 : 1
+} else if (command === "inspect" && siteId && stdin.isTTY) {
+  // No network interception, storage export, tracing, HAR or screenshots.
+  const runtime = new BrowserRuntime(siteId, optionsForSite(siteId))
+  const profile = newProfileId()
+  const terminal = createInterface({ input: stdin, output: stdout })
+  try {
+    const context = await runtime.context(profile)
+    const page = context.pages()[0] || await context.newPage()
+    await page.goto(siteById(siteId).url, { waitUntil: "domcontentloaded", timeout: 45_000 })
+    console.log("Temporary mapping browser. Use Google on the website if offered, or continue as guest. Open the model picker if inspecting it. Do not enter real chat messages. Browser DevTools can inspect selectors. This profile is deleted on exit.")
+    await terminal.question("Press Enter to print control metadata (no field values, chat text or cookies): ")
+    console.log(JSON.stringify(await page.locator("textarea, [contenteditable=true], button, select, [role=option]").evaluateAll((nodes) => nodes.slice(0, 500).map((node) => ({
+      tag: node.tagName.toLowerCase(), id: node.id || undefined,
+      role: node.getAttribute("role") || undefined,
+      // No innerText, title, value or arbitrary data attributes: those may contain private data.
+      classes: [...node.classList].slice(0, 8),
+      visible: !!(node.getClientRects().length)
+    }))), null, 2))
+    await terminal.question("Press Enter to close and delete the temporary profile: ")
+  } catch {
+    console.error("BROWSER_INSPECTION_FAILED: check local desktop, browser installation and site access. No credential output was produced.")
+    process.exitCode = 1
+  } finally {
+    terminal.close()
+    await runtime.dispose()
+    await removeProfile(siteId, profile).catch(() => {})
   }
-  if (json) {
-    console.log(JSON.stringify({ ok: report.ok, vault: { path: shown, exists, detail } }, null, 2))
-  } else {
-    console.log(`vault: ${detail}`)
+} else if (command === "forget" && siteId && rest[0] && rest[1] === "--confirm") {
+  try {
+    await removeProfile(siteId, rest[0])
+    console.log("Browser profile deleted. Also remove the connection from Magpie/OpenCode. This does not revoke the website's server-side session.")
+  } catch {
+    console.error("PROFILE_DELETE_FAILED: verify site/profile ID and close the browser first.")
+    process.exitCode = 1
   }
-  process.exit(report.ok ? 0 : 1)
-}
-
-if (json) {
-  console.log(JSON.stringify(report, null, 2))
 } else {
-  console.log(formatReport(report))
+  console.log("Browser-only plugin (seven sites)\n\nCommands:\n  doctor [--json]\n  inspect <site-id>  (local graphical desktop and interactive terminal)\n  forget <site-id> <profile-uuid> --confirm\n\nSee README.md and docs/BROWSER-MAPPING.fa.md. No API-key or cookie-paste commands.")
+  process.exitCode = command ? 1 : 0
 }
-process.exit(report.ok ? 0 : 1)

@@ -1,10 +1,9 @@
-# AskAI protocol
+# AskAI.free — browser-only connection
 
-AskAI is represented by two separate lanes:
+The v5 HTTP/protocol adapter has been removed. No direct endpoint, key, cookie-paste or token-refresh integration is supported.
 
-- `askai`: deprecated `browser-handoff` for `https://askai.free/`, with no executable models.
-- `askai-api`: `official-api`, available only with a Pro/Max API key. The documented default base URL is `https://askai.free`; `ASKAI_API_BASE` remains an override for an approved compatible deployment.
+Public-page review: 2026-12-09. **Live chat / Google login: not verified.** A source-reviewed G4F selector map is available; the other sites require local DOM mapping.
 
-The API adapter is OpenAI-compatible and uses `/v1/models` and `/v1/chat/completions` relative to the configured base URL. AskAI currently documents non-streaming responses, so the adapter sends `stream: false` even if a client requests streaming. No private web-chat endpoint, session cookie, challenge token, or browser automation is used. An explicit override is accepted only when the operator has an approved compatible endpoint.
+Use the website's Google button manually where offered, or guest access where permitted. Never bypass site restrictions.
 
-Do not infer `/api/chat`, session cookies, fingerprints, or SSE shapes from browser traffic. The anonymous web chat remains browser-only; it is separate from the documented Pro/Max API.
+The detailed per-site evidence, unknowns, UI selectors, implementation steps and acceptance checklist are in [docs/BROWSER-MAPPING.fa.md](docs/BROWSER-MAPPING.fa.md). Read [README.md](README.md) for installation and migration.

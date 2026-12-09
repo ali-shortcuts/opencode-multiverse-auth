@@ -3,196 +3,73 @@ name: ci
 on:
   push:
   pull_request:
-  schedule:
-    - cron: "0 6 * * *"   # a daily run catches a Bun change before a user does
+
+permissions:
+  contents: read
 
 jobs:
   test:
-    name: test (${{ matrix.os }}, node ${{ matrix.node }}, bun ${{ matrix.bun }})
+    name: unit (${{ matrix.os }}, node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
-    continue-on-error: ${{ matrix.bun == 'canary' }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
             node: 20
-            bun: latest
           - os: ubuntu-latest
             node: 22
-            bun: latest
           - os: macos-latest
             node: 22
-            bun: latest
           - os: windows-latest
             node: 22
-            bun: latest
-          - os: ubuntu-latest
-            node: 22
-            bun: canary
     steps:
       - uses: actions/checkout@v4
-
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: ${{ matrix.bun }}
-
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
+          cache: npm
+      - uses: oven-sh/setup-bun@v2
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+      - run: node examples/smoke.mjs
+      - name: only the approved browser driver is a runtime dependency
+        run: node -e "const assert=require('node:assert/strict'); assert.deepEqual(Object.keys(require('./package.json').dependencies||{}), ['playwright-core'])"
+      - run: npm run benchmark
 
-      - name: protocol reference freshness reminder
-        if: github.event_name == 'schedule' && matrix.os == 'ubuntu-latest' && matrix.bun == 'latest'
-        run: |
-          node -e "const fs=require('node:fs'); for (const file of ['PROTOCOL-INFINALL.md','PROTOCOL-ARENA.md']) { const date=fs.readFileSync(file,'utf8').match(/Last verified \| (\d{4}-\d{2}-\d{2})/)?.[1]; if (!date || Date.now()-Date.parse(date)>14*86400000) console.log('::warning::'+file+' reference date needs review; do not advance it without evidence.'); }"
-
-      # The plugin is pure ESM with no runtime dependencies; keep it that way.
-      - name: no runtime dependencies
-        run: |
-          node -e "const p=require('./package.json'); const d=Object.keys(p.dependencies||{}); if (d.length) { console.error('dependencies are not allowed: ' + d.join(', ')); process.exit(1) } console.log('dependencies: none')"
-
-      # Parse every source file without running it. `bun --check` is a
-      # type-check-before-run flag: it still executes the entry point, so the
-      # syntax gate uses `node --check`, which only parses.
-      - name: syntax gate (parse only)
-        run: |
-          node -e "const {execFileSync}=require('child_process'); const files=execFileSync('git',['ls-files','*.mjs'],{encoding:'utf8'}).trim().split(/\r?\n/); for (const f of files) execFileSync(process.execPath,['--check',f],{stdio:'inherit'}); console.log('parsed ' + files.length + ' files, executed none')"
-
-      # JSDoc type checking (`// @ts-check` files only — see tsconfig.json).
-      # typescript and @types/node are devDependencies, installed from the
-      # lockfile; the runtime stays dependency-free.
-      - name: typecheck
-        run: |
-          npm ci --no-audit --no-fund
-          npm run typecheck
-
-      - name: test
-        run: bun test --timeout 20000
-
-      - name: deterministic benchmark smoke
-        if: matrix.os == 'ubuntu-latest' && matrix.bun == 'latest' && matrix.node == 22
-        run: npm run benchmark
-
-  # Publishing once shipped a tarball missing an entry point (PR #4), and the
-  # unit tests could not see it because they import from the checkout. This
-  # job packs the package, installs the tarball somewhere else, and loads it
-  # the way a consumer would.
-  package:
-    name: package (published tarball)
+  browser:
+    name: real Chromium, synthetic UI only
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - run: npx playwright-core install --with-deps chromium
+      - run: npm run test:browser
 
-      - name: build package outputs
+  package:
+    name: installed tarball smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - name: declared files exist
+        run: node -e "const fs=require('node:fs'); for (const f of require('./package.json').files) if (!fs.existsSync(f)) throw Error('Missing '+f)"
+      - name: pack, install and load all public entry points
         run: |
-          npm ci --no-audit --no-fund
-          npm run build
-
-      - name: every declared file exists
-        run: |
-          node -e "
-          const {existsSync}=require('fs');
-          const p=require('./package.json');
-          const missing=(p.files||[]).filter(f=>!existsSync(f));
-          if (missing.length) { console.error('declared but missing: '+missing.join(', ')); process.exit(1) }
-          console.log('declared files present: '+(p.files||[]).length);
-          "
-
-      - name: pack, install, and load the tarball
-        run: |
-          set -e
-          cd "$GITHUB_WORKSPACE"
+          set -euo pipefail
           TARBALL=$(npm pack --silent)
-          echo "packed $TARBALL"
-          mkdir -p /tmp/consumer && cd /tmp/consumer
+          CONSUMER=$(mktemp -d)
+          cd "$CONSUMER"
           npm init -y > /dev/null
-          # GITHUB_WORKSPACE, not a literal path: the runner's checkout is
-          # /home/runner/work/<repo>/<repo>, not /github/workspace.
           npm install "$GITHUB_WORKSPACE/$TARBALL" --silent
-          node -e "
-          const assert = require('assert');
-          (async () => {
-            // 1.x entry. It is the package `main`, reachable through the
-            // "opencode-multiverse-auth/server" export (the same alias the
-            // reference plugin uses); it carries plugins only, no _internal.
-            const v1 = await import('opencode-multiverse-auth/server');
-            assert.ok(v1.InfinallAuthPlugin, 'InfinallAuthPlugin missing from opencode.mjs');
-            assert.ok(v1.ArenaAuthPlugin, 'ArenaAuthPlugin missing from opencode.mjs');
-            assert.strictEqual(v1._internal, undefined, '_internal must not be on the 1.x entry');
-
-            // 2.x entry: exports["."], a default { id, setup }. OpenCode 2.x
-            // reads this through the package root, which is the only path
-            // the exports map publishes for it.
-            const dflt = await import('opencode-multiverse-auth');
-            assert.ok(dflt.default && typeof dflt.default.setup === 'function', 'exports["."] is not a {setup} plugin');
-            assert.ok(dflt.default.id, 'the 2.x plugin default has no id');
-
-            // The test/tooling surface.
-            const full = await import('opencode-multiverse-auth/index.mjs');
-            assert.ok(full._internal, 'index.mjs did not expose _internal');
-
-            const typedPlugin = await import('opencode-multiverse-auth/plugin');
-            assert.ok(typeof typedPlugin.default.setup === 'function', 'plugin export did not load');
-            const gateway = await import('opencode-multiverse-auth/gateway');
-            assert.ok(typeof gateway.ModelRegistry === 'function', 'gateway export did not load');
-
-            // A plugin actually instantiates from the installed copy.
-            const live = await v1.InfinallAuthPlugin({});
-            assert.ok(live.hooks || live.auth, 'plugin produced no hooks');
-            console.log('published tarball loads and instantiates');
-          })().catch((e) => { console.error(e); process.exit(1) });
-          "
-
-      - name: the protocol notes ship with it
-        run: |
-          cd "$GITHUB_WORKSPACE"
-          TARBALL=$(ls *.tgz | head -1)
-          for doc in SECURITY.md PROTOCOL-INFINALL.md PROTOCOL-ARENA.md README.md; do
-            tar -tzf "$TARBALL" | grep -q "package/$doc" || { echo "missing from tarball: $doc"; exit 1; }
-          done
-          echo "protocol and security notes are in the tarball"
-
-      - name: the examples ship, and the fake lane starts from the tarball
-        run: |
-          set -e
-          cd "$GITHUB_WORKSPACE"
-          TARBALL=$(ls *.tgz | head -1)
-          tar -tzf "$TARBALL" | grep -q "package/examples/fake-lane/server.mjs" \
-            || { echo "the fake lane is not in the tarball"; exit 1; }
-          cd /tmp/consumer
-          node node_modules/opencode-multiverse-auth/examples/fake-lane/server.mjs &
-          SERVER=$!
-          trap 'kill "$SERVER" 2>/dev/null || true; wait "$SERVER" 2>/dev/null || true' EXIT
-          for i in $(seq 1 50); do
-            if curl -sf http://127.0.0.1:8790/__health > /dev/null; then break; fi
-            sleep 0.2
-          done
-          curl -sf http://127.0.0.1:8790/__health
-          echo
-          echo "the fake lane from the published tarball answers"
-
-      # The doctor is the pre-flight check a user runs after installing, so
-      # it must work from the tarball, not just from the checkout — and it
-      # must never print a credential even when the network answers oddly.
-      - name: doctor smoke test from the tarball
-        run: |
-          set -e
-          cd /tmp/consumer
-          node node_modules/opencode-multiverse-auth/bin/opencode-multiverse-auth.mjs doctor
-          node node_modules/opencode-multiverse-auth/bin/opencode-multiverse-auth.mjs doctor --json | node -e "
-          let s=''; process.stdin.on('data',d=>s+=d).on('end',()=>{
-            const r=JSON.parse(s);
-            if (typeof r.ok!=='boolean' || !Array.isArray(r.checks)) { console.error('doctor JSON schema is wrong'); process.exit(1); }
-            for (const c of r.checks) {
-              if (typeof c.id!=='string' || typeof c.name!=='string' || typeof c.ok!=='boolean' || typeof c.detail!=='string') { console.error('doctor check schema is wrong: '+JSON.stringify(c)); process.exit(1); }
-            }
-            console.log('doctor JSON schema is valid, ' + r.checks.length + ' checks');
-          });"
-          node node_modules/opencode-multiverse-auth/bin/opencode-multiverse-auth.mjs doctor --vault
-          echo "doctor works from the published tarball"
+          node "$GITHUB_WORKSPACE/scripts/package-smoke.mjs" "$CONSUMER"

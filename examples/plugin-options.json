@@ -1,14 +1,8 @@
 {
-  "infinall": {
-    "debug": false,
-    "vault": true,
-    "webSearch": false,
-    "timeoutMs": 600000,
-    "idleTimeoutMs": 120000
-  },
-  "arena": {
-    "allowMissingRecaptcha": false,
-    "historyFoldBudget": 24000,
-    "vault": true
+  "g4f": {
+    "channel": "chrome",
+    "timeoutMs": 120000,
+    "maxConversations": 8,
+    "conversationIdleMs": 1200000
   }
 }

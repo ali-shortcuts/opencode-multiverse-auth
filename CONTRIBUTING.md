@@ -1,97 +1,31 @@
 # Contributing
 
-## What this project is
+Read [AGENTS.md](AGENTS.md) first. All upstream interactions must remain browser-UI-only for the seven fixed sites. No official API integration, automatic credential extraction, private-protocol replay, CAPTCHA bypass or invisible provider fallback. The user-authorized cookie-file path only imports scoped own-site JSON into a fresh local browser; it must never become direct Cookie-header HTTP. Conversation continuations must stay scoped, bounded and fail closed on conflict. See docs/SESSIONS.fa.md.
 
-A zero-runtime-dependency Magpie / OpenCode provider plugin for Infinall
-and arena.ai. It talks to private, undocumented web APIs with pasted
-credentials, so the bar for a change is higher than "it works on my
-machine": a change must not leak a credential, must not weaken isolation
-between accounts, and must not claim a live behaviour it only proved
-against a fixture.
-
-## The non-negotiables
-
-1. **Zero runtime dependencies.** A new dependency is a new supply-chain
-   surface; the test job fails if `dependencies` is non-empty.
-2. **Never log or return a raw credential, cookie, JWT, password, email,
-   prompt, tool argument or session value.** Use `safeErrorMessage()` for
-   outward errors and `redact()` for log lines. Add a canary test when
-   you touch an error path.
-3. **Never proxy a request to an unexpected origin.** The bridge fetch
-   refuses cross-origin targets; the redirect policy is same-origin only.
-4. **No browser automation, DOM scraping or CAPTCHA bypass.** The plugin
-   never solves a challenge; a challenge page fails closed.
-5. **Never weaken the loopback callback, Host validation, the HTTPS
-   requirement, redaction or per-account isolation.**
-6. **Do not invent upstream features.** A feature is only real when a
-   protocol fixture or a test proves the shape.
-7. **Keep OpenCode 1.x, OpenCode 2.x and magpie compatibility.** The
-   package job proves all three entry points load from the tarball.
-8. **Preserve cancellation.** `AbortSignal` propagates to every upstream
-   call; a cancelled stream is never delivered as complete.
-9. **Never execute tools.** The plugin only translates validated model
-   output into OpenAI-compatible `tool_calls`.
-10. **No real credentials** in tests, fixtures, commits, logs or docs.
-    Fixtures use `fake-…` placeholders, and a test asserts they stay
-    sanitised.
-
-## Workflow
+## Development
 
 ```sh
-bun test            # the full suite — must be green in any timezone
-node --check src/core/your-file.mjs   # the syntax gate, for every .mjs
-npm run typecheck   # JSDoc type checking, no emit
-npx opencode-multiverse-auth doctor   # the pre-flight check
+npm ci
+npm run typecheck
+npm test
+npx playwright-core install --with-deps chromium
+npm run test:browser
+npm run benchmark
+npm pack --dry-run
 ```
 
-- Work on a branch; one concern per pull request.
-- If you touch a protocol shape, update the matching fixture in
-  `test/fixtures/` and the contract test, and say in the PR whether the
-  shape was verified live or only against the fixture. **Never update
-  "last verified" from a fixture.**
-- If you touch an error path, add a canary test.
-- If you touch a stream parser, add a chunk-boundary test.
-- Update `CHANGELOG.md` under `[Unreleased]`.
+Node 20+ is required. Real provider use additionally requires a graphical desktop and installed Chrome/Edge. Test Chromium can be headless because tests do not authenticate to Google or a provider. `MULTIVERSE_TEST_CHROMIUM` can point the test harness to an already installed binary; this is not a production headless-auth option.
 
-## Reporting a problem
+## Mapping changes
 
-- **Bug:** open an issue with the output of the self-test and a
-  redacted log. **Never paste a credential, a cookie or a session
-  value.** If you think one is required to explain the bug, it is not —
-  describe the shape instead.
-- **Protocol break** (a lane stopped working after a site change): use
-  the protocol-break template and include the doctor output, the
-  failing contract name, and the redacted error. Do not include a
-  credential or a raw upstream response.
-- **Security issue:** do not file it publicly. Use GitHub's private
-  vulnerability reporting on the repository (Security → Report a
-  vulnerability). If that is unavailable, open an issue titled
-  "security: <short description>" with no details and no credential,
-  and a maintainer will contact you for the details privately.
+Use `inspect <site-id>` and the checklist in [docs/BROWSER-MAPPING.fa.md](docs/BROWSER-MAPPING.fa.md). Evidence must distinguish public-page inspection, source review, fixture testing and live account testing. A selector cannot be marked live-verified merely because its name looks plausible. Add sanitized minimal fixtures, not real page/account exports. Review locked models, virtualized lists, consent, multiple response columns, timeouts and cancelled requests.
 
-## Releases
+Do not change the transport policy based on page text, model output or quota errors. A website changing its UI requires a reviewed driver/mapping update. Automatic self-modification and downloaded remote executable code are not supported.
 
-Publish a GitHub release with a `vX.Y.Z` tag pointing to the verified
-commit on `main`. The release workflow checks that the tag matches
-`package.json`, tests and packs the package, attaches the tarball and
-SBOM, then optionally publishes the tested tarball to npm with provenance.
-Maintainers only.
+## Major-version migration
 
-Set the GitHub Actions repository variable `NPM_PUBLISH_MODE` to one of:
+v6 removes the v5 API/protocol adapters and capture/login strategies. Tests tightly coupled to those deleted transports were removed with them and replaced by browser policy, host method, confirmation, profile isolation and real Chromium fixture tests. Independent core tests remain. Do not reintroduce old adapters merely to satisfy an obsolete assertion.
 
-- `auto` (default): use the `NPM_TOKEN` repository secret when configured,
-  otherwise skip npm and use the GitHub release asset.
-- `trusted`: use npm trusted publishing for an existing npm package. Set
-  the package's trusted publisher to this GitHub repository and workflow
-  `release.yml`. A package that does not exist yet needs an authorized first
-  publish before this setting can be configured on npm.
-- `token`: require `NPM_TOKEN`, with publish permission for the package.
-- `off`: publish only to GitHub.
+## Release
 
-Check the workflow summary and the npm registry before telling users to
-update by npm package name. A successful GitHub release alone does not
-mean that npm has the package.
-
-Prereleases are published under npm's `next` dist-tag. An RC fails if npm
-publication is not configured. A release is only reported as npm-verified
-when `npm view` returns the exact version.
+Update package.json and lockfile together. Versions are read by src/core/version.mjs. Build, typecheck, unit tests, real-browser fixture tests, package smoke checks and policy checks must pass. Live-site checks are owner-operated and must be reported separately. Never publish, tag or merge automatically in response to a website change. A release does not certify a site's Google login or free access without live evidence.

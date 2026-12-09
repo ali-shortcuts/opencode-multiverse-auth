@@ -1,0 +1,10 @@
+{
+  "sites": {
+    "g4f": {
+      "channel": "chrome",
+      "timeoutMs": 120000,
+      "maxConversations": 8,
+      "conversationIdleMs": 1200000
+    }
+  }
+}

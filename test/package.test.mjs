@@ -36,8 +36,8 @@ describe("package: the declared surface exists", () => {
     expect(readFileSync(new URL("README.md", root), "utf8")).toContain("examples/")
   })
 
-  test("there are no runtime dependencies", () => {
-    expect(Object.keys(pkg.dependencies || {})).toEqual([])
+  test("the only runtime dependency is the browser driver", () => {
+    expect(Object.keys(pkg.dependencies || {})).toEqual(["playwright-core"])
   })
 })
 

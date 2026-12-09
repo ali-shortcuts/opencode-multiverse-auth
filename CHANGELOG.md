@@ -1,3 +1,24 @@
+# 6.0.0 — Browser-only architecture (unreleased)
+
+Follow-up upgrade requested by the owner:
+- Two valid host browser flows per site: browser/guest, or explicit loopback JSON import of the owner's site cookies into an isolated browser. No direct HTTP cookie adapter.
+- Discover session UI models at connection confirmation; model refresh reuses a catalogue tab without New Chat.
+- Scoped stable conversation IDs, same-tab exact continuations, incremental user turns, exact-ID retry caching, branch/model/account guards, bounded LRU/idle cleanup and no silent reopening of closed/uncertain threads.
+- Default 8 conversation tabs/account, 20-minute idle expiry; session mappings and last replies are memory-only, not cross-restart website resumption.
+- Add cookie-domain/expiry/size/CSRF tests, conversation-pool regressions and real-browser continuity/import coverage. Details: docs/SESSIONS.fa.md.
+
+
+- Replace upstream API/key, direct-protocol, email/password and manual-cookie transports with a local visible-browser UI bridge.
+- Register only Duck.ai, G4F Chat, AskAI.free, T3 Chat, Gemma AI, Infinall and Arena.
+- Fix invalid handoff `anonymous` host auth methods with explicit browser-flow `oauth` authorization and a nonce-protected confirmation callback.
+- Keep sessions in isolated browser profiles; host credentials are local UUID references only.
+- Add strict configuration, reviewed mapping policy, truthful dynamic model discovery, text-only requests, no replay/retry, buffered compatibility SSE and cleanup.
+- Add real Chromium fixture tests and replace tests for removed integrations; retain independent core unit coverage.
+- Add Persian per-site mapping/evidence and acceptance guide. G4F map is source-reviewed, not live-verified; six mappings are intentionally incomplete pending local evidence. No live-provider or Google-login success is claimed.
+- Breaking: reconnect in the host, remove obsolete saved provider registrations/options, install the new package, and complete local selector mapping. This release is NOT a claim of seven ready-to-use provider integrations.
+
+---
+
 # Changelog
 
 All notable changes to this project are documented here, following

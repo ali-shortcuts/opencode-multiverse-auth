@@ -1,164 +1,39 @@
-# Security
+# Browser-only security model
 
-What this plugin guarantees, what it does not, and how to report a problem.
+See [AGENTS.md](AGENTS.md) for the mandatory project policy.
 
-## Threat model
+## Credentials and Google
 
-The plugin runs inside magpie, in the user's own process, on the user's own
-machine. It holds a credential that has the same power as that user's browser
-session at app.infinall.ai or arena.ai.
+The plugin never requests Google passwords, API keys, cookie paste, OAuth client secrets, email/password login, CAPTCHA tokens, full storage-state imports, or payment details. The user explicitly authorized a second connection path: importing an existing own-site JSON cookie file into a fresh local browser profile, not using it as an HTTP credential. Select Continue with Google yourself on the provider's actual website where available. No Google OAuth registration is implemented by this package. A host `oauth` method is just its asynchronous browser-flow interface.
 
-The threats it defends against are therefore:
+Guest access is allowed only when the website allows it. Google can reject an automation-controlled browser. The plugin does not use stealth, fingerprint impersonation or a challenge solver to change that decision. It cannot prove which sign-in method a human manually selected.
 
-1. **A page in another browser tab** reaching a local listener or a bridge port.
-2. **Another local process** on a shared machine doing the same.
-3. **The upstream service** returning something that is not what it claims
-   (an error inside a 200, a redirect to another host).
-4. **A third party reading a log, a crash dump, or a config file** containing a
-   credential.
-5. **One account's material** being used for another account's request.
+## Browser profiles are sensitive
 
-What it does **not** defend against: an attacker who already controls the
-user's process, filesystem, or browser session. At that point the credential is
-already theirs, and no plugin-level measure changes that.
+Each account connection gets a random UUID directory scoped to its fixed site. Unix directories are created as 0700; traversal and symlink profiles are refused. On Windows protect the directory with user-only ACLs. The host stores a UUID/provider marker, not an upstream credential. Possession of a profile reference alone is not a remote bearer token, but local filesystem access to the corresponding profile can expose the account session.
 
-## Credentials at rest
+After sign-in or explicit site-cookie import, cookies and other session data stay browser-managed. The cookie importer never reads the everyday browser or imports Google cookies. Cookie-file imports are not a workaround for quotas, CAPTCHAs, payment or site restrictions; server-side sessions can still be invalid. **They are not guaranteed to be encrypted by this application.** Profile directories, backups and the local computer must be protected. Do not set `MULTIVERSE_BROWSER_DIR` to a shared, synced, version-controlled or web-served directory. The plugin does not open the user's existing everyday Chrome profile.
 
-| Where | What | Protection |
-| --- | --- | --- |
-| `auth.json` (magpie) | the token the user pasted | owned by magpie |
-| vault file | rotated refresh tokens | `0600` in a `0700` dir, keyed by a SHA-256 of the pasted credential, capped at 64 entries |
-| process memory | access tokens, session cookies | process lifetime only |
+Pending/cancelled sign-ins close their managed context and attempt profile cleanup. Process crashes or force-kills may leave browser processes or temporary profiles; close/delete them locally. Successful profiles persist until explicitly removed. The `forget` command removes local data, not server-side sessions. Revoke those on the website separately. Disconnect in the host as well.
 
-The vault deliberately does **not** store the credential it is keyed by — only
-the hash, so reading the file does not reveal which account is which.
-`vault: false` disables it entirely (a restart then needs a re-paste).
+## Confirmation listener
 
-**File permissions are not encryption.** The vault file is `0600` in a
-`0700` directory, which keeps other users on the same machine out — but the
-tokens inside are stored in plaintext. Anyone who can read the file as the
-same user (or as root) can read the tokens. If the machine itself is
-compromised, the vault does not protect the credential; treat the file the
-way you would treat a saved browser session.
+The short-lived listener binds only to IPv4 loopback. It uses a random 256-bit route, exact Host and Origin checks, empty-body POST confirmation, no-store, restrictive CSP, request timeouts and a five-minute expiry. Browser mode contains no credential fields and accepts only empty confirmation. Explicit cookie mode additionally accepts one multipart JSON file (64 KiB, 100 cookies, selected-site domains only); it rejects unrelated/Google/expired/partitioned cookies and never echoes filenames or values. It does not accept raw Cookie headers or OAuth redirect data. Uploaded bytes are bounded and buffers are cleared after parsing, but JavaScript cannot guarantee cryptographic erasure of every in-memory copy. The original local file is not deleted by the plugin. Never expose it via a tunnel or bind it to all interfaces. It is for a local desktop host, not a remote web preview/mobile login service.
 
-## Credentials in transit
+## Website data and prompts
 
-- Every outbound request carries the same-origin guard: a request aimed at any
-  origin other than the configured `apiBase` is refused with a structured
-  error, so the plugin is never an open proxy.
-- HTTPS is required; `http:` is allowed only for loopback, so a local
-  development lane works without weakening the rule.
-- Redirects are handled manually (`redirect: "manual"` on every hop): only
-  same-origin redirects are followed, at most 3, with no HTTPS-to-HTTP
-  downgrade and loop detection. A redirect can never carry a credential
-  header to another host, because a cross-origin hop is refused before it
-  is made.
-- The Supabase refresh is the one call to a different origin. It is made with a
-  plain `fetch`, carries only the anon key and the refresh token, and is not
-  routed through the bridge transport.
+Each new conversation uses a new tab and an explicit New Chat action with an empty-chat check. Valid continuations reuse that scoped tab and send only the new turn; exact explicit-ID retries return the last cached answer without submission. Same-profile operations serialize; no cookie jar or catalogue is shared between account/site profiles. The initial transcript is typed as plain text; later history is verified by hashes and the visible previous response. Closed/changed/uncertain conversations fail rather than being replayed. Managed tabs are bounded and expire; metadata and the last answer are memory-only. Restart does not implement website-thread resumption. Model discovery uses a reusable catalogue tab, not New Chat. The website may store it server-side or share it according to its own policies. Closing a tab does not erase server history. Arena's public page specifically warns about disclosure; do not send confidential content without reviewing the provider's terms.
 
-## Credentials in logs
+There is no direct upstream HTTP transport or fallback in the browser runtime. The website's own JavaScript still uses its backend normally. The reserved `.invalid` SDK base is intercepted in-process; it is not an outbound API destination. The plugin validates model IDs against current UI options, rejects unsupported attachments/tools/parameters and does not auto-retry a clicked Send. Host-initiated retries are outside this process: disable them in the host too. Cancelling closes the request tab; it cannot guarantee that generation/billing already started on a website is cancelled server-side.
 
-Every log line passes through `redact()`: refresh cookies, `arena-auth-prod-v1`
-chunks, `base64-…` sessions, JWTs, bearer headers and API-key-shaped strings
-become `head…redacted`. Line counts and byte counts are preserved for
-diagnostics; the secret is not.
+Selector configuration is trusted local code-adjacent configuration: a wrong selector can click the wrong control. Review mappings manually, test them on non-sensitive text, and do not accept a mapping suggested by an untrusted web page without review. The driver fails on ambiguous controls/responses, old answers, unreadable model lists or unconfirmed completion; it cannot infer all website error messages. In particular, a site error rendered inside a normal assistant bubble needs a reviewed error selector to distinguish it reliably.
 
-A self-test (`magpie plugin action <lane> self-test`) checks the installation
-offline and prints nothing sensitive, so it is safe to paste into a bug report.
-`magpie plugin action <lane> diagnose` prints the *shape* of a failure
-(status codes, content types) but never a body.
+## Diagnostics and tests
 
-## Challenge pages and CAPTCHAs
+No production HAR, tracing, screenshots, network interception, storage export or raw browser error logging. The optional `inspect` command prints bounded control metadata (tag, id, role, class, visibility), not text/field values/cookies. Even metadata may be site-specific: review it before sharing. Never attach profile data, private HTML, conversation screenshots or login callback URLs to an issue.
 
-The plugin never solves a challenge and never automates a browser. When a
-site answers with a challenge page (Cloudflare, a login wall) instead of the
-API, the request **fails closed**: the transport reports "the endpoint
-answered with a web page" and no credential is sent again. A reCAPTCHA token
-for the Arena lane comes only from the user's own browser, pushed through the
-plugin action or the `recaptchaToken` option — the plugin never mints one.
-
-## Doctor and diagnostics
-
-`npx opencode-multiverse-auth doctor` is a safe pre-flight check: versions,
-entry points, vault permissions, DNS/TLS reachability, stream parsers and
-fallback models. It never prints, reads or rotates a credential, and it
-never sends one — `--auth` only probes whether the auth endpoint demands a
-credential. Paths that contain your username are masked unless `--verbose`
-is given.
-
-Structured diagnostics are **opt-in and disabled by default** (pass
-`diagnostics: true` to the plugin). The sink records only provider,
-operation, a random request id, status class, duration, retry count, cache
-hit/miss, breaker state, stream completion and contract name. It can never
-record a prompt, an answer, tool arguments, a credential, an email, a query
-string or a file path — the allowlist drops every other field.
-
-## The local capture server
-
-Browser sign-in (2.4.0) runs through one shared loopback server
-(`src/auth/capture-server.mjs`), used by both the OAuth callback and the
-bookmarklet capture. Its properties, all tested:
-
-| Property | Why |
-| --- | --- |
-| binds `127.0.0.1` only | binding `0.0.0.0` would expose the capture to the LAN |
-| single use | a second request cannot replay a completed sign-in |
-| unchanged on a stray request | a random tab hitting the port does not consume the attempt |
-| refuses a non-loopback `Host` | blocks DNS rebinding, where a remote name points at 127.0.0.1 |
-| `state` checked in constant time | a forged or stale callback cannot be exchanged |
-| single-use random state per attempt | a captured URL cannot be replayed for another sign-in |
-| per-request size limit (64 KiB) | a huge body cannot exhaust the process |
-| response has no script, `x-frame-options: DENY`, `no-store` | nothing to run, nothing to embed, nothing cached |
-| times out and closes the port | a forgotten attempt does not linger |
-| always closed in a `finally` | cancel, timeout and error all release the port |
-| never echoes the credential | the helper/callback pages never contain the captured value, and no log line does either |
-
-The server serves only three routes: the helper page, the capture POST,
-and the OAuth callback GET. It never proxies a request to another origin
-and never forwards a credential header across origins.
-
-## Browser sign-in and its honest limit
-
-Browser sign-in uses your own browser session through that local loopback
-server — no automation, no scraping, no CAPTCHA solving, no reading of the
-browser's cookie store. The plugin never drives your browser; it only
-waits for the credential you choose to hand it, and a challenge page
-always fails closed (the attempt stops, nothing is retried with the
-credential).
-
-The limit is stated in the README and enforced by the code: if the
-session cookie is `httpOnly`, browser JavaScript cannot read it, and the
-plugin does not pretend otherwise. The strategy chain is OAuth/PKCE first
-(if the provider publishes an authorize/token flow), then a
-browser-readable token endpoint (Infinall's `POST /auth/refresh`, read
-from a page on the provider's own origin by a bookmarklet), and finally a
-precise instruction back to manual paste. Arena has neither an OAuth flow
-nor a mint endpoint, so its browser path is disabled and the plugin routes
-you to paste or email login.
-
-A browser-captured credential is stored in the vault's `captured`
-namespace (schema v2 — existing v1 stores migrate on next write, no
-re-authentication), keyed by provider, and is a short-lived access token,
-not the httpOnly refresh cookie: it cannot be rotated the way a pasted
-cookie can, and the docs say so.
+Real-browser tests run against synthetic fixtures with outbound requests blocked. They do not log in to Google or bypass website defenses. Independent legacy core utilities are retained for compatibility/testing but are not provider transports. No active provider uses the old token vault or HTTP retry utilities.
 
 ## Reporting
 
-Open an issue at
-**github.com/ali-shortcuts/opencode-multiverse-auth/issues** with the output of
-the self-test and a redacted log. Do not paste a credential, a cookie, or a
-session value into an issue — if you think one is required to explain a bug, it
-is not, and the maintainers will ask for the shape instead.
-
-**A lane stopped working after a site change?** Use the *protocol break*
-template: include the doctor output, the name of the failing contract (the
-test suite names it), and the redacted error. Never include a raw upstream
-response — describe the shape that changed instead (for example: "the
-model-catalogue reply now wraps the list in `data.models`").
-
-**A security problem?** Do not file it publicly. Use GitHub's private
-vulnerability reporting on the repository (Security → Report a
-vulnerability). If that is unavailable, open an issue titled
-`security: <short description>` with no details and no credential, and a
-maintainer will contact you for the details privately.
+Report security issues privately through the repository's security reporting channel if enabled. Otherwise contact the maintainer without publishing credentials or exploit data. Include a redacted description and version, not a token, profile, trace or account export.

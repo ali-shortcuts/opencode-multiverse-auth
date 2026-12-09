@@ -1,12 +1,9 @@
-# Duck.ai Protocol
+# Duck.ai — browser-only connection
 
-Status: **browser-only**.
+The v5 HTTP/protocol adapter has been removed. No direct endpoint, key, cookie-paste or token-refresh integration is supported.
 
-Duck.ai's official page confirms that the service can be used without an account. The official DuckDuckGo privacy and terms page also states that interfering with safeguards, circumventing rate limits, or automated querying is prohibited.
+Public-page review: 2026-12-09. **Live chat / Google login: not verified.** A source-reviewed G4F selector map is available; the other sites require local DOM mapping.
 
-Accordingly, this plugin exposes `DuckAIPlugin` as an anonymous browser-handoff provider with model hints, but it does not call private Duck.ai endpoints, execute VQD challenge code, fingerprint a browser, use Playwright to extract tokens, or bypass rate limits. A chat request returns `BROWSER_ONLY` and instructs the host to use the browser action instead.
+Use the website's Google button manually where offered, or guest access where permitted. Never bypass site restrictions.
 
-Sources:
-
-- https://duck.ai/
-- https://duckduckgo.com/duckai/privacy-terms
+The detailed per-site evidence, unknowns, UI selectors, implementation steps and acceptance checklist are in [docs/BROWSER-MAPPING.fa.md](docs/BROWSER-MAPPING.fa.md). Read [README.md](README.md) for installation and migration.

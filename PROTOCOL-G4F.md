@@ -1,11 +1,9 @@
-# G4F Provider Protocol
+# G4F Chat — browser-only connection
 
-Verified against the public G4F API documentation.
+The v5 HTTP/protocol adapter has been removed. No direct endpoint, key, cookie-paste or token-refresh integration is supported.
 
-- Public Groq lane: `https://g4f.space/api/groq`
-- Public Pollinations lane: `https://g4f.space/api/pollinations`
-- Hosted key lane: `https://g4f.space/v1`
+Public-page review: 2026-12-09. **Live chat / Google login: not verified.** A source-reviewed G4F selector map is available; the other sites require local DOM mapping.
 
-Each base URL supports `GET /models` and `POST /chat/completions` with an OpenAI-compatible schema. Public lanes must not receive an Authorization header. The hosted `/v1` lane uses `Authorization: Bearer <key>`.
+Use the website's Google button manually where offered, or guest access where permitted. Never bypass site restrictions.
 
-The plugin does not retry chat HTTP statuses. `429` and `5xx` are passed through so Magpie can apply its normal provider policy.
+The detailed per-site evidence, unknowns, UI selectors, implementation steps and acceptance checklist are in [docs/BROWSER-MAPPING.fa.md](docs/BROWSER-MAPPING.fa.md). Read [README.md](README.md) for installation and migration.

@@ -1,7 +1,7 @@
 {
   "name": "opencode-multiverse-auth",
-  "version": "5.0.0",
-  "description": "OpenCode/Magpie multi-provider plugin with Infinall, Arena, G4F, OpenRouter, AskAI API, Gemma via OpenRouter, browser-only handoffs, secure catalogue cache, session vault and TypeScript registry surfaces.",
+  "version": "6.0.0",
+  "description": "Browser-only Magpie/OpenCode plugin for Duck.ai, G4F Chat, AskAI.free, T3 Chat, Gemma AI, Infinall and Arena. Local browser profiles; no upstream API adapters.",
   "type": "module",
   "main": "./opencode.mjs",
   "types": "./dist/plugin.d.ts",
@@ -27,11 +27,12 @@
     "PROTOCOL-INFINALL.md",
     "PROTOCOL-ARENA.md",
     "PROTOCOL-G4F.md",
-    "PROTOCOL-OPENROUTER.md",
     "PROTOCOL-ASKAI.md",
     "PROTOCOL-DUCKAI.md",
     "PROTOCOL-GEMMA.md",
-    "PROTOCOL-T3.md"
+    "PROTOCOL-T3.md",
+    "docs",
+    "AGENTS.md"
   ],
   "keywords": [
     "opencode",
@@ -41,7 +42,6 @@
     "infinall",
     "arena",
     "g4f",
-    "openrouter",
     "duckai",
     "lmarena",
     "web-bridge",
@@ -50,10 +50,8 @@
     "askai",
     "t3-chat",
     "gemmaai",
-    "anonymous-lanes",
     "circuit-breaker",
-    "session-vault",
-    "openai-compatible-gateway"
+    "session-vault"
   ],
   "license": "MIT",
   "engines": {
@@ -65,22 +63,21 @@
     "postpack": "node scripts/build-version.mjs --clean",
     "build": "tsc -p tsconfig.json",
     "test": "npm run build && npx --yes bun test",
-    "test:legacy": "npx --yes bun test",
     "benchmark": "npm run build && node benchmarks/core.mjs",
-    "check": "bun test && bun --check index.mjs",
+    "check": "npm run typecheck && npm test",
     "doctor": "node bin/opencode-multiverse-auth.mjs doctor",
-    "doctor:legacy": "node bin/opencode-multiverse-auth.mjs doctor",
     "typecheck": "tsc --noEmit",
-    "prepublishOnly": "npm run build"
+    "prepublishOnly": "npm run build",
+    "test:browser": "node --test test/browser/*.node.mjs"
   },
   "magpie": {
-    "name": "Infinall + Arena (web bridge)",
+    "name": "Multiverse · Browser only",
     "icon": "https://app.infinall.ai/favicon.ico",
     "summary": {
-      "en": "Use your own Infinall and arena.ai accounts in Magpie: email or cookie sign-in, web-chat protocol translated to OpenAI-compatible models.",
-      "fa": "استفاده از حساب‌های خودتان در Infinall و arena.ai داخل Magpie: ورود با ایمیل یا کوکی، ترجمه پروتکل وب‌چت به مدل‌های سازگار با OpenAI."
+      "en": "Seven browser-only website connections. Browser/guest or own-site cookie import into isolated profiles, live UI model discovery and bounded conversation-ID tab reuse. Selector setup required.",
+      "fa": "هفت سایت فقط از طریق مرورگر: حالت مهمان/ورود یا واردکردن کوکی خود سایت به پروفایل جدا، کشف مدل UI و شناسه ثابت گفتگو با سقف تب. نیازمند نقشه رابط."
     },
-    "maxConcurrency": 4
+    "maxConcurrency": 1
   },
   "bin": {
     "opencode-multiverse-auth": "./bin/opencode-multiverse-auth.mjs",
@@ -89,5 +86,8 @@
   "devDependencies": {
     "@types/node": "^24.19.4",
     "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "playwright-core": "^1.65.2"
   }
 }

@@ -1,0 +1,104 @@
+# Test evidence — 2026-12-09
+
+## Scope
+
+This test evidence was recorded in the repository checkout on the session's working branch. The major-version number is **6.0.0, unreleased**. The owner subsequently authorized finalizing/merging an installable test baseline, with live Magpie acceptance to follow. Merge is therefore no longer conditional on live acceptance for this test baseline. Source pushes, merge and an installable tarball do not establish live-site readiness or constitute npm publication; the incomplete site mappings below remain blockers to claiming seven working integrations.
+
+The unit suite intentionally changed with the architecture: tests for the deleted official/API-key adapters, direct web-protocol replay, email/password auth and manual cookie capture were retired with those implementations. They were not run unchanged and declared passing. Independent core utility tests were retained; new browser-specific regression coverage was added. See CHANGELOG.md and the repository diff for the migration.
+
+## Results actually obtained
+
+| Check | Result | What it establishes |
+|---|---|---|
+| `npm run typecheck` | passed | TypeScript surfaces build/typecheck |
+| `npm test` | **329 passed, 0 failed**, 29 test files | Unit, policy, host registration, confirmation security, profile path/config checks, retained core tests and unconditional CI security-audit regression |
+| `npm run test:browser` with installed test Chromium | **24 passed, 0 failed** | Real browser against synthetic UI fixtures; see below |
+| `npm run benchmark` | passed, 2,000 fixture models, one concurrent refresh | Registry utility sanity, not website speed |
+| `node examples/smoke.mjs` | passed | Exactly seven providers, two `oauth` methods each, zero invented startup models; no browser launch |
+| `npm pack`, separate temporary installation, `scripts/package-smoke.mjs <consumer-dir>` | passed | All five declared import entry points, declarations, seven providers and offline doctor load from the installed tarball, not just the checkout |
+| `npm audit --audit-level=moderate` | 0 vulnerabilities reported, including dev dependencies | Registry audit result at execution time, not a complete security guarantee |
+| `git diff --check` | passed | No whitespace errors |
+| `doctor --json` | expected **exit 1** | Honest incomplete configuration: source-reviewed G4F mapping, six unmapped sites, all liveChatVerified=false |
+
+The browser binary was obtained through an npm-distributed test Chromium package because this sandbox has no preinstalled graphical Chrome and its outbound network is restricted. Missing NSS/NSPR libraries were extracted from that same package into a temporary directory. The test run used `MULTIVERSE_TEST_CHROMIUM=/tmp/chromium` and a temporary `LD_LIBRARY_PATH`. No browser binary, extracted library, profile, dependency on the serverless Chromium package, HAR or trace was added to the release/lockfile. The production dependency remains `playwright-core` only. This headless test setup is **not** a production Google-login implementation.
+
+On a normal development machine / CI:
+
+```sh
+npm ci
+npm run typecheck
+npm test
+npx playwright-core install --with-deps chromium
+npm run test:browser
+```
+
+`MULTIVERSE_TEST_CHROMIUM` can point tests at a suitable already installed executable. Production uses a **visible** local desktop browser and does not accept a headless/solver/stealth option.
+
+## CI dependency-security check
+
+The initial PR run's native `actions/dependency-review-action` failed because GitHub Dependency Graph was not enabled/supported for this repository, not because it reported a vulnerable dependency. The workflow now always installs the exact lockfile with scripts disabled and runs `npm audit --audit-level=moderate` against all npm dependencies. Audit/install failures are not ignored. A regression test checks that the audit is unconditional. The native dependency-diff action remains an additional, opt-in check when an administrator enables Dependency Graph and sets the repository variable `ENABLE_GITHUB_DEPENDENCY_REVIEW=true`. Lockfile auditing is not equivalent to dependency-diff review; it does not provide the latter's license/change policy checks. No repository settings were changed.
+
+## What the 24 real-browser tests cover
+
+1. Native DOM model discovery, enabled-only options, stable IDs, exact model selection.
+2. Explicitly labelled current-model placeholder when no catalogue map exists.
+3. Exactly one Send and no partial success before the mapped generation indicator completes.
+4. Timeout on uncertain completion without replay.
+5. Visible mapped site errors do not become assistant success.
+6. Multiple response columns are rejected rather than combined.
+7. Missing/duplicate composer is rejected before submission.
+8. An existing answer must be cleared by New Chat before sending.
+9. A broken New Chat control cannot silently reuse a previous thread.
+10. Abort ends waiting without another submission.
+11. Same-profile operations serialize with bounded retained conversation tabs; independent requests do not implicitly inherit another transcript.
+12. Unknown models and unsupported features/parameters fail before Send.
+13. Browser authorization discovers the UI model list and resolves only after explicit local confirmation, producing a UUID/provider marker rather than a website cookie/token.
+14. Custom picker discovery filters hidden/locked options and uses stable IDs even when labels are identical.
+15. Duplicate model IDs fail discovery rather than aliasing two choices.
+16. Queued cancellation returns without dispatching after the preceding turn.
+17. Browser-managed synthetic session persistence across browser restart, isolated across account and site profile directories.
+18. Exact follow-ups reuse the same tab/ID, send only the new turn, cache explicit-ID retries and refresh models without another chat/tab.
+19. Safe transcript-prefix inference associates a no-header follow-up without opening another tab.
+20. Tab capacity evicts the oldest conversation and refuses silent reopening of its ID; explicit close releases the tab.
+21. Manual history changes block continuation before another Send.
+22. Explicit local cookie-file connection imports scoped synthetic cookies (including a __Host cookie) into the browser, discovers models and stores no cookie in host credentials.
+23. An invalid model does not evict an existing valid conversation at capacity.
+24. The actual host bridge carries a stable ID across two turns, caches a retry and exposes history-free close/list actions; closed threads return a conflict rather than replay.
+
+New unit coverage additionally checks cookie size/expiry/domain/prefix/partition validation, same-origin file import and no import endpoint in browser mode; conversation ID/agent/account scoping, idempotency, LRU/idle cleanup, branch conflicts, bounded hashes and no-ID closed/uncertain-turn guards. Cookie-file import is a user-authorized local auth path, not a reintroduction of the retired HTTP Cookie-header adapter.
+
+
+All website responses in these tests come from **synthetic fixtures** fulfilled inside the test harness. External requests are blocked. No Google account is used, no real chat is submitted, no free/paid quota is consumed, and no actual model identity/price/limit is verified. Test routing is not present in the production browser runtime.
+
+## Public-site inspection and actual sandbox navigation attempts
+
+The public-page retrieval tool successfully returned readable page text for all seven sites. AskAI's five returned chunks and T3's public login page were also read. G4F UI source was reviewed through the GitHub repository. That is evidence about public content/source, not an interactive session in the plugin's local browser.
+
+A separate real Chromium navigation attempt was then made to each fixed public origin from this sandbox, without login, message submission, proxy bypass or ignoring TLS errors:
+
+| Site | Direct sandbox Chromium navigation |
+|---|---|
+| Duck.ai | failed: `net::ERR_CONNECTION_CLOSED` |
+| G4F Chat | failed: `net::ERR_CONNECTION_CLOSED` |
+| AskAI.free | failed: `net::ERR_CONNECTION_CLOSED` |
+| T3 Chat | failed: `net::ERR_CONNECTION_CLOSED` |
+| Gemma AI | failed: `net::ERR_CONNECTION_CLOSED` |
+| Infinall | failed: `net::ERR_CONNECTION_CLOSED` |
+| Arena | failed: `net::ERR_CONNECTION_CLOSED` |
+
+The sandbox has restricted outbound connectivity. These failures do **not** establish that the public websites are down or that the adapters work. They prevent live-browser verification here. No network restrictions or site defenses were bypassed.
+
+## Not established / owner-operated work still required
+
+- Live Google login or imported-cookie validity for any real site, including the provider accepting the managed desktop browser.
+- Google availability on Duck.ai, G4F, Gemma or Arena. It must not be invented or forced where absent.
+- A fully verified selector map for any live site. G4F is source-reviewed only; the other six intentionally stop with `BROWSER_MAPPING_REQUIRED`.
+- Successful anonymous chat or complete current model lists on a real provider.
+- Magpie's exact installed-version two-method UI behavior, actual credential switching/reload events, host session-ID propagation and removal of stale saved registrations in the user's installation.
+- Website-thread resumption across runtime restarts (not implemented). IDs, hashes and cached replies are memory-only.
+- Mobile-only or remote/headless host support (not implemented).
+- Full-page/subscription/account-settings mapping behind login, or native tools/images/audio.
+- Website quota errors rendered as normal assistant text without a dedicated error selector. The driver cannot reliably identify them from content alone.
+- All providers/models within G4F's provider selector or virtualized/lazy-loaded pickers. The generic driver reads the mapped picker for its current UI provider only.
+
+Use the per-site evidence, selector contract and **Done checklist** in [BROWSER-MAPPING.fa.md](BROWSER-MAPPING.fa.md) before marking a site live-verified. Tests passing is not permission to change that status automatically.
