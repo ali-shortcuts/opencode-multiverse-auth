@@ -918,7 +918,9 @@ test("new live-flow runner proves runtime same-tab continuation and cached retry
       document.querySelector('[aria-label="Send message"]').onclick=()=>{
         window.recordTest(document.querySelector('textarea').value);
         document.querySelector('[aria-label="Stop"]').hidden=false;
-        setTimeout(()=>{const a=document.createElement('div');a.className='chat-markdown';a.textContent='READY';document.querySelector('main').append(a);document.querySelector('[aria-label="Stop"]').hidden=true},300)
+        setTimeout(()=>{
+          const reasoning=document.createElement('div');reasoning.className='chat-markdown border-l text-muted-foreground';reasoning.textContent='Fixture reasoning, not the answer';document.querySelector('main').append(reasoning);
+          const a=document.createElement('div');a.className='chat-markdown bg-transparent text-foreground';a.textContent='DONE';document.querySelector('main').append(a);document.querySelector('[aria-label="Stop"]').hidden=true},300)
       };
     </script>` }) : route.abort())
   try {

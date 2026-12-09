@@ -14,7 +14,7 @@ import { publicControlMetadata } from "./review-public-ui.mjs"
 export const GEMMA_CANDIDATE = Object.freeze({
   composer: "textarea", send: 'button[aria-label="Send message"]',
   newChat: 'button[aria-label="Start a new chat from the sidebar"]',
-  assistant: ".chat-markdown", busy: 'button[aria-label^="Stop"]',
+  assistant: ".chat-markdown.bg-transparent.text-foreground", busy: 'button[aria-label^="Stop"]',
   modelTrigger: 'button[aria-haspopup="menu"]',
   modelOptions: '[role="menuitem"]:not(:has-text("Upgrade"))', modelIdAttribute: "text"
 })

@@ -1,4 +1,4 @@
-// A NEW, explicitly gated READY scenario, not replay of earlier uncertain OK
+// A NEW, explicitly gated DONE scenario, not replay of earlier uncertain OK/READY
 // turns. One first turn per site; follow-up only on a confirmed runtime reply.
 // No model switches, accounts, imported sessions, retries or HTTP replay.
 import { chromium } from "playwright-core"
@@ -12,10 +12,11 @@ import { uniqueVisible, hasActiveGeneration } from "../src/browser/ui.mjs"
 import { GEMMA_CANDIDATE } from "./review-gemma-bridge.mjs"
 import { DUCKAI_UI } from "./review-duckai-ui.mjs"
 
-export const LIVE_FLOW_PROMPT = "For this browser test, reply with exactly the word READY."
+export const LIVE_FLOW_EXPECTED = "DONE"
+export const LIVE_FLOW_PROMPT = "For this final-answer selection test, reply with exactly the word DONE."
 export const LIVE_FLOW_FOLLOW_UP = "What word did you just reply with? Reply with that word only."
 export const LIVE_FLOW_SITES = Object.freeze(["gemma", "g4f", "duckai"])
-export function messageStructure(nodes) {
+export function messageStructure(nodes, expected = "DONE") {
   const describe = (node) => {
     const attributes = {}
     for (const key of ["data-testid", "data-message-author-role", "data-role", "role"]) {
@@ -28,12 +29,12 @@ export function messageStructure(nodes) {
     const ancestors = []
     for (let p = node.parentElement; p && ancestors.length < 3; p = p.parentElement) ancestors.push(describe(p))
     return { ...describe(node), visible: !!node.getClientRects().length, characters: (node.innerText || "").length,
-      exactExpected: (node.innerText || "").trim().replace(/[.!]/g, "") === "READY", ancestors }
+      exactExpected: (node.innerText || "").trim().replace(/[.!]/g, "") === expected, ancestors }
   }).filter((row) => row.visible)
 }
 const CANDIDATES = 'main [data-testid], main [data-message-author-role], main [data-role], .chat-markdown, .message .content_inner, main article, main p'
 async function snapshot(page, report) {
-  report.messageStructure = (await page.locator(CANDIDATES).evaluateAll(messageStructure)).filter((row) => row.exactExpected || row.characters && (/message|assistant|response|error/i.test(JSON.stringify(row.attributes)) || row.classes.includes("chat-markdown"))).slice(0, 12)
+  report.messageStructure = (await page.locator(CANDIDATES).evaluateAll(messageStructure, LIVE_FLOW_EXPECTED)).filter((row) => row.exactExpected || row.characters && (/message|assistant|response|error/i.test(JSON.stringify(row.attributes)) || row.classes.includes("chat-markdown"))).slice(0, 12)
   report.alertCount = await page.locator('[role="alert"]').filter({ visible: true }).count()
 }
 async function openPublic(context, site) {
@@ -55,7 +56,7 @@ export async function runLiveFlow(context, id, { preparationOnly = false } = {})
       // No assistant selector has been verified. Observe structural evidence,
       // never claim this direct DOM probe is a successful runtime integration.
       report.stage = "single-new-scenario"
-      const baseline = await page.locator(CANDIDATES).evaluateAll(messageStructure)
+      const baseline = await page.locator(CANDIDATES).evaluateAll(messageStructure, LIVE_FLOW_EXPECTED)
       if (baseline.some((row) => row.exactExpected) || await page.locator('[data-testid="user-message"]').count() || await hasActiveGeneration(page, DUCKAI_UI.busy)) throw new Error("BROWSER_FLOW_NOT_EMPTY_IDLE")
       const input = await uniqueVisible(page, DUCKAI_UI.composer)
       if (!await input.isEditable() || await input.inputValue()) throw new Error("BROWSER_FLOW_NOT_EMPTY_IDLE")
@@ -137,7 +138,7 @@ export async function runLiveFlow(context, id, { preparationOnly = false } = {})
       return report
     }
     report.firstCompleted = true
-    report.firstExactExpected = first.text.trim().replace(/[.!]/g, "") === "READY"
+    report.firstExactExpected = first.text.trim().replace(/[.!]/g, "") === LIVE_FLOW_EXPECTED
     if (!report.firstExactExpected) throw new Error("BROWSER_UNEXPECTED_RESEARCH_REPLY")
     const firstTab = runtime.pool(profile).entries.get(first.conversationId).page
     messages.push({ role: "assistant", content: first.text }, { role: "user", content: LIVE_FLOW_FOLLOW_UP })
@@ -145,7 +146,7 @@ export async function runLiveFlow(context, id, { preparationOnly = false } = {})
     const request = { model: selected[0].id, conversation_id: first.conversationId, messages }
     const second = await runtime.chatTurn(profile, request)
     report.secondCompleted = true
-    report.followUpExactExpected = second.text.trim().replace(/[.!]/g, "") === "READY"
+    report.followUpExactExpected = second.text.trim().replace(/[.!]/g, "") === LIVE_FLOW_EXPECTED
     report.sameConversationId = first.conversationId === second.conversationId
     report.sameTab = firstTab === runtime.pool(profile).entries.get(first.conversationId).page
     const cached = await runtime.chatTurn(profile, request)
@@ -164,7 +165,7 @@ export async function reviewLiveFlow() {
   const preparationOnly = process.env.MULTIVERSE_NEW_LIVE_FLOW === "prepare"
   if (process.env.CI !== "true" || !["yes", "prepare", "gemma"].includes(process.env.MULTIVERSE_NEW_LIVE_FLOW)) throw new Error("LIVE_FLOW_OPT_IN_REQUIRED")
   const browser = await chromium.launch({ headless: false, chromiumSandbox: false })
-  const report = { timestamp: new Date().toISOString(), scenario: "new-READY-not-replay-of-OK", sites: [] }
+  const report = { timestamp: new Date().toISOString(), scenario: "new-DONE-final-answer-selection-not-replay", sites: [] }
   try {
     for (const id of process.env.MULTIVERSE_NEW_LIVE_FLOW === "gemma" ? ["gemma"] : preparationOnly ? ["gemma", "g4f"] : LIVE_FLOW_SITES) {
       const context = await browser.newContext({ acceptDownloads: false })
