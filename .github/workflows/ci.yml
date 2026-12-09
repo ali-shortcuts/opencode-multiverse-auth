@@ -231,7 +231,7 @@ jobs:
 
   duckai-diagnostic:
     name: opted-in Duck.ai model choice and passive browser diagnosis
-    if: github.repository == 'ali-shortcuts/opencode-multiverse-auth' && github.event_name == 'push' && contains(github.event.head_commit.message, '[duckai-diagnostic]')
+    if: github.repository == 'ali-shortcuts/opencode-multiverse-auth' && github.event_name == 'push' && (contains(github.event.head_commit.message, '[duckai-diagnostic]') || contains(github.event.head_commit.message, '[duckai-diagnostic-prepare]'))
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
@@ -244,8 +244,8 @@ jobs:
       - name: One independent reviewed-model UI test, no retry or HTTP replay
         env:
           CI: 'true'
-          MULTIVERSE_DUCK_DIAGNOSTIC: 'yes'
-        run: xvfb-run --auto-servernum node scripts/review-duckai-diagnostic.mjs
+          MULTIVERSE_DUCK_DIAGNOSTIC: ${{ contains(github.event.head_commit.message, '[duckai-diagnostic-prepare]') && 'prepare' || 'yes' }}
+        run: timeout --signal=TERM --kill-after=5s 240s xvfb-run --auto-servernum node scripts/review-duckai-diagnostic.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

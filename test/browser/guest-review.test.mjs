@@ -128,3 +128,14 @@ test("focused Duck diagnostic has its own opt-in, one explicit choice and no tra
   expect(source).not.toContain("proxy:")
   expect(source).toContain('"browser-access-status-stop-no-retry"')
 })
+
+test("a stalled browser diagnostic observation has a bounded deadline", async () => {
+  const { observationDeadline } = await import("../../scripts/review-duckai-diagnostic.mjs")
+  let cancelled = false
+  await expect(observationDeadline(new Promise(() => {}), 20, () => { cancelled = true })).rejects.toThrow("BROWSER_DIAGNOSTIC_DEADLINE")
+  expect(cancelled).toBe(true)
+  expect(await observationDeadline(Promise.resolve("done"), 1000)).toBe("done")
+  const source = readFileSync(new URL("../../scripts/review-duckai-diagnostic.mjs", import.meta.url), "utf8")
+  expect(source.indexOf('stage("dispatch-marked-before-click")')).toBeLessThan(source.indexOf('await clickUIControl(send)'))
+  expect(source).toContain('renameSync(`${path}.tmp`, path)')
+})

@@ -1098,3 +1098,18 @@ test("Duck visible-notice diagnosis exposes only bounded flags and stops before 
     assert.equal(submissions.length, 0)
   } finally { await context.close() }
 })
+
+test("Duck diagnostic prepare mode records selection but never fills or submits", async () => {
+  const { inspectDuckDiagnostic } = await import("../../scripts/review-duckai-diagnostic.mjs")
+  const { context, page, submissions } = await duckDiagnosticFixture()
+  const phases = []
+  try {
+    const report = await inspectDuckDiagnostic(page, undefined, undefined, { preparationOnly: true, onProgress: (stage) => phases.push(stage) })
+    assert.equal(report.stage, "selected-model-preparation-no-dispatch")
+    assert.equal(report.selectionConfirmed, true)
+    assert.equal(report.dispatchCount, 0)
+    assert.equal(await page.locator("textarea").inputValue(), "")
+    assert.equal(submissions.length, 0)
+    assert.equal(phases.includes("dispatch-marked-before-click"), false)
+  } finally { await context.close() }
+})
