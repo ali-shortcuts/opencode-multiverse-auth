@@ -1,0 +1,25 @@
+import { test, expect } from "bun:test"
+import { readFileSync } from "node:fs"
+import { reviewGuestDOM, GUEST_CONTROLS, inspectOneGuestTurn } from "../../scripts/review-guest-dom.mjs"
+
+test("guest DOM research requires explicit opt-in and cannot run on unreviewed sites", async () => {
+  const previous = process.env.MULTIVERSE_GUEST_DOM_REVIEW
+  delete process.env.MULTIVERSE_GUEST_DOM_REVIEW
+  try { await expect(reviewGuestDOM()).rejects.toThrow("GUEST_DOM_REVIEW_OPT_IN_REQUIRED") }
+  finally {
+    if (previous === undefined) delete process.env.MULTIVERSE_GUEST_DOM_REVIEW
+    else process.env.MULTIVERSE_GUEST_DOM_REVIEW = previous
+  }
+  expect(Object.keys(GUEST_CONTROLS).sort()).toEqual(["duckai", "gemma"])
+  await expect(inspectOneGuestTurn({}, "infinall")).rejects.toThrow("GUEST_SITE_NOT_REVIEWED")
+  await expect(inspectOneGuestTurn({ url: () => "https://evil.test/" }, "duckai")).rejects.toThrow("GUEST_ORIGIN_NOT_REVIEWED")
+})
+test("guest DOM probe has exactly one conservative dispatch attempt and no account or transport escape hatch", () => {
+  const source = readFileSync(new URL("../../scripts/review-guest-dom.mjs", import.meta.url), "utf8")
+  expect(source.match(/await send\.click\(/g)).toHaveLength(1)
+  expect(source.indexOf("result.dispatchAttempted = true")).toBeLessThan(source.indexOf("await send.click("))
+  expect(source).not.toMatch(/\.(?:cookies|addCookies|storageState|launchPersistentContext|screenshot)\s*\(/)
+  expect(source).not.toContain("ignoreHTTPSErrors")
+  expect(source).not.toContain("fetch(")
+  expect(source).toContain("liveChatVerified: false")
+})

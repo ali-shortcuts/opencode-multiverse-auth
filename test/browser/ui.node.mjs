@@ -4,6 +4,7 @@
 import { before, after, test } from "node:test"
 import assert from "node:assert/strict"
 import { chromium } from "playwright-core"
+import { inspectOneGuestTurn, summarizeGuestDOM, CANDIDATE_SELECTOR } from "../../scripts/review-guest-dom.mjs"
 import { publicControlMetadata } from "../../scripts/review-public-ui.mjs"
 import { controlMetadata, ACTION_LABELS, CONTROL_SELECTOR, captureControls } from "../../bin/inspect-controls.mjs"
 import { BrowserRuntime } from "../../src/browser/runtime.mjs"
@@ -561,5 +562,59 @@ test("G4F readiness uses visible observed sidebar New Conversation, not a hidden
     await assertReady(page, site, observed)
     await freshChat(page, site, observed)
     assert.equal(await page.locator(observed.newChat).count(), 1)
+  } finally { await context.close() }
+})
+
+test("guest DOM probe dispatches once and exports response structure, not response text", async () => {
+  const { context, page, submissions } = await fixture()
+  try {
+    await page.locator("body").evaluate(() => {
+      document.getElementById("prompt").name = "user-prompt"
+      const send = document.getElementById("send")
+      send.type = "submit"
+      send.setAttribute("aria-label", "Ask")
+      const main = document.createElement("main")
+      document.body.append(main)
+      send.onclick = () => {
+        window.recordSubmit({ prompt: document.getElementById("prompt").value })
+        main.innerHTML = '<article data-message-author-role="assistant"><p>OK</p></article>'
+      }
+    })
+    const result = await inspectOneGuestTurn(page, "duckai")
+    assert.equal(result.dispatchAttempted, true)
+    assert.equal(result.exactReplyObserved, true)
+    assert.equal(result.liveChatVerified, false)
+    assert.equal(submissions.length, 1)
+    assert.ok(result.candidates.some((row) => row.attributes["data-message-author-role"] === "assistant"))
+    assert.ok(!JSON.stringify(result).includes('"OK"'))
+    assert.ok(!JSON.stringify(result).includes("Reply with"))
+  } finally { await context.close() }
+})
+
+test("guest DOM research never dispatches through a disabled send control", async () => {
+  const { context, page, submissions } = await fixture()
+  try {
+    await page.locator("body").evaluate(() => {
+      document.getElementById("prompt").name = "user-prompt"
+      const send = document.getElementById("send")
+      send.type = "submit"
+      send.setAttribute("aria-label", "Ask")
+      send.disabled = true
+    })
+    const result = await inspectOneGuestTurn(page, "duckai")
+    assert.equal(result.dispatchAttempted, false)
+    assert.equal(result.status, "send-disabled-no-dispatch")
+    assert.equal(submissions.length, 0)
+  } finally { await context.close() }
+})
+
+test("guest response metadata excludes arbitrary text, input values and long identifiers", async () => {
+  const { context, page } = await fixture()
+  try {
+    await page.locator("body").evaluate((body) => body.insertAdjacentHTML("beforeend", '<main><article data-message-author-role="assistant" data-testid="0123456789abcdef0123456789abcdef"><p>private-response-not-exported</p></article></main>'))
+    const result = await page.locator(CANDIDATE_SELECTOR).evaluateAll(summarizeGuestDOM)
+    assert.ok(result.length > 0)
+    assert.ok(!JSON.stringify(result).includes("private-response-not-exported"))
+    assert.ok(!JSON.stringify(result).includes("0123456789abcdef"))
   } finally { await context.close() }
 })

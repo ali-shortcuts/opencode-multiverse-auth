@@ -103,3 +103,28 @@ jobs:
           path: test-results/public-ui/report.json
           if-no-files-found: error
           retention-days: 3
+
+  guest-dom-review:
+    name: opted-in guest DOM research (NOT full acceptance)
+    if: github.repository == 'ali-shortcuts/opencode-multiverse-auth' && github.event_name == 'push' && contains(github.event.head_commit.message, '[guest-dom-review]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npx playwright-core install --with-deps chromium
+      - name: One non-sensitive guest message per reviewed site, no retries
+        env:
+          CI: 'true'
+          MULTIVERSE_GUEST_DOM_REVIEW: 'yes'
+        run: xvfb-run --auto-servernum node scripts/review-guest-dom.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: guest-dom-${{ github.sha }}
+          path: test-results/guest-dom/report.json
+          if-no-files-found: error
+          retention-days: 3
