@@ -30,7 +30,9 @@
     "PROTOCOL-G4F.md",
     "PROTOCOL-OPENROUTER.md",
     "PROTOCOL-ASKAI.md",
-    "PROTOCOL-DUCKAI.md"
+    "PROTOCOL-DUCKAI.md",
+    "PROTOCOL-GEMMA.md",
+    "PROTOCOL-T3.md"
   ],
   "keywords": [
     "opencode",

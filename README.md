@@ -132,8 +132,24 @@ opens a fixed URL and sends no prompts, project data or credentials. It
 does not require an Infinall or Arena sign-in. Duck.ai's free web chat is
 account-free, but its [terms](https://duckduckgo.com/duckai/privacy-terms)
 disallow automated querying. The plugin exposes a browser-only Duck.ai provider
-entry with model hints for discovery, but chat requests fail closed with
+entry without model hints, and chat requests fail closed with
 `BROWSER_ONLY`; no Duck.ai request or anti-bot challenge is sent by the plugin.
+
+### Provider lanes
+
+Only programmable lanes appear in the executable model picker. Browser handoffs
+remain available as actions and never advertise models:
+
+| Provider | Mode | Sign-up / key | Executable in Magpie | Model source |
+| --- | --- | --- | --- | --- |
+| G4F public lanes | Official-compatible API | No sign-up | Yes | Live `/models`, then safe fallback |
+| G4F Members | Official-compatible API | API key | Yes | Live `/models`, then safe fallback |
+| OpenRouter | Official API | API key | Yes | OpenRouter metadata |
+| Gemma via OpenRouter | Upstream alias | OpenRouter key | Yes | Filtered OpenRouter Gemma models |
+| AskAI API | Official API | Pro/Max API key | Yes | Official `/models` |
+| AskAI web | Browser handoff | No sign-up | No | None |
+| Duck.ai | Browser handoff | No sign-up | No | None |
+| T3 Chat | Browser handoff | Browser account as required | No | None |
 
 ### Web bridge sign-in
 

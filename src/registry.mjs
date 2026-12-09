@@ -60,7 +60,9 @@ export function defineProvider(adapter) {
     const cfg = {
       id: opts.providerId || adapter.id,
       label: adapter.label,
-      apiBase: normaliseBaseURL(opts.apiBase, adapter.label),
+      apiBase: adapter.requiresApiBase && !opts.apiBase && !adapter.defaults.apiBase
+        ? ""
+        : normaliseBaseURL(opts.apiBase, adapter.label),
       modelsPath: opts.modelsPath,
       usagePath: opts.usagePath,
       checkinPath: opts.checkinPath,
@@ -77,6 +79,8 @@ export function defineProvider(adapter) {
       modelsTtlMs: positiveInt(opts.modelsTtlMs, 600_000, 86_400_000),
       usageTtlMs: positiveInt(opts.usageTtlMs, 45_000, 600_000)
     }
+
+    const executable = adapter.executable !== false
 
     const runtime = {
       apiBase: cfg.apiBase,
@@ -537,8 +541,8 @@ export function defineProvider(adapter) {
         config.provider[cfg.id] ??= {
           name: cfg.label,
           npm: adapter.sdk || "@ai-sdk/openai-compatible",
-          api: cfg.apiBase,
-          models: visibleModels(adapter.fallbackModels)
+          ...(cfg.apiBase ? { api: cfg.apiBase } : {}),
+          models: executable ? visibleModels(adapter.fallbackModels) : {}
         }
       },
 
@@ -558,6 +562,22 @@ export function defineProvider(adapter) {
 
         async loader(getAuth) {
           const auth = await getAuth()
+
+          if (!executable) {
+            return {
+              baseURL: cfg.apiBase,
+              fetch: async () => Response.json({
+                error: {
+                  code: "BROWSER_ONLY",
+                  message: `${adapter.label} is browser-only; no programmable model route is available.`
+                }
+              }, { status: 501 })
+            }
+          }
+
+          if (adapter.requiresApiBase && !cfg.apiBase) {
+            throw new Error(`${adapter.label} requires ASKAI_API_BASE or an explicitly configured official API base URL.`)
+          }
 
           if (adapter.bridge) {
             // The host normally persists the credential it was given
@@ -976,6 +996,8 @@ export function defineProvider(adapter) {
         id: cfg.id,
 
         async models(provider, { auth } = {}) {
+          if (!executable) return {}
+          if (adapter.requiresApiBase && !cfg.apiBase) return {}
           const known = !adapter.strictBridgeRoutes && Object.keys(provider?.models || {}).length ? provider.models : adapter.fallbackModels
           const token = tokenOf(auth)
 

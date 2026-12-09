@@ -6,6 +6,18 @@ All notable changes to this project are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- Official AskAI Pro/Max API lane with required configured base URL.
+- Gemma models via OpenRouter as a filtered upstream alias.
+- T3 Chat and AskAI web browser handoffs with no executable model catalogue.
+
+### Changed
+
+- Duck.ai, AskAI web, and T3 Chat now fail closed as action-only browser lanes;
+  they no longer expose models that Magpie cannot execute.
+- OpenCode 1.x and 2.x exports include the new lanes while preserving existing exports.
+
 ## [4.0.0] - 2026-12-09
 
 ### Added

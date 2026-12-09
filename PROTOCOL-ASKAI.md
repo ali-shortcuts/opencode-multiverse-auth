@@ -1,9 +1,10 @@
-# AskAI.free Protocol
+# AskAI protocol
 
-Status: **INCOMPLETE / research-only**.
+AskAI is represented by two separate lanes:
 
-The public website exposes a user-facing chat and links to an API/CLI, but this repository has not been given an authorized developer credential or a published protocol for the anonymous web chat. The adapter therefore fails closed with `PROTOCOL_UNKNOWN` and sends no automated request.
+- `askai`: deprecated `browser-handoff` for `https://askai.free/`, with no executable models.
+- `askai-api`: `official-api`, available only with a Pro/Max API key and an official base URL supplied through `ASKAI_API_BASE` or plugin configuration.
 
-Do not infer `/api/chat`, session cookies, fingerprints, or SSE shapes from browser traffic. Implement an adapter only after AskAI.free publishes or grants written permission for the exact API, authentication, request body, response format, rate limits, and terms of use.
+The API adapter is OpenAI-compatible and uses `/models` and `/chat/completions` relative to the configured base URL. No guessed API hostname, private web-chat endpoint, session cookie, challenge token, or browser automation is used. Missing endpoint configuration fails closed.
 
-The supported alternative for models advertised by third-party aggregators is a documented provider such as OpenRouter, using the user's own API key.
+Do not infer `/api/chat`, session cookies, fingerprints, or SSE shapes from browser traffic. The anonymous web chat remains browser-only until AskAI publishes or grants written permission for automation.

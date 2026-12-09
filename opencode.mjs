@@ -14,5 +14,8 @@ export {
   G4FPlugin,
   OpenRouterPlugin,
   AskAIPlugin,
-  DuckAIPlugin
+  AskAIApiPlugin,
+  DuckAIPlugin,
+  GemmaOpenRouterPlugin,
+  T3ChatPlugin
 } from "./index.mjs"

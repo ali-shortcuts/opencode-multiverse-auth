@@ -1,0 +1,63 @@
+name: provider contract watch
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  public-model-contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: check public model endpoints
+        env:
+          G4F_FREE_MODELS: https://g4f.space/api/pollinations/models
+          G4F_GROQ_MODELS: https://g4f.space/api/groq/models
+          OPENROUTER_MODELS: https://openrouter.ai/api/v1/models
+        run: |
+          set -u
+          mkdir -p contract-report
+          status=0
+          for item in \
+            "g4f-free:$G4F_FREE_MODELS" \
+            "g4f-groq:$G4F_GROQ_MODELS" \
+            "openrouter:$OPENROUTER_MODELS"; do
+            name=${item%%:*}
+            url=${item#*:}
+            file="contract-report/${name}.json"
+            code=$(curl --fail-with-body --location --proto '=https' --proto-redir '=https' \
+              --connect-timeout 5 --max-time 15 --retry 0 -sS -o "$file" -w '%{http_code}' "$url" || true)
+            printf '%s %s %s\n' "$name" "$code" "$url" >> contract-report/summary.txt
+            if [ "$code" != 200 ]; then status=1; fi
+          done
+          echo "Public endpoint results:"
+          cat contract-report/summary.txt
+          exit "$status"
+
+      - name: upload contract report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: provider-contract-report
+          path: contract-report/
+          if-no-files-found: error
+
+      - name: open drift issue
+        if: failure() && github.event_name == 'schedule'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const title = 'Provider contract watch failed'
+            const body = `The scheduled public /models contract check failed in ${context.runId}. Review the uploaded artifact before changing adapters. This workflow never sends chat requests and never auto-merges, tags, or publishes.`
+            const existing = await github.paginate(github.rest.issues.listForRepo, {
+              owner: context.repo.owner, repo: context.repo.repo, state: 'open', labels: 'provider-contract'
+            })
+            if (!existing.some(i => i.title === title)) {
+              await github.rest.issues.create({ owner: context.repo.owner, repo: context.repo.repo, title, body, labels: ['provider-contract'] })
+            }

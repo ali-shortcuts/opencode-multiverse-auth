@@ -25,13 +25,18 @@ export function makeOpenAICompatibleAdapter({
   modelsTtlMs = 300_000,
   timeoutMs = 120_000,
   notice,
-  actions = []
+  actions = [],
+  modelFilter,
+  requiresApiBase = false
 }) {
   return {
     id,
     label,
     sdk: "@ai-sdk/openai-compatible",
     bridge: false,
+    kind: "official-api",
+    executable: true,
+    requiresApiBase,
     ...(authScheme ? { authScheme } : {}),
     ...(extraHeaders ? { extraHeaders } : {}),
     ...(notice ? { notice } : {}),
@@ -57,7 +62,9 @@ export function makeOpenAICompatibleAdapter({
       ...(key ? { authorization: `Bearer ${key}` } : {})
     })),
     mapModels(payload, defaults) {
-      return mapModels(payload, defaults)
+      const models = mapModels(payload, defaults)
+      if (typeof modelFilter !== "function") return models
+      return Object.fromEntries(Object.entries(models).filter(([id, model]) => modelFilter(model, id)))
     },
     async chat(account, body, ctx) {
       if (!body || typeof body !== "object" || !Array.isArray(body.messages)) {

@@ -7,7 +7,10 @@ import { g4fGroqAdapter } from "./src/adapters/g4f-groq.mjs"
 import { g4fAdapter } from "./src/adapters/g4f.mjs"
 import { openrouterAdapter } from "./src/adapters/openrouter.mjs"
 import { askaiAdapter } from "./src/adapters/askai.mjs"
+import { askaiApiAdapter } from "./src/adapters/askai-api.mjs"
 import { duckaiAdapter } from "./src/adapters/duckai.mjs"
+import { gemmaOpenrouterAdapter } from "./src/adapters/gemma-openrouter.mjs"
+import { t3ChatAdapter } from "./src/adapters/t3-chat.mjs"
 
 import * as url from "./src/core/url.mjs"
 import * as headers from "./src/core/headers.mjs"
@@ -49,7 +52,10 @@ export const G4FGroqPlugin = defineProvider(g4fGroqAdapter)
 export const G4FPlugin = defineProvider(g4fAdapter)
 export const OpenRouterPlugin = defineProvider(openrouterAdapter)
 export const AskAIPlugin = defineProvider(askaiAdapter)
+export const AskAIApiPlugin = defineProvider(askaiApiAdapter)
 export const DuckAIPlugin = defineProvider(duckaiAdapter)
+export const GemmaOpenRouterPlugin = defineProvider(gemmaOpenrouterAdapter)
+export const T3ChatPlugin = defineProvider(t3ChatAdapter)
 
 // _internal is a plain object, never a function, so hosts do not mistake
 // it for a plugin. Helper functions live only here.
@@ -62,7 +68,10 @@ export const _internal = {
   g4fAdapter,
   openrouterAdapter,
   askaiAdapter,
+  askaiApiAdapter,
   duckaiAdapter,
+  gemmaOpenrouterAdapter,
+  t3ChatAdapter,
   probeContract,
   diagnose,
   buildInfo,
