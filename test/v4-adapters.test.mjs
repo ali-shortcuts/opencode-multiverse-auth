@@ -74,13 +74,13 @@ describe("v4 official adapters", () => {
     expect(duckaiAdapter.credentialOf()).toEqual({ kind: "anonymous", value: "anonymous" })
     const hooks = await DuckAIPlugin({}, { autodetect: false })
     const models = await hooks.provider.models({}, {})
-    expect(Object.keys(models)).toContain("gpt-6-luna")
+    expect(models).toEqual({})
     const loaded = await hooks.auth.loader(async () => undefined)
     const response = await loaded.fetch("https://duck.ai/chat/completions", {
       method: "POST",
       body: JSON.stringify({ model: "gpt-6-luna", messages: [] })
     })
-    expect(response.status).toBe(502)
+    expect(response.status).toBe(501)
     expect(await response.text()).toContain("BROWSER_ONLY")
   })
 

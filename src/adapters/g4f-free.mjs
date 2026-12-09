@@ -7,6 +7,7 @@ export const g4fFreeAdapter = makeOpenAICompatibleAdapter({
   vault: false,
   authScheme: "none",
   minTokenLength: 0,
+  modelsTtlMs: 300_000,
   methods: () => [{ type: "anonymous", label: "No sign-in required" }],
   credentialOf: anonymousCredential,
   fallbackModels: {

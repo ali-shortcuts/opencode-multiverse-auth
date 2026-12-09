@@ -32,6 +32,17 @@ import { buildInfo, banner } from "./core/version.mjs"
 import { defaultVaultPath } from "./core/vault.mjs"
 import { PROTOCOL_ERROR_GUIDANCE } from "./core/errors.mjs"
 import { parseArenaLine, parseInfinallEvent } from "./core/sse.mjs"
+import { g4fFreeAdapter } from "./adapters/g4f-free.mjs"
+import { g4fGroqAdapter } from "./adapters/g4f-groq.mjs"
+import { g4fAdapter } from "./adapters/g4f.mjs"
+import { openrouterAdapter } from "./adapters/openrouter.mjs"
+import { askaiApiAdapter } from "./adapters/askai-api.mjs"
+import { askaiAdapter } from "./adapters/askai.mjs"
+import { duckaiAdapter } from "./adapters/duckai.mjs"
+import { gemmaOpenrouterAdapter } from "./adapters/gemma-openrouter.mjs"
+import { t3ChatAdapter } from "./adapters/t3-chat.mjs"
+
+const PROVIDERS = [g4fFreeAdapter, g4fGroqAdapter, g4fAdapter, openrouterAdapter, askaiApiAdapter, askaiAdapter, duckaiAdapter, gemmaOpenrouterAdapter, t3ChatAdapter]
 
 const UPSTREAMS = [
   { id: "arena", host: "arena.ai", base: "https://arena.ai" },
@@ -73,6 +84,7 @@ export function maskPath(path, { verbose = false } = {}) {
  * @property {number} durationMs
  * @property {typeof PROTOCOL_ERROR_GUIDANCE} protocolErrorGuidance
  * @property {Record<string, string | null>} protocolReferenceDates
+ * @property {Array<Record<string, unknown>>} providers
  * @property {DoctorCheck[]} checks
  */
 
@@ -122,6 +134,18 @@ export async function runDoctor(deps = {}) {
   const checks = []
   const started = Date.now()
   const info = buildInfo()
+  const providers = PROVIDERS.map((adapter) => ({
+    id: adapter.id,
+    kind: adapter.kind || (adapter.bridge ? "web-bridge" : "official-api"),
+    executable: adapter.executable !== false,
+    auth: adapter.authScheme === "none" || adapter.defaults?.authScheme === "none" ? "anonymous" : adapter.vault ? "api-key-or-session" : "configured",
+    catalogueSource: adapter.executable === false ? "none" : Object.keys(adapter.fallbackModels || {}).length ? "remote-or-cache-or-fallback" : "remote-or-cache",
+    modelCount: adapter.executable === false ? 0 : Object.keys(adapter.fallbackModels || {}).length,
+    lastVerified: null,
+    health: adapter.executable === false ? "browser-only" : "not-checked",
+    staleAge: null,
+    actionOnly: adapter.executable === false
+  }))
 
   // 1. The build is identifiable, and the package and the runtime agree.
   let pkg = null
@@ -346,6 +370,7 @@ export async function runDoctor(deps = {}) {
     durationMs: Date.now() - started,
     protocolErrorGuidance: PROTOCOL_ERROR_GUIDANCE,
     protocolReferenceDates,
+    providers,
     checks
   }
 }

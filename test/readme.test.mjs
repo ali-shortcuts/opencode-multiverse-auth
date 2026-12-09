@@ -50,8 +50,8 @@ describe("readme: entry points are described as they behave", () => {
   test("opencode.mjs is plugins only, as documented", async () => {
     const v1 = await import("../opencode.mjs")
     expect(Object.keys(v1).sort()).toEqual([
-      "ArenaApiPlugin", "ArenaAuthPlugin", "AskAIPlugin", "DuckAIPlugin", "G4FFreePlugin",
-      "G4FGroqPlugin", "G4FPlugin", "InfinallAuthPlugin", "OpenRouterPlugin"
+      "ArenaApiPlugin", "ArenaAuthPlugin", "AskAIApiPlugin", "AskAIPlugin", "DuckAIPlugin", "G4FFreePlugin",
+      "G4FGroqPlugin", "G4FPlugin", "GemmaOpenRouterPlugin", "InfinallAuthPlugin", "OpenRouterPlugin", "T3ChatPlugin"
     ])
     expect(v1._internal).toBeUndefined()
   })

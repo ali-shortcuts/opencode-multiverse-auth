@@ -140,16 +140,16 @@ entry without model hints, and chat requests fail closed with
 Only programmable lanes appear in the executable model picker. Browser handoffs
 remain available as actions and never advertise models:
 
-| Provider | Mode | Sign-up / key | Executable in Magpie | Model source |
-| --- | --- | --- | --- | --- |
-| G4F public lanes | Official-compatible API | No sign-up | Yes | Live `/models`, then safe fallback |
-| G4F Members | Official-compatible API | API key | Yes | Live `/models`, then safe fallback |
-| OpenRouter | Official API | API key | Yes | OpenRouter metadata |
-| Gemma via OpenRouter | Upstream alias | OpenRouter key | Yes | Filtered OpenRouter Gemma models |
-| AskAI API | Official API | Pro/Max API key | Yes | Official `/models` |
-| AskAI web | Browser handoff | No sign-up | No | None |
-| Duck.ai | Browser handoff | No sign-up | No | None |
-| T3 Chat | Browser handoff | Browser account as required | No | None |
+| Provider | Mode | Sign-up / key | Executable in Magpie | Model source | Stability |
+| --- | --- | --- | --- | --- | --- |
+| G4F public lanes | Official-compatible API | No sign-up | Yes | Live `/models`, cache, fallback | Best-effort public service |
+| G4F Members | Official-compatible API | API key | Yes | Live `/models`, cache, fallback | Best-effort public service |
+| OpenRouter | Official API | API key | Yes | OpenRouter metadata | Official upstream |
+| Gemma via OpenRouter | Upstream alias | OpenRouter key | Yes | Filtered OpenRouter Gemma models | Follows OpenRouter |
+| AskAI API | Official API | Pro/Max API key | Yes | Official `/models` | Plan-dependent |
+| AskAI web | Browser handoff | No sign-up | No | None | Browser-only |
+| Duck.ai | Browser handoff | No sign-up | No | None | Browser-only |
+| T3 Chat | Browser handoff | Browser account as required | No | None | Browser-only |
 
 ### Web bridge sign-in
 

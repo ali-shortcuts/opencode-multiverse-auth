@@ -3,7 +3,8 @@ import { normaliseBaseURL, joinPath } from "./core/url.mjs"
 import { createTransport, createRawTransport, fetchWithRedirects } from "./core/http.mjs"
 import { createCache, createBreaker, credentialIdentity } from "./core/cache.mjs"
 import { readError, isAbsent, safeErrorMessage } from "./core/errors.mjs"
-import { extractModels, indexModelNames, readModelCatalogue } from "./core/models.mjs"
+import { annotateModels, extractModels, indexModelNames, readModelCatalogue } from "./core/models.mjs"
+import { catalogueCacheKey, loadCatalogue, saveCatalogue } from "./core/catalogue-cache.mjs"
 import { normaliseUsage } from "./core/usage.mjs"
 import { makeLogger } from "./core/log.mjs"
 import { probeContract } from "./core/probe.mjs"
@@ -170,6 +171,7 @@ export function defineProvider(adapter) {
           return promise
         }
       }
+      account.catalogueCacheKey = catalogueCacheKey(adapter.id, runtime.apiBase, key)
       accounts.set(key, account)
       return account
     }
@@ -998,7 +1000,9 @@ export function defineProvider(adapter) {
         async models(provider, { auth } = {}) {
           if (!executable) return {}
           if (adapter.requiresApiBase && !cfg.apiBase) return {}
-          const known = !adapter.strictBridgeRoutes && Object.keys(provider?.models || {}).length ? provider.models : adapter.fallbackModels
+          const known = !adapter.strictBridgeRoutes && Object.keys(provider?.models || {}).length
+            ? provider.models
+            : executable ? annotateModels(adapter.fallbackModels, "fallback", { executable: true }) : {}
           const token = tokenOf(auth)
 
           if (adapter.bridge) {
@@ -1016,14 +1020,20 @@ export function defineProvider(adapter) {
             kind: "models"
           })
 
-          if (result.skipped || result.absent || result.error) return known
+          const persistentKey = catalogueCacheKey(adapter.id, runtime.apiBase, credentialIdentity(adapter.id, token || "anonymous"))
+          if (result.skipped || result.absent || result.error) {
+            return loadCatalogue(persistentKey)?.models || known
+          }
 
           try {
             const models = adapter.mapModels
               ? adapter.mapModels(result.data, adapter.modelDefaults)
               : extractModels(result.data, adapter.modelDefaults)
 
-            return Object.keys(models).length ? models : known
+            if (!Object.keys(models).length) return loadCatalogue(persistentKey)?.models || known
+            const verified = annotateModels(models, "remote", { executable: true })
+            saveCatalogue(persistentKey, verified)
+            return verified
           } catch {
             return known
           }
@@ -1044,6 +1054,16 @@ export function defineProvider(adapter) {
         }
         let failure = "transport-error"
         try {
+          if (!adapter.bridge && !force && !account.state.has("catalogue")) {
+            const persisted = loadCatalogue(account.catalogueCacheKey)
+            if (persisted) {
+              account.state.set("catalogue", persisted.models)
+              account.state.set("catalogueByName", indexModelNames(persisted.models))
+              account.state.set("catalogueUpdatedAt", persisted.verifiedAt)
+              account.state.set("catalogueSource", "cache")
+            }
+          }
+          if (!force && account.state.has("catalogue") && now - (account.state.get("catalogueUpdatedAt") ?? 0) < cfg.modelsTtlMs) return true
           const session = adapter.session ? await adapter.session(account) : ""
           if (adapter.session && !session) {
             failure = "session-unavailable"
@@ -1072,9 +1092,12 @@ export function defineProvider(adapter) {
           }
 
           if (modes) account.state.set("catalogueModes", modes)
-          account.state.set("catalogueByName", indexModelNames(models))
-          account.state.set("catalogue", models)
+          const verified = annotateModels(models, "remote", { verifiedAt: Date.now(), executable: true })
+          account.state.set("catalogueByName", indexModelNames(verified))
+          account.state.set("catalogue", verified)
           account.state.set("catalogueUpdatedAt", Date.now())
+          account.state.set("catalogueSource", "remote")
+          if (!adapter.bridge) saveCatalogue(account.catalogueCacheKey, verified)
           account.state.delete("catalogueRetryAt")
           account.state.delete("catalogueFailure")
           log.debug(`${adapter.id}: catalogue loaded with ${Object.keys(models).length} models`)
@@ -1082,6 +1105,7 @@ export function defineProvider(adapter) {
         } catch {
           account.state.set("catalogueRetryAt", Date.now() + 10_000)
           account.state.set("catalogueFailure", failure)
+          if (account.state.has("catalogue")) account.state.set("catalogueSource", "cache")
           log.debug(`${adapter.id}: live catalogue unavailable; keeping the last usable list`)
           return false
         }

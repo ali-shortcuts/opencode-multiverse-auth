@@ -15,7 +15,6 @@
   },
   "files": [
     "dist",
-    "docs",
     "bin/opencode-multiverse-auth.mjs",
     "opencode.mjs",
     "opencode2.mjs",
@@ -86,26 +85,6 @@
   "bin": {
     "opencode-multiverse-auth": "./bin/opencode-multiverse-auth.mjs",
     "opencode-multiverse-auth-doctor": "./dist/cli.js"
-  },
-  "peerDependencies": {
-    "quickjs-emscripten": ">=0.31.0",
-    "playwright-core": ">=1.40.0",
-    "cycletls": ">=1.0.26",
-    "wreq-js": ">=0.1.0"
-  },
-  "peerDependenciesMeta": {
-    "quickjs-emscripten": {
-      "optional": true
-    },
-    "playwright-core": {
-      "optional": true
-    },
-    "cycletls": {
-      "optional": true
-    },
-    "wreq-js": {
-      "optional": true
-    }
   },
   "devDependencies": {
     "@types/node": "^24.19.4",

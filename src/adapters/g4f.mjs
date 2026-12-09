@@ -5,6 +5,7 @@ export const g4fAdapter = makeOpenAICompatibleAdapter({
   label: "GPT4Free · Members API",
   apiBase: "https://g4f.space/v1",
   vault: true,
+  modelsTtlMs: 300_000,
   methods: () => [{ type: "api", label: "G4F API key (from g4f.dev/api_key.html)", placeholder: "g4f key…" }],
   credentialOf: (auth) => apiKeyCredential(auth, { minLength: 8 }),
   fallbackModels: {
