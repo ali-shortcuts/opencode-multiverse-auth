@@ -42,7 +42,7 @@ The project does not guess private endpoints for T3 Chat or GemmaAI.online. It d
 
 The latest full local test run passed **671 tests across 53 files**. JavaScript syntax checks, `npm run typecheck`, the no-network smoke example, and `git diff --check` also passed. The new API tests use fixtures to cover endpoint pinning, live model-list mapping, invalid credentials, AskAI tool-call rejection, and AskAI's buffered SSE response. The npm lockfile version now matches the package manifest at `4.0.0`.
 
-These results describe local tests, not live production-account verification. The changes are in the local working tree. No commit, push, tag, GitHub Release, or npm publication has been made.
+These results describe local tests, not live production-account verification. Commit `f7f11bf` was pushed to the `docs/integration-status-and-cleanup` branch in the repository. No pull request, tag, GitHub Release, or npm publication has been made.
 
 Run the checks from the repository root:
 
