@@ -214,6 +214,7 @@ export function createTransport({
   token, baseURL, meta, timeoutMs,
   mode = "chat",            // "chat" | "meta"
   networkRetries = 1,
+  networkRetryBaseMs = 300,
   log
 }) {
   // meta requests are not routed by magpie, so they may retry a little
@@ -248,8 +249,8 @@ export function createTransport({
       } catch (error) {
         lastError = error
         const err = /** @type {Record<string, unknown>} */ (error && typeof error === "object" ? error : {})
-        const retryable =
-          mode !== "chat" || init?.method === "GET" || !init?.body
+          const retryable =
+            mode !== "chat" || String(init?.method || "GET").toUpperCase() === "GET" || !init?.body
         const fatal =
           attempt === attempts - 1 ||
           init?.signal?.aborted ||
@@ -258,7 +259,10 @@ export function createTransport({
           !retryable
         if (fatal) throw error
         log?.debug?.(`network retry ${attempt + 1} for ${mode}`)
-        await sleep(300 * 2 ** attempt, init?.signal)
+        const base = Math.max(0, Number(networkRetryBaseMs) || 300)
+        const backoff = Math.min(base * 2 ** attempt, 8_000)
+        const jitter = Math.floor(Math.random() * Math.max(1, Math.min(250, backoff / 2)))
+        await sleep(backoff + jitter, init?.signal)
       } finally {
         scope.dispose()
       }

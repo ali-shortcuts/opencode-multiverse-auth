@@ -89,15 +89,30 @@ export function credentialIdentityShort(providerId, credential) {
 /**
  * @returns {{ resolve: function(string, number, function(): Promise<unknown>): Promise<unknown>, invalidate: function(string): void, clear: function(): void }}
  */
-export function createCache() {
+export function createCache({ maxEntries = 256, clock = Date.now } = {}) {
   const values = new Map()
   const inflight = new Map()
+
+  function trim() {
+    const now = clock()
+    for (const [key, entry] of values) {
+      if (entry.expires <= now) values.delete(key)
+    }
+    while (values.size > Math.max(1, maxEntries)) {
+      values.delete(values.keys().next().value)
+    }
+  }
 
   return {
     /** @param {string} key @param {number} ttlMs @param {function(): Promise<unknown>} loader */
     async resolve(key, ttlMs, loader) {
       const hit = values.get(key)
-      if (hit && hit.expires > Date.now()) return hit.value
+      if (hit && hit.expires > clock()) {
+        values.delete(key)
+        values.set(key, hit)
+        return hit.value
+      }
+      if (hit) values.delete(key)
 
       const running = inflight.get(key)
       if (running) return running
@@ -106,7 +121,9 @@ export function createCache() {
         try {
           const value = await loader()
           if (ttlMs > 0) {
-            values.set(key, { value, expires: Date.now() + ttlMs })
+            values.delete(key)
+            values.set(key, { value, expires: clock() + ttlMs })
+            trim()
           }
           return value
         } finally {
@@ -131,10 +148,10 @@ export function createCache() {
 }
 
 /**
- * @param {{ threshold?: number, coolDownMs?: number }} [options]
+ * @param {{ threshold?: number, coolDownMs?: number, clock?: function(): number }} [options]
  * @returns {{ isOpen: function(string): boolean, recordSuccess: function(string): void, recordFailure: function(string): void }}
  */
-export function createBreaker({ threshold = 3, coolDownMs = 60_000 } = {}) {
+export function createBreaker({ threshold = 3, coolDownMs = 60_000, clock = Date.now } = {}) {
   const state = new Map()
 
   return {
@@ -142,8 +159,10 @@ export function createBreaker({ threshold = 3, coolDownMs = 60_000 } = {}) {
     isOpen(key) {
       const entry = state.get(key)
       if (!entry || entry.failures < threshold) return false
-      if (Date.now() - entry.openedAt > coolDownMs) {
-        state.delete(key)
+      if (clock() - entry.openedAt > coolDownMs) {
+        if (entry.halfOpen) return true
+        entry.halfOpen = true
+        state.set(key, entry)
         return false
       }
       return true
@@ -158,7 +177,8 @@ export function createBreaker({ threshold = 3, coolDownMs = 60_000 } = {}) {
     recordFailure(key) {
       const entry = state.get(key) || { failures: 0, openedAt: 0 }
       entry.failures += 1
-      entry.openedAt = Date.now()
+      entry.openedAt = clock()
+      entry.halfOpen = false
       state.set(key, entry)
     }
   }
