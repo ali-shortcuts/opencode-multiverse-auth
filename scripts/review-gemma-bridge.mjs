@@ -9,15 +9,9 @@ import { BrowserRuntime } from "../src/browser/runtime.mjs"
 import { newProfileId } from "../src/browser/profiles.mjs"
 import { publicControlMetadata } from "./review-public-ui.mjs"
 
-// Candidate ONLY until this full-flow check succeeds. Classes/controls were
-// observed in runs 48336236978 and 48342687757, not guessed from a screenshot.
-export const GEMMA_CANDIDATE = Object.freeze({
-  composer: "textarea", send: 'button[aria-label="Send message"]',
-  newChat: 'button[aria-label="Start a new chat from the sidebar"]',
-  assistant: ".chat-markdown.bg-transparent.text-foreground", busy: 'button[aria-label^="Stop"]',
-  modelTrigger: 'button[aria-haspopup="menu"]',
-  modelOptions: '[role="menuitem"]:not(:has-text("Upgrade"))', modelIdAttribute: "text"
-})
+// Backward-compatible research alias to the production map. The guest runtime
+// flow passed in 48361249310; Google/cookie/Magpie acceptance is still separate.
+export const GEMMA_CANDIDATE = siteById("gemma").selectors
 
 export async function reviewGemmaBridge() {
   const preparationOnly = process.env.MULTIVERSE_GEMMA_BRIDGE_REVIEW === "prepare"

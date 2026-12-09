@@ -5,7 +5,7 @@ const definitions = [
   {
     id: "g4f", label: "G4F Chat", url: "https://g4f.dev/chat/", anonymous: true,
     // Controls inspected in clean CI; sidebar New Chat corrected from live DOM.
-    // Catalogue/chat still unverified; see docs/PUBLIC-UI-REVIEW.fa.md.
+    // Catalogue observed; chat still unverified; see docs/PUBLIC-UI-REVIEW.fa.md.
     selectors: {
       composer: "#userInput", send: "#sendButton", newChat: 'button[aria-label="Start a new conversation"]',
       assistant: ".message:has(> .assistant) .content_inner",
@@ -14,7 +14,19 @@ const definitions = [
   },
   { id: "askai", label: "AskAI.free", url: "https://askai.free/", anonymous: true },
   { id: "t3-chat", label: "T3 Chat", url: "https://t3.chat/", anonymous: true },
-  { id: "gemma", label: "Gemma AI", url: "https://gemmaai.online/chat", anonymous: true },
+  {
+    id: "gemma", label: "Gemma AI", url: "https://gemmaai.online/chat", anonymous: true,
+    // Guest runtime two-turn/same-tab flow observed in CI 48361249310.
+    // Not Google/cookie/Magpie acceptance or independent model verification.
+    selectors: {
+      composer: "textarea", send: 'button[aria-label="Send message"]',
+      newChat: 'button[aria-label="Start a new chat from the sidebar"]',
+      // Reasoning uses chat-markdown too; never combine it with final answers.
+      assistant: ".chat-markdown.bg-transparent.text-foreground", busy: 'button[aria-label^="Stop"]',
+      modelTrigger: 'button[aria-haspopup="menu"]',
+      modelOptions: '[role="menuitem"]:not(:has-text("Upgrade"))', modelIdAttribute: "text"
+    }
+  },
   { id: "infinall", label: "Infinall", url: "https://app.infinall.ai/", anonymous: false, cookieDomains: Object.freeze(["app.infinall.ai", "infinall.ai"]) },
   { id: "arena", label: "Arena", url: "https://arena.ai/", anonymous: false }
 ]

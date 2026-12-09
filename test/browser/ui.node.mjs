@@ -426,7 +426,9 @@ test("host bridge preserves identity across two turns and exposes close/list act
     const first = await response.json()
     assert.equal(response.headers.get("x-multiverse-conversation-id"), first.conversation_id)
     const messages = [...firstMessages, first.choices[0].message, { role: "user", content: "next" }]
-    const second = await (await send(messages)).json()
+    const secondResponse = await send(messages)
+    assert.equal(secondResponse.status, 200, await secondResponse.clone().text())
+    const second = await secondResponse.json()
     assert.equal(second.conversation_id, first.conversation_id)
     assert.equal((await send(messages)).status, 200)
     assert.equal(submissions.length, 2)

@@ -100,3 +100,12 @@ test("public access-gate review cannot launch accidentally, sign in or submit an
   expect(source).toContain('getByRole("button", { name: "Ask AI", exact: true })')
   expect(source).toContain('report.dispatchCount = 1')
 })
+
+test("Gemma guest-validated production map is the same one exercised by research", async () => {
+  const { GEMMA_CANDIDATE } = await import("../../scripts/review-gemma-bridge.mjs")
+  const { requireChatMapping } = await import("../../src/browser/sites.mjs")
+  expect(GEMMA_CANDIDATE).toBe(siteById("gemma").selectors)
+  expect(() => requireChatMapping(GEMMA_CANDIDATE)).not.toThrow()
+  expect(GEMMA_CANDIDATE.assistant).toBe(".chat-markdown.bg-transparent.text-foreground")
+  expect(GEMMA_CANDIDATE.modelOptions).toContain(':not(:has-text("Upgrade"))')
+})

@@ -173,3 +173,31 @@ The new shared `discoverUIModels` function checks the site's origin and editable
 Local validation: typecheck, **357 unit tests / 32 files / 1556 assertions**; the focused new runtime regression passed, and the final full Chromium-suite result is recorded below. The live assistant/completion mapping and complete reply/continuation remain blocked; six production maps are still absent. See [PROTOCOL-DUCKAI.md](../PROTOCOL-DUCKAI.md) for the focused evidence/boundaries.
 
 Final full validation: **49 Chromium synthetic tests passed**, alongside the 357 unit tests and typecheck above. Duck.ai live research job `148483539347` completed successfully with the evidence fields described above; that research-job success is not live chat acceptance.
+
+## Latest: real Gemma runtime continuation and default-map promotion
+
+The current readiness summary is [READINESS.fa.md](READINESS.fa.md). Earlier counts and six-unmapped-site statements above are historical; **five** default maps remain incomplete after this follow-up.
+
+### Live evidence
+
+- New independent READY flow [48356644096](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48356644096), job `148491570321`: Duck.ai dispatched once and remained busy without a confirmed final reply after **120 seconds**, no retry; G4F and Gemma dispatched zero turns in that run.
+- Preparation [48358565260](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48358565260), job `148498463483`: G4F pointer interception was observed, with an iframe over composer/new-chat/model controls. No overlay was removed or forced through. Gemma preparation completed in this run, but later attempts were intermittent; preparation alone is not acceptance.
+- Remaining access gates [48359168225](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48359168225), job `148500625659`: one AskAI form attempt reached `#messageInput`, `#newChatButton`, `#sendButton` and trial/email sign-in offers, without trial/sign-in automation. Arena was compose-only; Infinall showed one email field/Continue with email and no observed Google.
+- Reviewed Arena Send [48359692357](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48359692357), job `148502652801`: one attempt produced a sign-in dialog with **Continue with Google** and an email field. No login performed; no successful reply or continuation claimed.
+- Gemma [48360504517](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48360504517), job `148505440942`: a real READY response existed, but the broad `.chat-markdown` map also matched the reasoning panel. The driver correctly refused ambiguous output; that turn was not reported as successful.
+- **Gemma DONE scenario [48361249310](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48361249310), job `148508086405`: two real runtime turns completed with exact expected replies, same tab, same conversation ID, exactly two dispatches and cached repeat without a third dispatch.** The reviewed final-answer selector `.chat-markdown.bg-transparent.text-foreground` excludes the observed reasoning panel. Ten non-Upgrade UI choices were discovered; only the website's existing selected guest model was used.
+
+The exact same Gemma selector object is now the production default and the research alias. Its local synthetic test includes both reasoning and final blocks and uses the default runtime map, not an independent override. Offline doctor reports G4F and Gemma as mapping-present, while **all `liveChatVerified` flags remain false** as the full-acceptance boundary: second-model, Google/cookie validity and installed Magpie behavior are still unverified. A guest success must not be erased, but neither does it establish those additional claims.
+
+### Shared fixes and checks
+
+- New-chat settling observes an empty composer/history across 400 ms and refuses delayed stale-history restoration or active generation.
+- Send enablement is observed for up to two seconds after a debounced input event; still exactly one dispatch and no disabled/forced click.
+- Completion requires the mapped terminal signal plus stable text for 300 ms. A brief Stop gap and a partial render cannot be returned as the full answer. Website errors are rechecked immediately before success.
+- Already-open model menus are read without toggling them closed. Checked model options are preserved; continuation refuses model drift instead of switching back.
+- Actual pointer interception is classified as `BROWSER_CONTROL_OBSTRUCTED`, without raw browser logs, overlay removal, accepting conditions or force. Composer receives an actionability-only trial before fill. Ordinary action timeouts map to `BROWSER_UI_TIMEOUT`.
+- Non-guest connection labels say Google **where offered**, not an unconditional promise. All seven still expose two asynchronous browser/cookie-import host methods.
+
+Final local validation after Gemma promotion: **361 unit tests / 32 files / 1594 assertions**, typecheck and **56 real-Chromium synthetic tests** passed. The unit total changed because Gemma no longer belongs to the two-method unmapped-site test matrix, and a dedicated production-map identity regression was added. A full browser pass initially hit an intermittent host-follow-up fixture failure; the focused rerun and subsequent full 56-test rerun passed, and that assertion now includes the safe fixture error body if it recurs. No live success is inferred from the rerun.
+
+Production dependency audit found zero vulnerabilities. A packed tarball was installed into an empty temporary consumer and all public entry points/declarations/offline diagnostics loaded; the final promoted package was then rebuilt/reinstalled and independently checked to contain exactly the G4F + Gemma default maps with no false full-acceptance flag. No npm publication or PR merge was performed.

@@ -15,6 +15,8 @@ test("offline doctor reports unmapped sites honestly and never claims live succe
     expect(report.sites).toHaveLength(7)
     expect(report.sites.every((site) => site.liveChatVerified === false)).toBe(true)
     expect(report.sites.find((site) => site.id === "g4f").mappingReady).toBe(true)
+    expect(report.sites.find((site) => site.id === "gemma").mappingReady).toBe(true)
+    expect(report.sites.filter((site) => site.mappingReady)).toHaveLength(2)
     expect(report.sites.find((site) => site.id === "duckai").mappingReady).toBe(false)
     expect(formatReport(report)).toContain("setup required")
     expect(JSON.stringify(report)).not.toContain("access_token")

@@ -78,7 +78,7 @@ export async function runLiveFlow(context, id, { preparationOnly = false } = {})
       report.stage = report.exactReplyObserved ? "duck-expected-text-observed-not-runtime-acceptance" : "duck-no-confirmed-reply-no-retry"
       return report
     }
-    runtime = new BrowserRuntime(id, { ...(id === "gemma" ? { selectors: GEMMA_CANDIDATE } : {}), timeoutMs: 90000 })
+    runtime = new BrowserRuntime(id, { timeoutMs: 90000 })
     runtime.context = async () => context
     // Capture only structural control state before runtime cleanup closes a
     // failed preparation tab. This research context has no account/private chat.

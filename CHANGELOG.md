@@ -1,3 +1,12 @@
+# Unreleased — observed Gemma guest flow and browser stability
+
+- Add the reviewed Gemma default map after a real two-turn guest runtime flow: exact replies, same tab/conversation ID and cached repeat without a third dispatch. Exclude its reasoning panel from final-answer extraction and Upgrade rows from discovery.
+- Keep five site maps incomplete; do not interpret this as seven-site, Google/cookie, second-model or installed-Magpie acceptance. Current per-site evidence is in docs/READINESS.fa.md.
+- Harden new-chat settling, debounce-aware Send readiness, checked/current-model preservation, already-open/closing model menus, stable terminal responses and final error checks.
+- Fail clearly on actual pointer interception and UI timeouts without force or removing website overlays. Do not promise Google where it was not observed.
+- Test actual access gates: Arena Send opened a Google sign-in dialog; AskAI form reached chat UI/trial offers; Infinall remained email-gated; T3 was not retried after 429. Duck.ai still had no confirmed final response after the new 120-second probe, with no retry.
+- Local final checks: typecheck, 361 unit tests and 56 Chromium fixture tests; packed-consumer smoke and production dependency audit pass. No npm publication or PR merge.
+
 # 6.0.1 — Browser setup hotfix (unreleased test build)
 
 - Fix the premature `BROWSER_MAPPING_REQUIRED` exception that prevented the browser/guest setup window from opening on unmapped sites.
