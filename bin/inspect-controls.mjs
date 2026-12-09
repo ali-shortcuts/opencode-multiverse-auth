@@ -21,22 +21,37 @@ export const ACTION_LABELS = Object.freeze({
 export const CONTROL_SELECTOR = 'input[type="radio"], label, [tabindex], textarea, [contenteditable="true"], button, select, [role="button"], [role="option"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="listbox"], [role="menu"], [role="radio"], [role="combobox"]'
 
 // Must be self-contained: Playwright serializes this function into the page.
-export function controlMetadata(nodes, labels) {
+export function controlMetadata(nodes, settings) {
+  const labels = settings.labels ?? settings
   const roles = new Set(["button", "option", "menuitem", "menuitemradio", "radio", "combobox", "tab", "textbox", "switch", "menuitemcheckbox", "listbox", "menu"])
   const popups = new Set(["true", "false", "menu", "listbox", "tree", "grid", "dialog"])
   const normalize = (text) => String(text || "").replace(/\s+/g, " ").trim().toLowerCase()
   const pathOf = (node) => {
-    const parts = []
-    for (let current = node; current && parts.length < 24; current = current.parentElement) {
+    let current = node
+    const parts = [], shadowSegments = []
+    for (let depth = 0; current && depth < 64; depth++) {
       const tag = current.tagName?.toLowerCase()
-      if (!tag || !/^[a-z][a-z0-9-]*$/.test(tag)) return null
-      const siblings = current.parentElement ? [...current.parentElement.children].filter((sibling) => sibling.tagName === current.tagName) : [current]
+      if (!tag || !/^[a-z][a-z0-9-]*$/.test(tag)) return { path: null, pathStatus: "unsupported-element" }
+      const parent = current.parentElement || current.parentNode
+      const siblings = parent?.children ? [...parent.children].filter((sibling) => sibling.tagName === current.tagName) : [current]
       parts.unshift(`${tag}:nth-of-type(${siblings.indexOf(current) + 1})`)
-      if (tag === "html") return parts.join(" > ")
+      if (tag === "html") {
+        const segments = [parts.join(" > "), ...shadowSegments]
+        return { path: segments.length === 1 ? segments[0] : segments.map((segment) => `css=${segment}`).join(" >> "), pathStatus: "complete" }
+      }
+      if (current.parentElement) current = current.parentElement
+      else {
+        const root = current.getRootNode?.()
+        if (root?.host) {
+          shadowSegments.unshift(parts.join(" > "))
+          parts.length = 0
+          current = root.host
+        } else return { path: null, pathStatus: node.isConnected === false ? "detached" : "unsupported-root" }
+      }
     }
-    return null
+    return { path: null, pathStatus: "depth-limit" }
   }
-  return nodes.slice(0, 500).map((node, index) => {
+  const controls = nodes.slice(0, 500).map((node, index) => {
     const candidates = [node.getAttribute("aria-label"), node.getAttribute("title")]
     // Text is used locally ONLY for exact constant-label matching. It is never
     // included in output. Avoid reading large sidebar/conversation containers.
@@ -47,8 +62,13 @@ export function controlMetadata(nodes, labels) {
     const hints = Object.entries(labels).filter(([, choices]) => choices.some((choice) => normalized.includes(normalize(choice)))).map(([hint]) => hint)
     const role = node.getAttribute("role")
     const popup = node.getAttribute("aria-haspopup")
-    const row = { index: index + 1, tag: node.tagName.toLowerCase(), path: pathOf(node), hints,
-      visible: !!node.getClientRects().length, disabled: !!node.disabled || node.getAttribute("aria-disabled") === "true" }
+    const root = node.getRootNode?.()
+    const style = node.ownerDocument?.defaultView?.getComputedStyle(node)
+    const row = { index: index + 1, tag: node.tagName.toLowerCase(), ...pathOf(node), hints,
+      connected: typeof node.isConnected === "boolean" ? node.isConnected : undefined,
+      rootKind: root?.host ? "shadow" : root?.nodeType === 9 ? "document" : "unknown",
+      visible: !!node.getClientRects().length && !["hidden", "collapse"].includes(style?.visibility),
+      disabled: !!node.disabled || !!node.matches?.(":disabled") || node.getAttribute("aria-disabled") === "true" }
     if (node.tagName === "INPUT" && node.getAttribute("type") === "radio") row.checked = !!node.checked
     if (roles.has(role)) row.role = role
     if (popups.has(popup)) row.popup = popup
@@ -58,6 +78,8 @@ export function controlMetadata(nodes, labels) {
     }
     return row
   })
+  if (settings.envelope) return { controls, documentFocused: typeof document !== "undefined" && document.hasFocus() }
+  return controls
 }
 
 // Only an empty line, q, or an integer from 1 to 30 is a command.
@@ -76,9 +98,7 @@ export async function captureControls(page, site, seconds = 0) {
   if (!isSitePage(site, page.url())) throw new Error("BROWSER_LOGIN_REQUIRED")
   // Reading metadata must not bring the terminal or page to the foreground,
   // click a trigger, press keys, or otherwise dismiss a focus-sensitive menu.
-  const controls = await page.locator(CONTROL_SELECTOR).evaluateAll(controlMetadata, ACTION_LABELS)
-  const documentFocused = await page.evaluate(() => document.hasFocus())
-  return { controls, documentFocused }
+  return page.locator(CONTROL_SELECTOR).evaluateAll(controlMetadata, { labels: ACTION_LABELS, envelope: true })
 }
 
 export async function runInspection(siteId) {

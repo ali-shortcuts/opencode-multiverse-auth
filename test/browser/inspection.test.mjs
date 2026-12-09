@@ -64,7 +64,7 @@ test("capture checks the origin and never performs focus, click or keyboard oper
     url: () => "https://duck.ai/",
     locator: (selector) => {
       calls.push(selector)
-      return { evaluateAll: async () => [{ tag: "label" }] }
+      return { evaluateAll: async () => ({ controls: [{ tag: "label" }], documentFocused: true }) }
     },
     evaluate: async () => true
   }
@@ -87,4 +87,26 @@ test("inspection includes native radio state without its value or raw label", ()
   expect(JSON.stringify(rows)).not.toContain("private-model")
   expect(CONTROL_SELECTOR).toContain('input[type="radio"]')
   expect(CONTROL_SELECTOR).toContain("[tabindex]")
+})
+
+test("inspection distinguishes detached nodes, deep paths and shadow paths instead of unexplained null", () => {
+  const root = node("html"), body = node("body", {}, "", root)
+  let parent = body
+  for (let depth = 0; depth < 30; depth++) parent = node("div", {}, "", parent)
+  const deep = node("button", {}, "", parent)
+  const detached = node("button")
+  detached.isConnected = false
+  const host = node("div", {}, "", body)
+  const shadowButton = node("button")
+  const shadowRoot = { host, children: [shadowButton] }
+  shadowButton.parentNode = shadowRoot
+  shadowButton.getRootNode = () => shadowRoot
+  const rows = controlMetadata([deep, detached, shadowButton], ACTION_LABELS)
+  expect(rows[0].pathStatus).toBe("complete")
+  expect(rows[0].path).not.toBeNull()
+  expect(rows[1].pathStatus).toBe("detached")
+  expect(rows[1].connected).toBe(false)
+  expect(rows[2].pathStatus).toBe("complete")
+  expect(rows[2].rootKind).toBe("shadow")
+  expect(rows[2].path).toContain(" >> css=button")
 })

@@ -477,3 +477,60 @@ test("delayed inspection captures newly opened menu without activating controls"
     assert.equal(submissions.length, 0)
   } finally { await context.close() }
 })
+
+test("visible disabled Stop permits one send, observes enabled generation, then completes when disabled", async () => {
+  const { context, page, submissions } = await fixture()
+  try {
+    await page.locator("body").evaluate(() => {
+      document.getElementById("busy").outerHTML = '<button id="busy" disabled>Stop</button>'
+      document.getElementById("send").addEventListener("click", () => {
+        document.getElementById("busy").disabled = false
+        setTimeout(() => {
+          document.getElementById("busy").hidden = false
+          document.getElementById("busy").disabled = true
+        }, 350)
+      })
+    })
+    const text = await sendChat(page, site, selectors, { prompt: "fixture only", timeoutMs: 3000 })
+    assert.equal(text, "Fixture answer")
+    assert.equal(submissions.length, 1)
+    assert.equal(await page.locator("#busy").isVisible(), true)
+    assert.equal(await page.locator("#busy").isEnabled(), false)
+  } finally { await context.close() }
+})
+
+test("an always-disabled Stop never supplies false completion evidence", async () => {
+  const { context, page, submissions } = await fixture()
+  try {
+    await page.locator("#busy").evaluate((node) => { node.outerHTML = '<button id="busy" disabled>Stop</button>' })
+    await assert.rejects(sendChat(page, site, selectors, { prompt: "fixture only", timeoutMs: 700 }), /BROWSER_RESPONSE_TIMEOUT/)
+    assert.equal(submissions.length, 1)
+  } finally { await context.close() }
+})
+
+test("inspection resolves deep and open-shadow controls", async () => {
+  const { context, page } = await fixture()
+  try {
+    await page.locator("body").evaluate((body) => {
+      const host = document.createElement("section")
+      body.append(host)
+      host.attachShadow({ mode: "open" }).innerHTML = '<button aria-label="Send">shadow fixture</button>'
+      let parent = body
+      for (let depth = 0; depth < 32; depth++) {
+        const child = document.createElement("div")
+        parent.append(child)
+        parent = child
+      }
+      parent.innerHTML = '<button>deep fixture</button>'
+    })
+    const rows = await page.locator(CONTROL_SELECTOR).evaluateAll(controlMetadata, ACTION_LABELS)
+    assert.ok(rows.some((row) => row.rootKind === "shadow" && row.pathStatus === "complete"))
+    assert.ok(rows.some((row) => row.path.split(" > ").length > 30))
+    for (const row of rows) {
+      assert.equal(row.connected, true)
+      assert.equal(row.pathStatus, "complete")
+      assert.equal(await page.locator(row.path).count(), 1)
+    }
+
+  } finally { await context.close() }
+})

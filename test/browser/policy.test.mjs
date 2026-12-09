@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { SITES, siteById, isSitePage, selectorMap, requireChatMapping } from "../../src/browser/sites.mjs"
 import { validateOptions, profileOf, BrowserRuntime } from "../../src/browser/runtime.mjs"
 import { newProfileId, profilePath } from "../../src/browser/profiles.mjs"
-import { transcriptOf } from "../../src/browser/ui.mjs"
+import { transcriptOf, hasActiveGeneration } from "../../src/browser/ui.mjs"
 import { safeFailure, responseFor } from "../../src/browser/provider.mjs"
 
 const uuid = newProfileId()
@@ -114,4 +114,14 @@ describe("honest text-only compatibility", () => {
     expect(sse).toContain('"finish_reason":"stop"')
     expect(sse).toEndWith("data: [DONE]\n\n")
   })
+})
+
+test("disabled Stop controls are not active generation evidence", async () => {
+  let enabled = []
+  const page = { locator: () => ({ filter: () => ({ count: async () => enabled.length, nth: (index) => ({ isEnabled: async () => enabled[index] }) }) }) }
+  expect(await hasActiveGeneration(page)).toBe(false)
+  enabled = [false, false]
+  expect(await hasActiveGeneration(page, ".stop")).toBe(false)
+  enabled = [false, true]
+  expect(await hasActiveGeneration(page, ".stop")).toBe(true)
 })

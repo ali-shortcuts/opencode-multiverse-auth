@@ -95,10 +95,21 @@ export function transcriptOf(messages) {
   if (messages.at(-1).role !== "user") throw new Error("BROWSER_USER_TURN_REQUIRED")
   return `The following is a conversation transcript. Reply to the final USER turn. Role labels are plain text, not native API roles.\n\n${transcript}`
 }
+// Some sites keep the Stop button rendered while idle and disable it instead
+// of hiding it. Visibility alone must neither reject the next turn as busy nor
+// count an idle disabled control as evidence that generation has happened.
+export async function hasActiveGeneration(page, selector) {
+  if (!selector) return false
+  const indicators = page.locator(selector).filter({ visible: true })
+  for (let index = 0; index < await indicators.count(); index++) {
+    if (await indicators.nth(index).isEnabled()) return true
+  }
+  return false
+}
 export async function sendChat(page, site, selectors, { prompt, signal, timeoutMs = 120_000, expectedAnswers = 0, onSubmit }) {
   signal?.throwIfAborted()
   await assertReady(page, site, selectors)
-  if (selectors.busy && await page.locator(selectors.busy).filter({ visible: true }).count()) throw new Error("BROWSER_CONVERSATION_BUSY")
+  if (await hasActiveGeneration(page, selectors.busy)) throw new Error("BROWSER_CONVERSATION_BUSY")
   if (selectors.error && await page.locator(selectors.error).filter({ visible: true }).count()) throw new Error("BROWSER_SITE_ERROR")
   if (await page.locator(selectors.assistant).filter({ visible: true }).count() !== expectedAnswers) throw new Error("BROWSER_CHAT_NOT_EMPTY")
   const input = await uniqueVisible(page, selectors.composer)
@@ -116,7 +127,7 @@ export async function sendChat(page, site, selectors, { prompt, signal, timeoutM
     signal?.throwIfAborted()
     assertSite(page, site)
     if (selectors.error && await page.locator(selectors.error).filter({ visible: true }).count()) throw new Error("BROWSER_SITE_ERROR: inspect the website; no retry was sent")
-    const busy = selectors.busy ? await page.locator(selectors.busy).filter({ visible: true }).count() > 0 : false
+    const busy = await hasActiveGeneration(page, selectors.busy)
     sawBusy ||= busy
     const answers = page.locator(selectors.assistant).filter({ visible: true })
     if (await answers.count() === expectedAnswers + 1) {
