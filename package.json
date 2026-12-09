@@ -1,10 +1,10 @@
 {
   "name": "opencode-multiverse-auth",
   "version": "5.0.0",
-  "description": "OpenCode/Magpie multi-provider plugin. v5 multiverse core: five lanes (g4f.dev, GemmaAI, Duck.ai, AskAI, T3.chat) with anonymous-first fallback, circuit breakers, quota-as-200 detection, an AES-256-GCM session vault, a dynamic model registry and an embedded OpenAI-compatible gateway. The v4 legacy web-bridge (Infinall, Arena, OpenRouter, G4F) ships unchanged.",
+  "description": "OpenCode/Magpie multi-provider plugin with Infinall, Arena, G4F, OpenRouter, AskAI API, Gemma via OpenRouter, browser-only handoffs, secure catalogue cache, session vault and TypeScript registry surfaces.",
   "type": "module",
   "main": "./opencode.mjs",
-  "types": "./dist/index.d.ts",
+  "types": "./dist/plugin.d.ts",
   "exports": {
     ".": "./opencode2.mjs",
     "./server": "./opencode.mjs",
@@ -65,8 +65,6 @@
     "postpack": "node scripts/build-version.mjs --clean",
     "build": "tsc -p tsconfig.json",
     "test": "npm run build && npx --yes bun test",
-    "test:vitest": "vitest run",
-    "test:coverage": "vitest run --coverage",
     "test:legacy": "npx --yes bun test",
     "benchmark": "npm run build && node benchmarks/core.mjs",
     "check": "bun test && bun --check index.mjs",

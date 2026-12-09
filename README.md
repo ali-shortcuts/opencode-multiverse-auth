@@ -75,7 +75,7 @@ The package carries two faces, the same split the reference plugin
 | `opencode2.mjs` | OpenCode 2.x (`exports["."]`) | default `{ id, setup }` |
 | `index.mjs` | tests and tooling | all provider plugins plus `_internal` |
 | `./plugin` | TypeScript plugin export | `dist/plugin.js`; built separately from the legacy registry |
-| `./gateway` | TypeScript gateway export | `dist/gateway/server.js`; model registry and gateway surface |
+| `./gateway` | TypeScript model registry export | `dist/gateway/server.js`; not a standalone HTTP server in v5.0.0 |
 
 OpenCode 1.x refuses a package whose exports include anything but plugins,
 so `_internal` never appears on `opencode.mjs`. OpenCode 2.x looks only for a
@@ -84,8 +84,10 @@ and register nothing.
 
 The package therefore has two implementation families: the legacy `.mjs`
 registry is canonical for the three OpenCode/Magpie entry points above, while
-`./plugin` and `./gateway` are the TypeScript build surface. `npm run build`
-and `npm run typecheck` validate the latter; the Bun suite validates the former.
+`./plugin` and `./gateway` are the TypeScript build surface. In v5.0.0,
+`./gateway` exports the TypeScript `ModelRegistry`; it does not start or
+implement a standalone HTTP server. `npm run build` and `npm run typecheck`
+validate the TypeScript surface; the Bun suite validates the legacy runtime.
 
 On 2.x, sign-in methods, the provider, its model list and per-request
 base URL/key/headers/fetch carry over. magpie-only surfaces — usage,
@@ -460,7 +462,7 @@ restart than keep a second copy of it on disk.
 
 ```bash
 bun install        # dev only; the plugin has no runtime dependencies
-bun test           # 680 tests across 55 files
+bun test           # offline unit and integration suite
 ```
 
 ### Trying it without an account

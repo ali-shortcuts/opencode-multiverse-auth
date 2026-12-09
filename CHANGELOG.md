@@ -6,18 +6,11 @@ All notable changes to this project are documented here, following
 
 ## [Unreleased]
 
-### Added
+### Fixed
 
-- Contract-aware public-provider catalogue checking and the TypeScript model registry.
-- Official AskAI Pro/Max API lane with required configured base URL.
-- Gemma models via OpenRouter as a filtered upstream alias.
-- T3 Chat and AskAI web browser handoffs with no executable model catalogue.
-
-### Changed
-
-- Duck.ai, AskAI web, and T3 Chat now fail closed as action-only browser lanes;
-  they no longer expose models that Magpie cannot execute.
-- OpenCode 1.x and 2.x exports include the new lanes while preserving existing exports.
+- Release verification now builds TypeScript outputs before tests and checks installed package exports.
+- Package TypeScript metadata points to the generated plugin declaration.
+- Release documentation no longer describes the registry surface as a standalone HTTP gateway.
 
 ## [5.0.0] - 2026-12-09
 

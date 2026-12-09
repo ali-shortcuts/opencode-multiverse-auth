@@ -39,26 +39,49 @@ jobs:
           console.log('tag ' + tag + ' matches package.json');
           "
 
-      - name: test
-        run: bun test --timeout 20000
-
-      - name: typecheck
+      - name: install dependencies, build and test
         run: |
           npm ci --no-audit --no-fund
+          npm run build
           npm run typecheck
+          bun test --timeout 20000
 
       - name: pack
         run: npm pack --silent
 
-      - name: doctor smoke test from the tarball
+      - name: package exports and doctor smoke test from the tarball
         run: |
           set -e
           TARBALL=$(ls *.tgz | head -1)
           mkdir -p /tmp/release-consumer && cd /tmp/release-consumer
           npm init -y > /dev/null
           npm install "$GITHUB_WORKSPACE/$TARBALL" --silent
-          node node_modules/opencode-multiverse-auth/bin/opencode-multiverse-auth.mjs doctor
-          echo "doctor passes from the published tarball"
+          node --input-type=module <<'NODE'
+          for (const entry of [
+            'opencode-multiverse-auth',
+            'opencode-multiverse-auth/server',
+            'opencode-multiverse-auth/index.mjs',
+            'opencode-multiverse-auth/plugin',
+            'opencode-multiverse-auth/gateway',
+          ]) {
+            await import(entry);
+            console.log(`imported ${entry}`);
+          }
+          const pkg = await import('opencode-multiverse-auth/package.json', { with: { type: 'json' } });
+          const typesPath = new URL(pkg.default.types, import.meta.resolve('opencode-multiverse-auth/package.json'));
+          const { access } = await import('node:fs/promises');
+          await access(typesPath);
+          console.log(`types declaration exists: ${pkg.default.types}`);
+          NODE
+          node node_modules/opencode-multiverse-auth/bin/opencode-multiverse-auth.mjs doctor --json | node -e "
+          let s=''; process.stdin.on('data',d=>s+=d).on('end',()=>{
+            const r=JSON.parse(s);
+            if (typeof r.ok!=='boolean' || !Array.isArray(r.checks)) { console.error('doctor JSON schema is wrong'); process.exit(1); }
+            for (const c of r.checks) {
+              if (typeof c.id!=='string' || typeof c.name!=='string' || typeof c.ok!=='boolean' || typeof c.detail!=='string') { console.error('doctor check schema is wrong'); process.exit(1); }
+            }
+            console.log('doctor JSON schema is valid, ' + r.checks.length + ' checks');
+          });"
 
       - name: SBOM
         run: npm sbom --sbom-format cyclonedx --omit dev > sbom.cyclonedx.json
