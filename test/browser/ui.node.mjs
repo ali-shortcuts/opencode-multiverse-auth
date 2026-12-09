@@ -5,7 +5,7 @@ import { before, after, test } from "node:test"
 import assert from "node:assert/strict"
 import { chromium } from "playwright-core"
 import { inspectOneGuestTurn, summarizeGuestDOM, CANDIDATE_SELECTOR } from "../../scripts/review-guest-dom.mjs"
-import { publicControlMetadata } from "../../scripts/review-public-ui.mjs"
+import { publicControlMetadata, reviewPublicNavigation } from "../../scripts/review-public-ui.mjs"
 import { controlMetadata, ACTION_LABELS, CONTROL_SELECTOR, captureControls } from "../../bin/inspect-controls.mjs"
 import { BrowserRuntime } from "../../src/browser/runtime.mjs"
 import { siteById } from "../../src/browser/sites.mjs"
@@ -694,5 +694,60 @@ test("identical native model values and full labels are deduplicated, not confus
     assert.equal(await page.locator("#models").inputValue(), "a")
     await page.locator("#models").evaluate((select) => select.insertAdjacentHTML("beforeend", '<option value="a">Different model</option>'))
     await assert.rejects(discoverModels(page, site, selectors), /BROWSER_CATALOGUE_AMBIGUOUS/)
+  } finally { await context.close() }
+})
+
+test("runtime preparation seam exercises the exact flow without filling or submitting", async () => {
+  const { context, page, submissions } = await fixture()
+  const runtime = new BrowserRuntime("duckai", { selectors, timeoutMs: 2000 })
+  runtime.context = async () => context
+  runtime.sendTurn = async () => { throw new Error("BROWSER_RESEARCH_NO_DISPATCH") }
+  const profile = newProfileId()
+  try {
+    const model = [...(await runtime.models(profile)).keys()][0]
+    await assert.rejects(runtime.chatTurn(profile, { model, messages: [{ role: "user", content: "not sent" }] }), (error) => {
+      assert.equal(error.browserStage, "send-and-wait")
+      assert.equal(error.dispatchAttempted, false)
+      assert.deepEqual(Object.keys(error), [])
+      return error.message === "BROWSER_RESEARCH_NO_DISPATCH"
+    })
+    assert.equal(submissions.length, 0)
+    assert.equal(await page.locator("#prompt").inputValue(), "")
+    assert.equal(runtime.pool(profile).entries.size, 0)
+  } finally { await runtime.dispose(); await context.close() }
+})
+
+test("uncertain runtime failure records only stage and dispatch flag, without retry", async () => {
+  const { context, submissions } = await fixture({ neverDone: true })
+  const runtime = new BrowserRuntime("duckai", { selectors, timeoutMs: 1000 })
+  runtime.context = async () => context
+  const profile = newProfileId()
+  try {
+    const model = [...(await runtime.models(profile)).keys()][0]
+    const request = { model, messages: [{ role: "user", content: "one attempt" }] }
+    await assert.rejects(runtime.chatTurn(profile, request), (error) => {
+      assert.equal(error.browserStage, "send-and-wait")
+      assert.equal(error.dispatchAttempted, true)
+      return /BROWSER_RESPONSE_TIMEOUT/.test(error.message)
+    })
+    await assert.rejects(runtime.chatTurn(profile, request), /BROWSER_TURN_UNCERTAIN/)
+    assert.equal(submissions.length, 1)
+  } finally { await runtime.dispose(); await context.close() }
+})
+
+test("public navigation review exports only observed safe same-origin static paths and never clicks", async () => {
+  const { context, page, submissions } = await fixture()
+  try {
+    await page.locator("body").evaluate((body) => body.insertAdjacentHTML("beforeend", `
+      <a href="/chat">AI Chat</a><a href="/auth/google">Continue with Google</a>
+      <a href="/chat?token=private">Chat</a><a href="/chat#private">Chat</a>
+      <a href="/chat/12345678-1234-1234-1234-123456789abc">Chat</a>
+      <a href="https://example.com/auth">Log in</a><a href="/billing">Start free trial</a>`))
+    const before = page.url()
+    const result = await reviewPublicNavigation(page)
+    assert.deepEqual(result.links, [{ label: "AI Chat", path: "/chat" }, { label: "Continue with Google", path: "/auth/google" }])
+    assert.equal(page.url(), before)
+    assert.equal(JSON.stringify(result).includes("private"), false)
+    assert.equal(submissions.length, 0)
   } finally { await context.close() }
 })

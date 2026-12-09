@@ -54,6 +54,20 @@ export async function reviewModelPicker(page, siteId) {
     return { status: "opened-no-selection-or-message", controls: controls.filter((row) => row.visible).slice(0, 30) }
   } finally { await page.keyboard.press("Escape") }
 }
+// Read navigation targets only from the public page. Never export query/hash,
+// cross-origin auth URLs or conversation IDs, and never follow these links here.
+export async function reviewPublicNavigation(page) {
+  const links = await page.locator("a[href]").evaluateAll((nodes) => nodes.flatMap((node) => {
+    const label = (node.innerText || node.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim()
+    if (!/^(?:Ask AI|AI Chat|Chat|Start chatting|Start chat|Try now|Get started|Log in|Login|Sign in|Continue with Google)$/i.test(label)) return []
+    const url = new URL(node.href)
+    if (url.origin !== location.origin || url.search || url.hash || !/^\/[a-zA-Z/-]{0,80}$/.test(url.pathname)) return []
+    return [{ label, path: url.pathname }]
+  }))
+  const controls = await page.locator('button, [role="button"], [role="textbox"], textarea, [contenteditable="true"]').evaluateAll(publicControlMetadata)
+  return { links: links.slice(0, 12), actions: controls.filter((row) => row.visible &&
+    (row.editable || row.tag === "textarea" || /send|new chat|new conversation|google|model|ask ai|trial|log in|login/i.test(`${row.text || ""} ${row.attributes["aria-label"] || ""}`))).slice(0, 16) }
+}
 export async function reviewPublicUI() {
   if (process.env.CI !== "true" || process.env.MULTIVERSE_PUBLIC_UI_REVIEW !== "yes") throw new Error("PUBLIC_UI_REVIEW_OPT_IN_REQUIRED")
   const report = { format: "multiverse-public-ui-review-v1", timestamp: new Date().toISOString(),
@@ -88,6 +102,7 @@ export async function reviewPublicUI() {
             row.status = "public-dom-collected-not-chat-verified"
             row.controls = await page.locator('button, a, textarea, input, select, label, option, [contenteditable="true"], [role="menuitemradio"], [role="option"]').evaluateAll(publicControlMetadata)
             row.modelPicker = await reviewModelPicker(page, site.id)
+            if (["askai", "arena", "infinall"].includes(site.id)) row.publicNavigation = await reviewPublicNavigation(page)
             // Read the existing mapped native select without changing selection.
             if (site.id === "g4f" && site.selectors.modelSelect) {
               try {

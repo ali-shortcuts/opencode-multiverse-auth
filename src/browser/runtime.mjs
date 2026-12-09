@@ -200,17 +200,22 @@ export class BrowserRuntime {
       }
       const abort = () => { void page.close().catch(() => {}) }
       signal?.addEventListener("abort", abort, { once: true })
+      let browserStage = "open-conversation"
       try {
         signal?.throwIfAborted()
         if (!entry) {
           await page.goto(this.site.url, { waitUntil: "domcontentloaded", timeout: 45_000 })
+          browserStage = "new-chat"
           await freshChat(page, this.site, this.selectors)
+          browserStage = "conversation-catalogue"
           const models = await discoverModels(page, this.site, this.selectors)
           const model = models.get(request.model)
           if (!model) throw new Error("BROWSER_MODEL_UNAVAILABLE: refresh the model list")
+          browserStage = "select-model"
           await selectModel(page, this.selectors, model)
           entry = await pool.create(page, identity)
         } else {
+          browserStage = "validate-continuation"
           await assertReady(page, this.site, this.selectors)
           const answers = page.locator(this.selectors.assistant).filter({ visible: true })
           if (await answers.count() !== entry.answers || digest((await answers.last().innerText()).trim()) !== entry.answerHash) throw new Error("BROWSER_CONVERSATION_CONFLICT")
@@ -224,7 +229,8 @@ export class BrowserRuntime {
           }
         }
         const nextPrompt = found ? transcriptOf([request.messages.at(-1)]) : prompt
-        const text = await sendChat(page, this.site, this.selectors, {
+        browserStage = "send-and-wait"
+        const text = await this.sendTurn(page, {
           prompt: nextPrompt, signal, timeoutMs: this.options.timeoutMs || 120_000,
           expectedAnswers: entry.answers, onSubmit: () => { entry.submitted = true }
         })
@@ -232,6 +238,14 @@ export class BrowserRuntime {
         pool.complete(entry, keys, text)
         return { text, conversationId: entry.id, cached: false }
       } catch (error) {
+        // Bounded structural diagnostics only; never export page content,
+        // selectors, URLs, profile IDs, prompts or raw browser exception text.
+        if (error instanceof Error && Object.isExtensible(error)) {
+          Object.defineProperties(error, {
+            browserStage: { value: browserStage, configurable: true },
+            dispatchAttempted: { value: entry?.submitted === true, configurable: true }
+          })
+        }
         if (entry) {
           if (entry.submitted) pool.markUncertain(keys)
           await pool.retire(entry)
@@ -239,6 +253,9 @@ export class BrowserRuntime {
         throw error
       } finally { signal?.removeEventListener("abort", abort) }
     }, signal)
+  }
+  async sendTurn(page, options) {
+    return sendChat(page, this.site, this.selectors, options)
   }
   async closeConversation(profile, key, agent = "") {
     return this.serial(profile, () => this.pool(profile).close(key, agent))

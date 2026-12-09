@@ -3,7 +3,6 @@
 import { chromium } from "playwright-core"
 import { mkdir, writeFile } from "node:fs/promises"
 import { pathToFileURL } from "node:url"
-import { freshChat, discoverModels, selectModel } from "../src/browser/ui.mjs"
 import { siteById } from "../src/browser/sites.mjs"
 import { setTimeout as delay } from "node:timers/promises"
 import { BrowserRuntime } from "../src/browser/runtime.mjs"
@@ -45,17 +44,15 @@ export async function reviewGemmaBridge() {
     if (selected.length !== 1) throw new Error("BROWSER_CURRENT_MODEL_AMBIGUOUS")
     report.selectedUiLabel = selected[0].name
     if (preparationOnly) {
-      report.stage = "prepare-new-tab"
-      const page = await context.newPage()
-      await page.goto(siteById("gemma").url, { waitUntil: "domcontentloaded", timeout: 35000 })
-      report.stage = "prepare-new-chat"
-      await freshChat(page, siteById("gemma"), GEMMA_CANDIDATE)
-      report.stage = "prepare-new-tab-catalogue"
-      const newModels = await discoverModels(page, siteById("gemma"), GEMMA_CANDIDATE)
-      const match = newModels.get(selected[0].id)
-      if (!match) throw new Error("BROWSER_MODEL_UNAVAILABLE")
-      report.stage = "prepare-model-selection"
-      await selectModel(page, GEMMA_CANDIDATE, match)
+      // Exercise the EXACT runtime path (including its second catalogue read),
+      // stopping before composer fill/click. Never retry an uncertain guest turn.
+      runtime.sendTurn = async () => { throw new Error("BROWSER_RESEARCH_NO_DISPATCH") }
+      report.stage = "prepare-runtime-path"
+      try {
+        await runtime.chatTurn(profile, { model: selected[0].id, messages: [{ role: "user", content: "Reply with the single word OK." }] })
+      } catch (error) {
+        if (error.message !== "BROWSER_RESEARCH_NO_DISPATCH") throw error
+      }
       report.stage = "preparation-complete-no-dispatch"
       report.dispatchAttempted = false
     } else {
@@ -83,6 +80,8 @@ export async function reviewGemmaBridge() {
   } catch (error) {
     report.error = String(error.message).match(/^BROWSER_[A-Z_]+|net::[A-Z_]+/)?.[0] || "GEMMA_BRIDGE_REVIEW_FAILED"
     report.errorType = error.name
+    if (typeof error.browserStage === "string") report.runtimeStage = error.browserStage
+    if (typeof error.dispatchAttempted === "boolean") report.dispatchAttempted = error.dispatchAttempted
     if (report.stage === "discover-models" || preparationOnly) {
       // Clean guest page, before any dispatch. Keep only a bounded first line
       // to distinguish selector/JS errors; no stack, paths, URLs or identifiers.
