@@ -10,6 +10,15 @@ export async function uniqueVisible(page, selector) {
   if (await target.count() !== 1) throw new Error("BROWSER_LAYOUT_CHANGED: expected one visible control; update the selector map")
   return target
 }
+// Never force an interaction through a consent, payment or other overlay.
+// Classify only Playwright's observed pointer interception, not website text.
+export async function clickUIControl(control, { timeoutMs = 10000, trial = false } = {}) {
+  try { await control.click({ timeout: timeoutMs, ...(trial ? { trial: true } : {}) }) }
+  catch (error) {
+    if (error?.name === "TimeoutError" && /intercepts pointer events/.test(String(error.message))) throw new Error("BROWSER_CONTROL_OBSTRUCTED: resolve the website overlay manually; no forced click or bypass")
+    throw error
+  }
+}
 export async function assertReady(page, site, selectors) {
   assertSite(page, site)
   requireChatMapping(selectors)
@@ -21,7 +30,7 @@ export async function assertReady(page, site, selectors) {
 export async function freshChat(page, site, selectors) {
   assertSite(page, site)
   const button = await uniqueVisible(page, selectors.newChat)
-  await button.click({ timeout: 10_000 })
+  await clickUIControl(button)
   await page.locator(selectors.composer).filter({ visible: true }).waitFor({ state: "visible", timeout: 15_000 })
   await assertReady(page, site, selectors)
   // A SPA may reset/re-render its model picker just after New Chat returns.
@@ -40,6 +49,15 @@ export async function freshChat(page, site, selectors) {
   } while (Date.now() < settledAt)
 }
 const modelId = (value) => `ui-${createHash("sha256").update(value).digest("hex").slice(0, 32)}`
+async function openModelPicker(page, selectors) {
+  const trigger = await uniqueVisible(page, selectors.modelTrigger)
+  const options = page.locator(selectors.modelOptions).filter({ visible: true })
+  // Connection/continuation may find the reviewed menu already open. Toggling
+  // it again would close it and produce a misleading catalogue timeout.
+  if (await trigger.getAttribute("aria-expanded") !== "true" && !await options.count()) await clickUIControl(trigger)
+  await options.first().waitFor({ state: "visible", timeout: 10_000 })
+  return options
+}
 export async function discoverModels(page, site, selectors) {
   await assertReady(page, site, selectors)
   return discoverUIModels(page, site, selectors)
@@ -67,9 +85,8 @@ export async function discoverUIModels(page, site, selectors) {
       await delay(100)
     } while (Date.now() < deadline)
   } else if (selectors.modelTrigger && selectors.modelOptions && selectors.modelIdAttribute) {
-    await (await uniqueVisible(page, selectors.modelTrigger)).click({ timeout: 10_000 })
     try {
-      await page.locator(selectors.modelOptions).filter({ visible: true }).first().waitFor({ state: "visible", timeout: 10_000 })
+      await openModelPicker(page, selectors)
       rows = await page.locator(selectors.modelOptions).filter({ visible: true }).evaluateAll((options, attribute) => options
         .filter((option) => !option.disabled && option.getAttribute("aria-disabled") !== "true")
         .map((option) => ({
@@ -124,9 +141,7 @@ export async function selectModel(page, selectors, model, { preserveCurrent = fa
   // can prove the current choice without reselecting and resetting a thread.
   if (selectors.modelIdAttribute === "text" && (await trigger.innerText()).replace(/\s+/g, " ").trim() === model.name) return
   if (preserveCurrent && selectors.modelIdAttribute === "text") throw new Error("BROWSER_CONVERSATION_CONFLICT")
-  await trigger.click({ timeout: 10_000 })
-  const options = page.locator(selectors.modelOptions).filter({ visible: true })
-  await options.first().waitFor({ state: "visible", timeout: 10_000 })
+  const options = await openModelPicker(page, selectors)
   const matches = []
   for (let i = 0; i < await options.count(); i++) {
     const option = options.nth(i)
@@ -146,7 +161,7 @@ export async function selectModel(page, selectors, model, { preserveCurrent = fa
     await options.first().waitFor({ state: "hidden", timeout: 5000 })
     throw new Error("BROWSER_CONVERSATION_CONFLICT")
   }
-  await matches[0].click({ timeout: 10_000 })
+  await clickUIControl(matches[0])
 }
 export function transcriptOf(messages) {
   if (!Array.isArray(messages) || !messages.length || messages.length > 200) throw new Error("INVALID_MESSAGES")
@@ -183,6 +198,7 @@ export async function sendChat(page, site, selectors, { prompt, signal, timeoutM
   if (await page.locator(selectors.assistant).filter({ visible: true }).count() !== expectedAnswers) throw new Error("BROWSER_CHAT_NOT_EMPTY")
   const input = await uniqueVisible(page, selectors.composer)
   const send = await uniqueVisible(page, selectors.send)
+  await clickUIControl(input, { timeoutMs: 2000, trial: true })
   await input.fill(prompt, { timeout: 10_000 })
   // React/debounced composers can enable Send after the input event returns.
   // Only observe that same control; never click a disabled button or retry Send.
@@ -198,7 +214,7 @@ export async function sendChat(page, site, selectors, { prompt, signal, timeoutM
   signal?.throwIfAborted()
   // Exactly one submit. No retries or alternate provider fallback after a click.
   onSubmit?.()
-  await send.click({ timeout: 10_000 })
+  await clickUIControl(send)
   const deadline = Date.now() + timeoutMs
   let sawBusy = false, completionCandidate = null
   while (Date.now() < deadline) {

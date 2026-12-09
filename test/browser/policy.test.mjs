@@ -146,3 +146,7 @@ test("browser action timeouts expose a bounded actionable code, never raw URLs o
   expect(safeFailure(error)).toBe("BROWSER_UI_TIMEOUT")
   expect(safeFailure(new Error("BROWSER_UI_TIMEOUT: private diagnostic"))).toBe("BROWSER_UI_TIMEOUT")
 })
+
+test("overlay diagnostics are classified without exporting the browser call log", () => {
+  expect(safeFailure(new Error("BROWSER_CONTROL_OBSTRUCTED: private selector details"))).toBe("BROWSER_CONTROL_OBSTRUCTED")
+})

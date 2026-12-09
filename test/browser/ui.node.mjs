@@ -13,7 +13,7 @@ import { newProfileId, profilePath } from "../../src/browser/profiles.mjs"
 import { mkdtemp, rm, realpath } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { assertReady, freshChat, discoverModels, discoverUIModels, sendChat, selectModel } from "../../src/browser/ui.mjs"
+import { clickUIControl, assertReady, freshChat, discoverModels, discoverUIModels, sendChat, selectModel } from "../../src/browser/ui.mjs"
 
 let browser
 before(async () => {
@@ -996,5 +996,34 @@ test("debounced Send enablement is observed without a disabled click or duplicat
     const answer = await sendChat(page, site, selectors, { prompt: "one turn", timeoutMs: 2000 })
     assert.equal(answer, "Fixture answer")
     assert.equal(submissions.length, 1)
+  } finally { await context.close() }
+})
+
+test("a covering website overlay blocks UI interaction without force, removal or dispatch", async () => {
+  const { context, page, submissions } = await fixture()
+  try {
+    await page.locator("body").evaluate((body) => body.insertAdjacentHTML("beforeend", '<div id="site-overlay" style="position:fixed;inset:0;background:white;z-index:9999">Site gate</div>'))
+    await assert.rejects(clickUIControl(page.locator("#new"), { timeoutMs: 500 }), /BROWSER_CONTROL_OBSTRUCTED/)
+    assert.equal(await page.locator("#site-overlay").isVisible(), true)
+    assert.equal(submissions.length, 0)
+  } finally { await context.close() }
+})
+
+test("an already-open reviewed model picker is read, not toggled closed", async () => {
+  const { context, page, submissions } = await fixture()
+  const custom = { ...selectors, modelSelect: undefined, modelTrigger: "#open-picker", modelOptions: '[role="menuitemradio"]', modelIdAttribute: "data-testid" }
+  try {
+    await page.locator("body").evaluate((body) => {
+      body.insertAdjacentHTML("beforeend", '<button id="open-picker" aria-expanded="true">Models</button><section id="open-options"><button role="menuitemradio" data-testid="a" aria-checked="true">A</button></section>')
+      window.triggerClicks = 0
+      const trigger = document.getElementById("open-picker"), menu = document.getElementById("open-options")
+      trigger.onclick = () => { window.triggerClicks++; menu.hidden = !menu.hidden; trigger.setAttribute("aria-expanded", String(!menu.hidden)) }
+      document.addEventListener("keydown", (event) => { if (event.key === "Escape") { menu.hidden = true; trigger.setAttribute("aria-expanded", "false") } })
+    })
+    const models = await discoverModels(page, site, custom)
+    assert.equal(models.size, 1)
+    assert.equal(await page.evaluate(() => window.triggerClicks), 0)
+    assert.equal(await page.locator("#open-options").isVisible(), false)
+    assert.equal(submissions.length, 0)
   } finally { await context.close() }
 })
