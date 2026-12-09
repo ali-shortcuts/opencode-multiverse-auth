@@ -1,5 +1,6 @@
 // Opt-in, read-only public UI research in a clean CI browser. NOT acceptance.
-// Never loads a user's profile, signs in, types, clicks, or submits messages.
+// Never loads a user's profile, signs in, types, or submits messages.
+// May open only the reviewed model-picker triggers below; no option is selected.
 import { chromium } from "playwright-core"
 import { mkdir, writeFile } from "node:fs/promises"
 import { resolve } from "node:path"
@@ -12,27 +13,50 @@ import { assertReady, discoverModels } from "../src/browser/ui.mjs"
 export function publicControlMetadata(nodes) {
   const clean = (value) => typeof value === "string" ? value.replace(/\s+/g, " ").trim()
     .replace(/https?:\/\/\S+|[\w.+-]+@[\w.-]+\.[a-z]{2,}|[a-f0-9]{8}-[a-f0-9-]{27,}|[a-f0-9]{32,}/gi, "[redacted]").slice(0, 160) : null
-  return nodes.slice(0, 240).map((node) => {
+  const rows = nodes.slice(0, 2000).map((node) => {
     const attributes = {}
-    for (const name of ["role", "aria-label", "aria-haspopup", "aria-expanded", "aria-disabled", "aria-checked", "type", "data-testid", "data-test", "name"]) {
+    for (const name of ["role", "aria-label", "aria-haspopup", "aria-expanded", "aria-disabled", "aria-checked", "type", "data-testid", "data-test", "data-model-id", "data-value", "name"]) {
       const value = clean(node.getAttribute(name))
       if (value) attributes[name] = value
     }
+    if (["BUTTON", "OPTION"].includes(node.tagName) && node.getAttribute("value")) attributes.value = clean(node.getAttribute("value"))
     const id = node.id || ""
     if (/^[a-zA-Z_][a-zA-Z0-9_-]{0,70}$/.test(id) && !/[a-f0-9]{24,}|\d{8,}/i.test(id)) attributes.id = id
     const style = node.ownerDocument.defaultView.getComputedStyle(node)
     const tag = node.tagName.toLowerCase()
-    return { tag, attributes,
+    return { tag, attributes, editable: !!node.isContentEditable,
       // No text from textareas, inputs, contenteditable, or page/chat containers.
       text: ["button", "a", "label", "option"].includes(tag) && (node.textContent || "").length <= 200 ? clean(node.textContent) : null,
       visible: !!node.getClientRects().length && !["hidden", "collapse"].includes(style.visibility),
       disabled: node.matches(":disabled") || node.getAttribute("aria-disabled") === "true" }
   })
+  const priority = (row) => (row.visible ? 0 : 100) + (row.tag === "textarea" || row.editable ? 0 : row.tag === "select" ? 1 : row.tag === "button" ? 2 : row.tag === "input" ? 3 : row.tag === "option" ? 5 : 4)
+  return rows.sort((a, b) => priority(a) - priority(b)).slice(0, 240)
+}
+
+// These triggers were observed on clean live public pages in run 48335131492.
+// They are research candidates, NOT complete production chat mappings.
+export const REVIEW_PICKERS = Object.freeze({
+  duckai: 'button[data-testid="model-picker-button"]',
+  gemma: 'button[aria-haspopup="menu"]',
+  arena: 'button:has-text("Model")[aria-haspopup="dialog"]'
+})
+export async function reviewModelPicker(page, siteId) {
+  const selector = REVIEW_PICKERS[siteId]
+  if (!selector) return { status: "not-reviewed" }
+  const trigger = page.locator(selector).filter({ visible: true })
+  if (await trigger.count() !== 1 || !await trigger.isEnabled()) return { status: "missing-or-ambiguous-trigger" }
+  await trigger.click({ timeout: 5000 })
+  try {
+    await delay(700)
+    const controls = await page.locator('[role="menu"], [role="listbox"], [role="dialog"], [role="option"], [role="menuitemradio"], [role="radio"], input[type="radio"], [role="dialog"] button').evaluateAll(publicControlMetadata)
+    return { status: "opened-no-selection-or-message", controls: controls.filter((row) => row.visible).slice(0, 30) }
+  } finally { await page.keyboard.press("Escape") }
 }
 export async function reviewPublicUI() {
   if (process.env.CI !== "true" || process.env.MULTIVERSE_PUBLIC_UI_REVIEW !== "yes") throw new Error("PUBLIC_UI_REVIEW_OPT_IN_REQUIRED")
   const report = { format: "multiverse-public-ui-review-v1", timestamp: new Date().toISOString(),
-    scope: "clean anonymous public pages only; no login/click/typing/chat; not acceptance", sites: [] }
+    scope: "clean anonymous public pages only; no login/typing/chat; reviewed model-picker opening only; not acceptance", sites: [] }
   let browser
   try {
     // CI-only disposable browser, same sandbox setting as the fixture suite.
@@ -41,6 +65,12 @@ export async function reviewPublicUI() {
     browser = await chromium.launch({ headless: false, chromiumSandbox: false })
     for (const site of SITES) {
       const row = { id: site.id, liveChatVerified: false }
+      if (site.id === "t3-chat") {
+        row.status = "skipped-prior-429-no-retry"
+        report.sites.push(row)
+        console.log(`::notice title=Public UI ${site.id} (not acceptance)::${JSON.stringify(row)}`)
+        continue
+      }
       const context = await browser.newContext({ acceptDownloads: false })
       try {
         const page = await context.newPage()
@@ -55,8 +85,9 @@ export async function reviewPublicUI() {
           if (challenge) row.status = "possible-challenge-stop"
           else {
             row.status = "public-dom-collected-not-chat-verified"
-            row.controls = await page.locator('button, a, textarea, input, select, label, option, [role="menuitemradio"], [role="option"]').evaluateAll(publicControlMetadata)
-            // Only the existing reviewed native select is read. No picker clicks.
+            row.controls = await page.locator('button, a, textarea, input, select, label, option, [contenteditable="true"], [role="menuitemradio"], [role="option"]').evaluateAll(publicControlMetadata)
+            row.modelPicker = await reviewModelPicker(page, site.id)
+            // Read the existing mapped native select without changing selection.
             if (site.id === "g4f" && site.selectors.modelSelect) {
               try {
                 await assertReady(page, site, site.selectors)
@@ -74,8 +105,8 @@ export async function reviewPublicUI() {
       console.log(`${site.id}: ${row.status}${row.error ? ` (${row.error})` : ""}; liveChatVerified=false`)
       // Duplicate a bounded clean-public-page summary in check annotations so
       // evidence remains accessible when artifact-storage hosts are unavailable.
-      const notice = { ...row, controls: row.controls?.slice(0, 90), currentMappedCatalogue: row.currentMappedCatalogue?.slice(0, 20) }
-      while (Buffer.byteLength(JSON.stringify(notice)) > 40000 && notice.controls?.length) notice.controls.pop()
+      const notice = { ...row, controls: row.controls?.slice(0, 90), currentMappedCatalogue: row.currentMappedCatalogue?.slice(0, 8), modelPicker: row.modelPicker ? { ...row.modelPicker, controls: row.modelPicker.controls?.slice(0, 8) } : undefined }
+      while (Buffer.byteLength(JSON.stringify(notice)) > 3300 && notice.controls?.length) notice.controls.pop()
       notice.noticeTruncated = (notice.controls?.length ?? 0) < (row.controls?.length ?? 0)
       const message = JSON.stringify(notice).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A")
       console.log(`::notice title=Public UI ${site.id} (not acceptance)::${message}`)
