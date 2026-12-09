@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { SITES, siteById, isSitePage, selectorMap, requireChatMapping } from "../../src/browser/sites.mjs"
 import { validateOptions, profileOf, BrowserRuntime } from "../../src/browser/runtime.mjs"
 import { newProfileId, profilePath } from "../../src/browser/profiles.mjs"
-import { transcriptOf, hasActiveGeneration } from "../../src/browser/ui.mjs"
+import { transcriptOf, hasActiveGeneration, discoverUIModels } from "../../src/browser/ui.mjs"
 import { safeFailure, responseFor, defineBrowserProvider } from "../../src/browser/provider.mjs"
 
 const uuid = newProfileId()
@@ -149,4 +149,17 @@ test("browser action timeouts expose a bounded actionable code, never raw URLs o
 
 test("overlay diagnostics are classified without exporting the browser call log", () => {
   expect(safeFailure(new Error("BROWSER_CONTROL_OBSTRUCTED: private selector details"))).toBe("BROWSER_CONTROL_OBSTRUCTED")
+})
+
+test("blocked model-picker opening never sends Escape to an unrelated website gate", async () => {
+  const keys = []
+  const blocked = new Error("A website dialog intercepts pointer events")
+  blocked.name = "TimeoutError"
+  const control = (values) => { const locator = { filter: () => locator, ...values }; return locator }
+  const input = control({ count: async () => 1, isEditable: async () => true })
+  const trigger = control({ count: async () => 1, getAttribute: async () => "false", click: async () => { throw blocked } })
+  const options = control({ count: async () => 0 })
+  const page = { url: () => "https://duck.ai/", locator: (selector) => ({ "#input": input, "#trigger": trigger, "#options": options })[selector], keyboard: { press: async (key) => keys.push(key) } }
+  await expect(discoverUIModels(page, siteById("duckai"), { composer: "#input", modelTrigger: "#trigger", modelOptions: "#options", modelIdAttribute: "data-testid" })).rejects.toThrow("BROWSER_CONTROL_OBSTRUCTED")
+  expect(keys).toEqual([])
 })

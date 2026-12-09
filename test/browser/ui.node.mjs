@@ -1080,7 +1080,7 @@ test("focused Duck diagnostic refuses unconfirmed model selection before filling
   const { context, page, submissions } = await duckDiagnosticFixture({ acceptSelection: false })
   const report = { id: "duckai", liveChatVerified: false, dispatchCount: 0 }
   try {
-    await assert.rejects(inspectDuckDiagnostic(page, report), /BROWSER_MODEL_SELECTION_NOT_CONFIRMED/)
+    await assert.rejects(inspectDuckDiagnostic(page, report), /BROWSER_MODEL_UNAVAILABLE/)
     assert.equal(report.dispatchCount, 0)
     assert.equal(await page.locator("textarea").inputValue(), "")
     assert.equal(submissions.length, 0)
@@ -1111,5 +1111,36 @@ test("Duck diagnostic prepare mode records selection but never fills or submits"
     assert.equal(await page.locator("textarea").inputValue(), "")
     assert.equal(submissions.length, 0)
     assert.equal(phases.includes("dispatch-marked-before-click"), false)
+  } finally { await context.close() }
+})
+
+test("text-identity selection does not assume an ignored option click changed the model", async () => {
+  const { context, page, submissions } = await fixture()
+  const custom = { ...selectors, modelSelect: undefined, modelTrigger: "#ignored-trigger", modelOptions: '[role="menuitem"]', modelIdAttribute: "text" }
+  try {
+    await page.locator("body").evaluate((body) => {
+      body.insertAdjacentHTML("beforeend", '<button id="ignored-trigger">A</button><section id="ignored-menu" hidden><div role="menuitem">A</div><div role="menuitem">B</div></section>')
+      document.getElementById("ignored-trigger").onclick = () => document.getElementById("ignored-menu").hidden = false
+      document.querySelectorAll('[role="menuitem"]').forEach((node) => node.onclick = () => document.getElementById("ignored-menu").hidden = true)
+      document.addEventListener("keydown", (event) => { if (event.key === "Escape") document.getElementById("ignored-menu").hidden = true })
+    })
+    const models = await discoverModels(page, site, custom)
+    await assert.rejects(selectModel(page, custom, [...models.values()][1]), /BROWSER_MODEL_UNAVAILABLE/)
+    assert.equal(await page.locator("#ignored-trigger").innerText(), "A")
+    assert.equal(await page.locator("#ignored-menu").isVisible(), false)
+    assert.equal(submissions.length, 0)
+  } finally { await context.close() }
+})
+
+test("two checked model radios are rejected as ambiguous before any model activation or Send", async () => {
+  const { inspectDuckDiagnostic } = await import("../../scripts/review-duckai-diagnostic.mjs")
+  const { context, page, submissions } = await duckDiagnosticFixture()
+  const report = { id: "duckai", liveChatVerified: false, dispatchCount: 0 }
+  try {
+    await page.locator('[data-testid="model-picker-row-mistral-small-2603"]').evaluate((node) => node.setAttribute("aria-checked", "true"))
+    await assert.rejects(inspectDuckDiagnostic(page, report), /BROWSER_MODEL_UNAVAILABLE/)
+    assert.equal(report.dispatchCount, 0)
+    assert.equal(await page.locator("textarea").inputValue(), "")
+    assert.equal(submissions.length, 0)
   } finally { await context.close() }
 })

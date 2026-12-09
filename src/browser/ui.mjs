@@ -93,12 +93,7 @@ export async function discoverUIModels(page, site, selectors) {
           value: attribute === "text" ? option.innerText.replace(/\s+/g, " ").trim() : option.getAttribute(attribute),
           name: option.innerText.split(/\r?\n/).map((line) => line.trim()).find(Boolean)
         })), selectors.modelIdAttribute)
-    } finally {
-      await page.keyboard.press("Escape")
-      // Escape can start an exit transition. A subsequent catalogue read must
-      // not toggle the still-closing menu and then wait on a closed picker.
-      await page.locator(selectors.modelOptions).filter({ visible: true }).first().waitFor({ state: "hidden", timeout: 5000 })
-    }
+    } finally { await dismissModelPicker(page, selectors) }
   } else {
     // An explicitly labelled current selection, not an invented catalogue.
     return new Map([["current", { id: "current", name: "Current website model (catalogue not mapped)", value: null }]])
@@ -126,6 +121,28 @@ export async function discoverUIModels(page, site, selectors) {
   if (!models.size) throw new Error("BROWSER_CATALOGUE_UNAVAILABLE")
   return models
 }
+async function dismissModelPicker(page, selectors) {
+  const options = page.locator(selectors.modelOptions).filter({ visible: true })
+  const trigger = page.locator(selectors.modelTrigger).filter({ visible: true })
+  const expanded = await trigger.count() === 1 && await trigger.getAttribute("aria-expanded") === "true"
+  // Own only the mapped menu. If opening was blocked by a different overlay,
+  // Escape must not silently dismiss that unrelated consent/payment dialog.
+  if (!expanded && !await options.count()) return
+  await page.keyboard.press("Escape")
+  await options.first().waitFor({ state: "hidden", timeout: 5000 })
+}
+async function exactModelOption(options, selectors, model) {
+  const count = await options.count()
+  if (count > 2000) throw new Error("BROWSER_MODEL_UNAVAILABLE")
+  const matches = []
+  for (let i = 0; i < count; i++) {
+    const option = options.nth(i)
+    const value = selectors.modelIdAttribute === "text" ? (await option.innerText()).replace(/\s+/g, " ").trim() : await option.getAttribute(selectors.modelIdAttribute)
+    if (value === model.value) matches.push(option)
+  }
+  if (matches.length !== 1 || !await matches[0].isEnabled()) throw new Error("BROWSER_MODEL_UNAVAILABLE")
+  return matches[0]
+}
 export async function selectModel(page, selectors, model, { preserveCurrent = false } = {}) {
   if (model.value === null) return
   if (selectors.modelSelect) {
@@ -137,32 +154,40 @@ export async function selectModel(page, selectors, model, { preserveCurrent = fa
     return
   }
   const trigger = await uniqueVisible(page, selectors.modelTrigger)
-  // Text-mode discovery rejects duplicate names, so the exact displayed name
-  // can prove the current choice without reselecting and resetting a thread.
-  if (selectors.modelIdAttribute === "text" && (await trigger.innerText()).replace(/\s+/g, " ").trim() === model.name) return
-  if (preserveCurrent && selectors.modelIdAttribute === "text") throw new Error("BROWSER_CONVERSATION_CONFLICT")
-  const options = await openModelPicker(page, selectors)
-  const matches = []
-  for (let i = 0; i < await options.count(); i++) {
-    const option = options.nth(i)
-    const value = selectors.modelIdAttribute === "text" ? (await option.innerText()).replace(/\s+/g, " ").trim() : await option.getAttribute(selectors.modelIdAttribute)
-    if (value === model.value) matches.push(option)
-  }
-  if (matches.length !== 1 || !await matches[0].isEnabled()) throw new Error("BROWSER_MODEL_UNAVAILABLE")
-  if (await matches[0].getAttribute("aria-checked") === "true") {
-    // Radio pickers expose the current model explicitly. Reselecting it can
-    // reset a live website thread, so dismiss without activating that option.
-    await page.keyboard.press("Escape")
-    await options.first().waitFor({ state: "hidden", timeout: 5000 })
+  const displayedName = async () => (await trigger.innerText()).replace(/\s+/g, " ").trim()
+  if (selectors.modelIdAttribute === "text" && await displayedName() === model.name) {
+    if (await page.locator(selectors.modelOptions).filter({ visible: true }).count()) await dismissModelPicker(page, selectors)
     return
   }
-  if (preserveCurrent) {
-    await page.keyboard.press("Escape")
-    await options.first().waitFor({ state: "hidden", timeout: 5000 })
-    throw new Error("BROWSER_CONVERSATION_CONFLICT")
+  if (preserveCurrent && selectors.modelIdAttribute === "text") throw new Error("BROWSER_CONVERSATION_CONFLICT")
+  let verifyRadio = false
+  try {
+    const options = await openModelPicker(page, selectors)
+    const match = await exactModelOption(options, selectors, model)
+    const checked = await match.getAttribute("aria-checked")
+    if (checked === "true") {
+      if (await options.and(page.locator('[aria-checked="true"]')).count() !== 1) throw new Error("BROWSER_MODEL_UNAVAILABLE")
+      return // finally dismisses without resetting a live thread
+    }
+    if (preserveCurrent) throw new Error("BROWSER_CONVERSATION_CONFLICT")
+    verifyRadio = checked !== null
+    await clickUIControl(match)
+  } finally { await dismissModelPicker(page, selectors) }
+  if (selectors.modelIdAttribute === "text") {
+    const deadline = Date.now() + 2000
+    while (await displayedName() !== model.name && Date.now() < deadline) await delay(100)
+    if (await displayedName() !== model.name) throw new Error("BROWSER_MODEL_UNAVAILABLE: website selection was not confirmed")
+  } else if (verifyRadio) {
+    // A click is not proof that a website accepted the model. Reopen read-only
+    // and require one checked matching radio before any prompt can be sent.
+    try {
+      const options = await openModelPicker(page, selectors)
+      const match = await exactModelOption(options, selectors, model)
+      if (await match.getAttribute("aria-checked") !== "true" || await options.and(page.locator('[aria-checked="true"]')).count() !== 1) throw new Error("BROWSER_MODEL_UNAVAILABLE: website selection was not confirmed")
+    } finally { await dismissModelPicker(page, selectors) }
   }
-  await clickUIControl(matches[0])
 }
+
 export function transcriptOf(messages) {
   if (!Array.isArray(messages) || !messages.length || messages.length > 200) throw new Error("INVALID_MESSAGES")
   let size = 0
