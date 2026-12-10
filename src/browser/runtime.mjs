@@ -322,7 +322,16 @@ export class BrowserRuntime {
     const keys = messageKeys(request.messages)
     if (typeof request.model !== "string") throw new Error("BROWSER_MODEL_REQUIRED")
     if (request.n !== undefined && request.n !== 1) throw new Error("BROWSER_SINGLE_RESPONSE_ONLY")
-    for (const key of ["response_format", "temperature", "top_p", "max_tokens", "max_completion_tokens", "seed", "stop"]) if (request[key] !== undefined) throw new Error(`BROWSER_UNSUPPORTED_PARAMETER: ${key}`)
+    // Sampling/token parameters the website UI cannot honor (response_format,
+    // temperature, top_p, max_tokens, max_completion_tokens, seed, stop)
+    // are ACCEPTED AND IGNORED, never rejected: the site decides sampling
+    // and reply length, and every standard AI SDK caller may send them.
+    // Magpie's "Test models" always sends max_tokens: 16 on its Chat probe
+    // (yetone/magpie internal/provider/test.go tinyBody); rejecting it made
+    // every model fail the test with 400 BROWSER_UNSUPPORTED_PARAMETER
+    // although discovery worked. Tool calling and multi-response (n) are
+    // still rejected above because they change what is sent, not
+    // only how the site samples it.
     const identity = { key: scope.key ?? request.conversation_id ?? null, agent: scope.agent ?? "", model: request.model, keys }
     if (identity.key !== null && !validConversationKey(identity.key) || identity.agent && !/^[a-f0-9]{64}$/.test(identity.agent)) throw new Error("BROWSER_INVALID_CONVERSATION")
     return this.serial(profile, async () => {
