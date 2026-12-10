@@ -1,3 +1,5 @@
+import { navigateSite, navigationFailureCode } from "./navigation.mjs"
+
 // Import only the user's selected site's session cookies INTO its browser.
 // No Google cookie import, token extraction, HTTP Cookie headers or file writes.
 export const MAX_COOKIE_BYTES = 64 * 1024
@@ -50,9 +52,14 @@ export function createSiteCookieImporter(context, page, site) {
     attempted = true
     try {
       await context.addCookies(cookies)
-      await page.goto(site.url, { waitUntil: "domcontentloaded", timeout: 45_000 })
-    } catch {
-      throw new Error("COOKIE_IMPORT_RESTART_REQUIRED")
+      await navigateSite(page, site)
+    } catch (error) {
+      const failure = new Error("COOKIE_IMPORT_RESTART_REQUIRED")
+      const access = navigationFailureCode(error)
+      // A safe structural reason may explain the failed navigation, but never
+      // retain a raw cause/URL/cookie or permit a second mutation in this profile.
+      if (access) Object.defineProperty(failure, "browserAccessCode", { value: access })
+      throw failure
     }
   }
 }

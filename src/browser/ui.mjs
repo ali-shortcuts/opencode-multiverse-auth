@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { setTimeout as delay } from "node:timers/promises"
 import { isSitePage, requireChatMapping } from "./sites.mjs"
+import { assertNavigationAllowed } from "./navigation.mjs"
 
 export function assertSite(page, site) {
   if (!isSitePage(site, page.url())) throw new Error("BROWSER_LOGIN_REQUIRED: finish signing in on the original site")
@@ -20,6 +21,7 @@ export async function clickUIControl(control, { timeoutMs = 10000, trial = false
   }
 }
 export async function assertReady(page, site, selectors) {
+  assertNavigationAllowed(page)
   assertSite(page, site)
   requireChatMapping(selectors)
   const input = await uniqueVisible(page, selectors.composer)
@@ -65,6 +67,7 @@ export async function discoverModels(page, site, selectors) {
 // Shared read-only catalogue inspection. This does NOT establish chat readiness
 // or relax discoverModels/connection confirmation's full mapping requirement.
 export async function discoverUIModels(page, site, selectors) {
+  assertNavigationAllowed(page)
   assertSite(page, site)
   const input = await uniqueVisible(page, selectors.composer)
   if (!await input.isEditable()) throw new Error("BROWSER_LOGIN_REQUIRED")

@@ -1,5 +1,6 @@
 import { chromium } from "playwright-core"
 import { siteById, selectorMap, requireChatMapping } from "./sites.mjs"
+import { navigateSite, navigationFailureCode } from "./navigation.mjs"
 import { newProfileId, profilePath, validProfileId, removeProfile } from "./profiles.mjs"
 import { assertReady, freshChat, discoverModels, selectModel, sendChat, transcriptOf, assertAnswerHistory } from "./ui.mjs"
 import { confirmationPage } from "./confirmation.mjs"
@@ -109,7 +110,7 @@ export class BrowserRuntime {
       const page = context.pages()[0] || await context.newPage()
       // Cookie mode imports before navigating the provider; no pre-import
       // anonymous session is silently combined with the supplied session.
-      if (mode === "browser") await page.goto(this.site.url, { waitUntil: "domcontentloaded", timeout: 45_000 })
+      if (mode === "browser") await navigateSite(page, this.site)
       if (this.disposed) throw new Error("BROWSER_RUNTIME_CLOSED")
       const helper = await confirmationPage({
         label: this.site.label, mappingRequired, guestOnly: this.site.id === "duckai",
@@ -157,9 +158,13 @@ export class BrowserRuntime {
             : (this.site.id === "duckai" ? "Guest access: no Google sign-in is required. " : "Sign in on the website where required; use its Google option only if offered, or guest access where allowed. ") + "The isolated website browser manages its own session cookies; no cookie extraction or re-import is needed. It is not your personal Chrome profile. Do not sign in to Chrome or enable browser sync. Keep the helper page open and finish website welcome/language/consent screens in the separate window before confirming. Repeated connection clicks reuse this pending setup; use Cancel connection on the helper to abandon it.",
         callback: () => completed
       }
-    } catch {
+    } catch (error) {
       await context.close().catch(() => {})
       await removeProfile(this.site.id, profile).catch(() => {})
+      // Preserve only bounded application codes, never the raw page/browser
+      // exception. Access denial/rate limiting is not a Google login failure.
+      const access = navigationFailureCode(error)
+      if (access) throw new Error(access)
       throw new Error("BROWSER_SIGN_IN_FAILED: check local browser and site access; see the mapping guide")
     }
   }
@@ -203,7 +208,7 @@ export class BrowserRuntime {
     if (!page || page.isClosed()) {
       const managed = new Set([...this.pool(profile).entries.values()].map((entry) => entry.page))
       page = context.pages().find((candidate) => !managed.has(candidate)) || await context.newPage()
-      if (new URL(page.url()).origin !== new URL(this.site.url).origin) await page.goto(this.site.url, { waitUntil: "domcontentloaded", timeout: 45_000 })
+      if (new URL(page.url()).origin !== new URL(this.site.url).origin) await navigateSite(page, this.site)
       this.cataloguePages.set(profile, page)
     }
     const models = await discoverModels(page, this.site, this.selectors)
@@ -246,7 +251,7 @@ export class BrowserRuntime {
       try {
         signal?.throwIfAborted()
         if (!entry) {
-          await page.goto(this.site.url, { waitUntil: "domcontentloaded", timeout: 45_000 })
+          await navigateSite(page, this.site)
           browserStage = "new-chat"
           await freshChat(page, this.site, this.selectors)
           browserStage = "conversation-catalogue"

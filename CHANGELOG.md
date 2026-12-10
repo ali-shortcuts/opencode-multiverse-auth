@@ -1,5 +1,7 @@
 # Unreleased — observed Gemma guest flow and browser stability
 
+- Guard browser document navigation at setup/catalogue/new-chat/cookie import: preserve bounded 403/429/other document/network/timeout failures without false connection, model discovery or Send. Keep denied DOM inspection blocked without automatic navigation; explain cookie access failures while retaining single-mutation cleanup. Add six reproduced access regressions, two cookie Chromium cases and unit coverage; no endpoint replay, body/header inspection, selector changes or live access retry.
+
 - Revalidate response acceptance after asynchronous prior-history checks: observe mapped errors/terminal state again and take a final count/text snapshot before returning or caching. Require late text to settle again; refuse extra responses, resumed generation, new errors or withdrawn explicit completion as stale success. Five reproduced BrowserRuntime regressions preserve same-tab/cache or uncertain no-replay as applicable; production maps and live readiness are unchanged.
 
 - Stop the missing-map cookie loop shown in Duck.ai/T3 setup screenshots: hide cookie uploads and reject import before parsing/browser mutation while confirmation is mapping-blocked; preserve cancellation and mapped own-site import. Explain browser-managed cookies instead of suggesting an extractor or repeated Google login; correct host instructions/method labels. Add unit and intercepted Chromium regressions without changing site maps or live acceptance.

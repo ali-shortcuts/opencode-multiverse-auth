@@ -41,7 +41,7 @@ describe("closed browser-only policy", () => {
         const runtime = new BrowserRuntime(site.id)
         const navigations = []
         let opened = 0, closed = 0
-        const page = { goto: async (url) => navigations.push(url) }
+        const page = { goto: async (url) => { navigations.push(url); return { status: () => 200 } } }
         runtime.context = async () => {
           opened++
           return { pages: () => [page], close: async () => { closed++ } }

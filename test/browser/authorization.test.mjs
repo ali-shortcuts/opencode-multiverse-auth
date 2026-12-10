@@ -13,7 +13,7 @@ async function fixture(check) {
   runtime.context = async (profile) => {
     seen.opened++
     seen.profiles.push(profile)
-    return { pages: () => [{ goto: async (url) => { seen.navigations.push(url) } }], close: async () => { seen.closed++ } }
+    return { pages: () => [{ goto: async (url) => { seen.navigations.push(url); return { status: () => 200 } } }], close: async () => { seen.closed++ } }
   }
   try { await check(runtime, seen) }
   finally {
@@ -87,7 +87,7 @@ for (const mode of ["browser", "cookies"]) {
     await fixture(async (runtime) => {
       const context = new EventEmitter()
       let closed = false
-      context.pages = () => closed ? [] : [{ goto: async () => {} }]
+      context.pages = () => closed ? [] : [{ goto: async () => ({ status: () => 200 }) }]
       context.close = async () => { if (!closed) { closed = true; context.emit("close") } }
       runtime.context = async () => context
       const flow = await runtime.authorize(mode)
