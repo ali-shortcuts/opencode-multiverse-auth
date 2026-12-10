@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { BrowserRuntime, profileOf } from "./runtime.mjs"
-import { siteById, requireChatMapping, manualGoogleStatus } from "./sites.mjs"
+import { siteById, requireChatMapping } from "./sites.mjs"
 import { readBridgeBody } from "./request-body.mjs"
 import { optionsForSite } from "./config.mjs"
 import { conversationScope, CONVERSATION_HEADER, AGENT_HEADER, validConversationKey, digest } from "./conversations.mjs"
@@ -93,8 +93,8 @@ export function defineBrowserProvider(siteId) {
           label: `${mappingRequired ? "Open website setup (chat map missing)" : "Connect website"} · ${site.id === "duckai" ? "Guest (no registration)" : "isolated browser"}`,
           authorize: () => runtime.authorize("browser")
         }, {
-          type: "oauth", label: `Manual Google sign-in on website · ${manualGoogleStatus(siteId) === "if-offered" ? "only if offered" : "unavailable in reviewed UI"}${mappingRequired ? " · chat map missing" : ""}`,
-          authorize: () => runtime.authorize("google")
+          type: "oauth", label: `Paste own site cookies · empty local field${mappingRequired ? " · unavailable (chat map missing)" : ""}`,
+          authorize: () => runtime.authorize("cookie-paste")
         }],
         async loader(getAuth) {
           return {

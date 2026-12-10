@@ -134,3 +134,102 @@ for (const id of ["duckai", "infinall"]) {
     }, id)
   })
 }
+
+for (const id of ["duckai", "arena", "infinall"]) {
+  test(`${id} cookie entry opens only an empty local field; missing maps block import before launch`, async () => {
+    await fixture(async (runtime, seen) => {
+      const flow = await runtime.authorize("cookie-paste")
+      expect((await runtime.authorize("cookie-paste")).url).toBe(flow.url)
+      await expect(runtime.authorize("browser")).rejects.toThrow("BROWSER_SIGN_IN_IN_PROGRESS")
+      const html = await (await fetch(flow.url)).text()
+      expect(html).toContain('<textarea id="site-cookies"')
+      expect(html).toContain(' disabled></textarea>')
+      expect(html).not.toContain('type="file"')
+      expect(seen.opened).toBe(0)
+      const response = await fetch(`${flow.url}/cookies`, { method: "POST", headers: { origin: new URL(flow.url).origin }, body: new URLSearchParams({ cookies: "private-not-parsed" }) })
+      expect(response.status).toBe(409)
+      expect(await response.text()).not.toContain("private-not-parsed")
+      expect(seen.opened).toBe(0)
+      await cancel(runtime, flow)
+      expect(seen.closed).toBe(0)
+    }, id)
+  })
+}
+
+test("cookie text validates own-site JSON before launch, applies once then navigates exactly once", async () => {
+  await fixture(async (runtime, seen) => {
+    const added = []
+    const old = runtime.context
+    runtime.context = async (...args) => { const context = await old(...args); context.addCookies = async (rows) => { added.push(rows) }; return context }
+    const flow = await runtime.authorize("cookie-paste")
+    const send = (cookies) => fetch(`${flow.url}/cookies`, { method: "POST", headers: { origin: new URL(flow.url).origin }, body: new URLSearchParams({ cookies }) })
+    expect(seen.opened).toBe(0)
+    expect((await send("invalid-json")).status).toBe(409)
+    expect((await send(JSON.stringify([{ name: "session", value: "fixture", domain: "accounts.google.com" }]))).status).toBe(409)
+    expect(seen.opened).toBe(0)
+    const value = JSON.stringify([{ name: "session", value: "fixture-only", domain: "gemmaai.online" }])
+    expect((await send(value)).status).toBe(200)
+    expect(seen.opened).toBe(1)
+    expect(added).toHaveLength(1)
+    expect(seen.navigations).toEqual(["https://gemmaai.online/chat"])
+    expect((await send(value)).status).toBe(409)
+    expect(added).toHaveLength(1)
+    expect(await (await fetch(flow.url)).text()).not.toContain("fixture-only")
+    await cancel(runtime, flow)
+    expect(seen.closed).toBe(1)
+  }, "gemma")
+})
+
+test("failed cookie browser launch cannot silently retry or fall back to Google", async () => {
+  await fixture(async (runtime, seen) => {
+    let launches = 0
+    runtime.context = async () => { launches++; throw new Error("private-launch-detail") }
+    const flow = await runtime.authorize("cookie-paste")
+    const send = () => fetch(`${flow.url}/cookies`, { method: "POST", headers: { origin: new URL(flow.url).origin }, body: new URLSearchParams({ cookies: JSON.stringify([{ name: "session", value: "fixture", domain: "gemmaai.online" }]) }) })
+    const result = await send()
+    expect(result.status).toBe(409)
+    expect(await result.text()).not.toContain("private-launch-detail")
+    expect((await send()).status).toBe(409)
+    expect(launches).toBe(1)
+    expect(seen.navigations).toEqual([])
+    await cancel(runtime, flow)
+  }, "gemma")
+})
+
+test("cancelling cookie entry during slow browser startup cannot apply cookies afterwards", async () => {
+  await fixture(async (runtime) => {
+    let release, started, didClose, applied = 0, closed = 0
+    const closing = new Promise((resolve) => { didClose = resolve })
+    const starting = new Promise((resolve) => { started = resolve })
+    const gate = new Promise((resolve) => { release = resolve })
+    runtime.context = async () => { started(); await gate; return { close: async () => { closed++; didClose() }, addCookies: async () => { applied++ } } }
+    const flow = await runtime.authorize("cookie-paste")
+    const request = fetch(`${flow.url}/cookies`, { method: "POST", headers: { origin: new URL(flow.url).origin }, body: new URLSearchParams({ cookies: JSON.stringify([{ name: "session", value: "fixture", domain: "gemmaai.online" }]) }) }).catch(() => null)
+    await starting
+    await cancel(runtime, flow)
+    release()
+    await request
+    // Wait for the delayed context, not a timer or a network socket heuristic.
+    await closing
+    expect(applied).toBe(0)
+    expect(closed).toBe(1)
+  }, "gemma")
+})
+
+test("cookie mutation failure cannot accept a second paste or navigate as guest", async () => {
+  await fixture(async (runtime, seen) => {
+    let applied = 0
+    const old = runtime.context
+    runtime.context = async (...args) => { const context = await old(...args); context.addCookies = async () => { applied++; throw new Error("private-cookie-error") }; return context }
+    const flow = await runtime.authorize("cookie-paste")
+    const send = () => fetch(`${flow.url}/cookies`, { method: "POST", headers: { origin: new URL(flow.url).origin }, body: new URLSearchParams({ cookies: JSON.stringify([{ name: "session", value: "fixture", domain: "gemmaai.online" }]) }) })
+    const first = await send()
+    expect(first.status).toBe(409)
+    expect(await first.text()).not.toContain("private-cookie-error")
+    expect((await send()).status).toBe(409)
+    expect(applied).toBe(1)
+    expect(seen.opened).toBe(1)
+    expect(seen.navigations).toEqual([])
+    await cancel(runtime, flow)
+  }, "gemma")
+})

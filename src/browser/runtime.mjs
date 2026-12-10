@@ -4,7 +4,7 @@ import { navigateSite, navigationFailureCode } from "./navigation.mjs"
 import { newProfileId, profilePath, validProfileId, removeProfile } from "./profiles.mjs"
 import { assertReady, freshChat, discoverModels, selectModel, sendChat, transcriptOf, assertAnswerHistory } from "./ui.mjs"
 import { confirmationPage } from "./confirmation.mjs"
-import { createSiteCookieImporter } from "./cookies.mjs"
+import { createSiteCookieImporter, parseSiteCookies } from "./cookies.mjs"
 import { ConversationPool, messageKeys, validConversationKey } from "./conversations.mjs"
 
 import { validateOptions } from "./options.mjs"
@@ -77,20 +77,92 @@ export class BrowserRuntime {
     return opening
   }
   async authorize(mode = "browser") {
-    if (!["browser", "cookies", "google"].includes(mode)) throw new Error("INVALID_BROWSER_AUTH_MODE")
+    if (!["browser", "cookies", "google", "cookie-paste"].includes(mode)) throw new Error("INVALID_BROWSER_AUTH_MODE")
     if (this.disposed) throw new Error("BROWSER_RUNTIME_CLOSED")
     if (this.authorization) {
       if (this.authorization.mode !== mode) throw new Error("BROWSER_SIGN_IN_IN_PROGRESS: finish or cancel the existing browser connection before changing methods")
       return this.authorization.opening
     }
     if (mode === "google" && manualGoogleStatus(this.site.id) !== "if-offered") throw new Error("BROWSER_GOOGLE_NOT_AVAILABLE: Google sign-in is not available in the reviewed website UI; no cookie or guest fallback was started")
-    const opening = this.#authorizeFresh(mode)
+    const opening = mode === "cookie-paste" ? this.#authorizeCookiePaste() : this.#authorizeFresh(mode)
     const pending = this.authorization = { mode, opening }
     const release = () => { if (this.authorization === pending) this.authorization = null }
     // Retain the same flow until its callback settles, including startup and
     // failure cleanup. Repeated host clicks must not create more Chrome setups.
     opening.then((flow) => flow.callback().then(release, release), release).catch(release)
     return opening
+  }
+  async #authorizeCookiePaste() {
+    let mappingRequired = false
+    try { requireChatMapping(this.selectors) } catch { mappingRequired = true }
+    const profile = newProfileId()
+    let context, helper, attempted = false, finished = false
+    const browserClosed = () => helper?.cancel()
+    const cleanup = async () => {
+      if (context) {
+        context.off?.("close", browserClosed)
+        await context.close().catch(() => {})
+      }
+      this.cataloguePages.delete(profile)
+      this.catalogues.delete(profile)
+      await removeProfile(this.site.id, profile).catch(() => {})
+    }
+    helper = await confirmationPage({
+      label: this.site.label, mappingRequired, pasteCookies: true,
+      importCookies: async (text) => {
+        if (attempted) throw new Error("COOKIE_IMPORT_RESTART_REQUIRED")
+        // Validate the entire bounded own-site export before starting Chrome.
+        // Invalid text may be corrected; launch/mutation is a single attempt.
+        parseSiteCookies(text, this.site)
+        if (finished || this.disposed) throw new Error("BROWSER_RUNTIME_CLOSED")
+        attempted = true
+        try {
+          context = await this.context(profile, { create: true })
+          if (finished || this.disposed) { await cleanup(); throw new Error("BROWSER_RUNTIME_CLOSED") }
+          context.once?.("close", browserClosed)
+          const page = context.pages()[0] || await context.newPage()
+          await createSiteCookieImporter(context, page, this.site)(text)
+          if (finished || this.disposed) { await cleanup(); throw new Error("BROWSER_RUNTIME_CLOSED") }
+        } catch (error) {
+          if (error?.message === "COOKIE_IMPORT_RESTART_REQUIRED") throw error
+          throw new Error("COOKIE_IMPORT_RESTART_REQUIRED")
+        }
+      },
+      validate: async () => {
+        if (!context || finished || this.disposed) throw new Error("BROWSER_NOT_READY")
+        for (const page of context.pages()) {
+          if (new URL(page.url()).origin !== new URL(this.site.url).origin) continue
+          try {
+            const models = await discoverModels(page, this.site, this.selectors)
+            this.cataloguePages.set(profile, page)
+            this.catalogues.set(profile, models)
+            return
+          } catch {}
+        }
+        throw new Error("BROWSER_NOT_READY")
+      }
+    })
+    this.helpers.add(helper)
+    if (this.disposed) helper.cancel()
+    const completed = helper.completion.then(() => {
+      finished = true
+      return { type: "success", access: profile, refresh: `browser:${this.site.id}`, expires: 0 }
+    }).catch(async (error) => {
+      finished = true
+      await cleanup()
+      throw error
+    }).finally(() => {
+      context?.off?.("close", browserClosed)
+      this.helpers.delete(helper)
+    })
+    completed.catch(() => {})
+    return {
+      url: helper.url, method: "auto",
+      instructions: mappingRequired
+        ? "Cookie entry only: the local helper contains an empty disabled field. No website browser or Google is opened. Cookie import and confirmation remain unavailable until a reviewed chat map is implemented; cookies cannot repair the missing map."
+        : "Paste your own selected-site JSON cookie export into the empty local field, never into host credentials or chat. No website browser or Google is opened by selecting this method. Only a valid own-site export starts the isolated browser; cookies are applied before visiting the fixed website. This method never clicks Google or falls back to browser login. Confirm only after usable chat/models are visible.",
+      callback: () => completed
+    }
   }
   async #authorizeFresh(mode) {
     // A missing chat map must not prevent the owner from opening the site.

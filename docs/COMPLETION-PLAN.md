@@ -229,3 +229,11 @@ Independent live execution result: run **48462454104**, job **148865963401** pas
 - [x] Preserve the original pre-commit error and old registry even if cleanup also fails; do not retry writes or bypass uncertain locks.
 - [x] Cover real-file injected cleanup/rename failures, concurrent writes and actual CLI save handling; 475 unit tests /46 files /2406 assertions and 117 intercepted Chromium tests pass.
 - [ ] Live Google, installed desktop host acceptance and missing website maps remain unchanged/unverified.
+
+## Latest owner screenshot correction: empty cookie field
+
+- [x] Replace host option two's manual-Google route with an empty local own-site JSON textarea; no file picker, Google action or website browser before valid import.
+- [x] Validate the complete selected-site data before lazy browser launch, apply once before navigation, keep pending/cancel/cleanup safe and refuse retry/fallback after launch/mutation failure.
+- [x] Keep missing-map input/confirmation disabled before parsing or opening a site browser; cookie entry is not completion of Duck.ai/Arena mappings.
+- [x] Verify 483 unit tests /46 files /2483 assertions and 118 intercepted Chromium tests, including the exact missing-map host method and mapped form import/confirmation fixtures.
+- [ ] Real own-site cookie acceptance, incomplete production chat maps and installed desktop-host acceptance remain open. Earlier manual-Google host-option tasks are superseded, not proof of this new cookie mode's live readiness.

@@ -10,11 +10,13 @@ The plugin opens a visible browser with an isolated site/account profile. Select
 
 Duck.ai explicitly labels this method Guest (no registration). Guest eligibility does not establish free/unlimited chat. Infinall's observed UI was email-only; do not invent Google availability. Follow each website's normal access requirements.
 
-### Manual Google sign-in (host option two)
+### Empty cookie field (host option two)
 
-The second Magpie/OpenCode method is now **Manual Google sign-in on website**, not cookie import. It opens only the selected site's fixed URL in an isolated browser. Click Google and complete sign-in yourself only if the website actually offers it. The plugin never clicks the Google button, collects passwords, intercepts Google tokens, uploads cookies or falls back to guest/cookies for this method. No Google OAuth client or Google login URL is invented. Confirmation checks usable chat/models, not Google identity.
+The latest owner screenshot feedback replaces the previous manual-Google second entry. **Paste own site cookies** shows one empty local JSON textarea, not a Google sign-in button or file picker. Selecting it launches no website browser. Only a valid selected-site export (64 KiB /100 cookies maximum) starts an isolated browser, applies cookies and navigates to the fixed website. No Google/unrelated cookies, raw Cookie headers or third-party sessions are accepted. Never paste cookies into chat or share them.
 
-Duck.ai's guest-only integration reports `BROWSER_GOOGLE_NOT_AVAILABLE`; Infinall reports the same bounded code because Google was not observed in its reviewed UI. Neither starts a cookie/guest fallback or another browser profile. Other sites label availability conditional on the website actually offering Google. Missing chat maps still block confirmation; signing in cannot supply a missing map.
+For a missing chat map the empty field is disabled and both import/confirmation are refused before parsing or browser startup. Cookies cannot repair Duck.ai/Arena's missing chat integration. Cancel rather than repeatedly signing in. Invalid text can be corrected before launch; launch/mutation is one attempt, never a silent retry or fallback. Confirmation discovers usable chat/models, not identity. Nothing is written to host credentials or logs; normal isolated browser session storage remains sensitive.
+
+The older explicit CLI --google and --cookies paths remain separate compatibility choices, not extra host methods.
 
 ### Why two browser windows appear
 
@@ -22,7 +24,7 @@ The host opens a short-lived loopback helper in your default browser. The plugin
 
 A website can show a first-visit language, welcome or consent screen in that clean profile (for example G4F's Language Selection page). Finish normal website setup yourself; the plugin does not remove/force-click overlays or accept consent for you. A mapping warning is different: `BROWSER_MAPPING_REQUIRED` means the adapter's chat map is missing, not that Google rejected your account. Login retries cannot supply that map.
 
-Unmapped methods are labelled **Open website setup (chat map missing)** before launching. Their helper clearly says setup-only and disables confirmation; direct confirmation POSTs still fail closed. The manual-Google entry also labels missing mappings, but is unavailable for the reviewed Duck.ai/Infinall UIs. When a map is missing the helper keeps confirmation disabled; do not upload a file or sign in again to fix the missing map. Default Duck.ai setup describes guest access, not a required Google login.
+Unmapped methods are labelled **Open website setup (chat map missing)** before launching. Their helper clearly says setup-only and disables confirmation; direct confirmation POSTs still fail closed. The cookie-entry method labels missing mappings and shows the empty field disabled. When a map is missing the helper keeps confirmation disabled; do not upload a file or sign in again to fix the missing map. Default Duck.ai setup describes guest access, not a required Google login.
 
 Repeated same-method Connect requests reuse one pending flow/profile/helper **within the same BrowserRuntime/plugin instance**, including while Chrome starts. Switching between browser, manual-Google and legacy CLI cookie modes while pending is refused with `BROWSER_SIGN_IN_IN_PROGRESS`; finish or cancel the existing flow first. This is not cross-process locking: separate host processes/instances, or an explicit fresh connection after completion/cancellation, can still create separate isolated profiles. Reusing a pending flow does not migrate a previously saved account or reuse a personal browser.
 

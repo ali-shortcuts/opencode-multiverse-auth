@@ -1,5 +1,7 @@
 # Unreleased — observed Gemma guest flow and browser stability
 
+- Follow screenshot feedback: host option two is now an empty local own-site JSON cookie textarea, not manual Google. Defer website-browser creation until valid import; validate before launch, apply once before fixed-site navigation and keep missing-map entry disabled. No Google action, file picker, credential logging, silent retry or false chat readiness. Explicit CLI Google/file modes remain separate.
+
 - Preserve a committed connection/profile when registry-lock cleanup fails after atomic rename. Return typed cleanupPending status, report a bounded CLI warning, retain uncertain locks and preserve primary pre-commit errors; never delete an already referenced profile or retry the write as cleanup.
 
 - Expose explicit manual website Google authorization through the local --google CLI flag for harness/MCP setup; reject mixed mode flags, save only after confirmation, preserve bounded access/cancellation errors and redact cleanup failures. Never retry, fall back to cookies or delete a successfully saved profile during cleanup; add command and intercepted CLI/runtime regressions without claiming Google identity acceptance.
