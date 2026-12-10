@@ -2,7 +2,7 @@
 
 Date: 2026-12-09. **This is an experimental build, not a completed seven-site integration.** Browser launch, a model menu, synthetic tests and green CI do not establish a completed live conversation.
 
-**Latest local validation:** 413 unit tests and 81 Chromium synthetic tests pass after queue-cancellation/configuration fixes. These do not change the live website evidence below.
+**Latest local validation:** 418 unit tests and 85 Chromium synthetic tests pass after layered picker-configuration and native-selection fixes. These do not change the live website evidence below.
 
 Execution order, remaining TODOs and completion criteria are tracked in [COMPLETION-PLAN.md](COMPLETION-PLAN.md). That checklist does not promote unverified website or host paths to ready.
 
@@ -78,3 +78,9 @@ The new Chromium test verifies one synthetic timed-out dispatch is followed by z
 Cancelled queued close operations now preserve the tab and its next exact continuation. Runtime queue retention is bounded per profile/site even when callers repeatedly abort waiting operations. Malformed configuration cannot silently merge back into default selectors/browser channels; doctor reports invalid options without echoing values. Local configuration reads are bounded by UTF-8 bytes before full buffering.
 
 All checks remain local or intercepted fixtures: **413 unit tests / 39 files / 1918 assertions**, typecheck/build and **81 Chromium synthetic tests** passed. All seven registered site paths still share these improvements. No live website messages were sent, and five default mappings remain incomplete.
+
+## Layered picker and native model checkpoint
+
+Saved options and caller overrides now replace model-picker types consistently before built-in site defaults are applied. Each layer is validated before merging; invalid saved fields cannot disappear behind a valid override. All seven site IDs have regression coverage. A real intercepted Chromium fixture tests both replacement directions through runtime model discovery, two same-tab turns and cache.
+
+Native selection now confirms the actual selected option and refuses a website reverting the choice. Runtime reads it again after composer input before dispatch, rejecting first-turn/follow-up model drift with zero extra sends. Three new Chromium regressions failed before the fix and pass afterwards. Local validation: **418 unit tests / 40 files / 1996 assertions**, **85 synthetic Chromium tests**, typecheck/build. These do not change any live-site flags, the five missing maps or the account/installed-host prerequisites. No live prompts or uncertain scenario replays were performed.

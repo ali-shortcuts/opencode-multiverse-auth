@@ -43,25 +43,34 @@ export function isSitePage(site, url) {
 }
 
 const SELECTORS = new Set(["composer", "send", "newChat", "assistant", "busy", "done", "error", "modelSelect", "modelTrigger", "modelOptions", "modelIdAttribute"])
-export function selectorMap(site, custom = {}) {
-  if (!custom || typeof custom !== "object" || Array.isArray(custom)) throw new Error("INVALID_SELECTORS")
-  for (const [key, value] of Object.entries(custom)) {
+const PICKER_KEYS = ["modelTrigger", "modelOptions", "modelIdAttribute"]
+function validateSelectorFields(selectors) {
+  if (!selectors || typeof selectors !== "object" || Array.isArray(selectors)) throw new Error("INVALID_SELECTORS")
+  for (const [key, value] of Object.entries(selectors)) {
     if (!SELECTORS.has(key) || typeof value !== "string" || !value.trim() || value.length > 512) {
       throw new Error("INVALID_SELECTORS: use only documented CSS selector fields")
     }
   }
-  if (custom.modelIdAttribute && custom.modelIdAttribute !== "text" && !/^(?:data-[a-z0-9-]+|value|id)$/.test(custom.modelIdAttribute)) throw new Error("INVALID_MODEL_ATTRIBUTE")
-  const pickerKeys = ["modelTrigger", "modelOptions", "modelIdAttribute"]
-  if (custom.modelSelect && pickerKeys.some((key) => custom[key])) throw new Error("INVALID_MODEL_PICKER: configure one model selection mechanism")
-  const merged = { ...site.selectors, ...custom }
-  // A reviewed local mapping may replace the site's default picker type.
-  // Do not accidentally retain the opposite default mechanism. Partial
-  // custom pickers still fail below unless completed by same-type defaults.
-  if (custom.modelSelect) for (const key of pickerKeys) delete merged[key]
-  else if (pickerKeys.some((key) => custom[key])) delete merged.modelSelect
-  const picker = pickerKeys.filter((key) => merged[key])
-  if (picker.length && (picker.length !== 3 || merged.modelSelect)) throw new Error("INVALID_MODEL_PICKER: configure either modelSelect or the complete custom picker")
+  if (selectors.modelIdAttribute && selectors.modelIdAttribute !== "text" && !/^(?:data-[a-z0-9-]+|value|id)$/.test(selectors.modelIdAttribute)) throw new Error("INVALID_MODEL_ATTRIBUTE")
+  if (selectors.modelSelect && PICKER_KEYS.some((key) => selectors[key])) throw new Error("INVALID_MODEL_PICKER: configure one model selection mechanism")
+}
+// Merge each trusted local layer without retaining the opposite picker type.
+// Validate both layers before an override can hide malformed saved fields.
+// Completeness is checked only after the site defaults are applied, so an
+// intentional same-type partial override can inherit reviewed fields.
+export function mergeSelectorMaps(base = {}, custom = {}) {
+  validateSelectorFields(base)
+  validateSelectorFields(custom)
+  const merged = { ...base, ...custom }
+  if (custom.modelSelect) for (const key of PICKER_KEYS) delete merged[key]
+  else if (PICKER_KEYS.some((key) => custom[key])) delete merged.modelSelect
   return Object.freeze(merged)
+}
+export function selectorMap(site, custom = {}) {
+  const merged = mergeSelectorMaps(site.selectors, custom)
+  const picker = PICKER_KEYS.filter((key) => merged[key])
+  if (picker.length && (picker.length !== 3 || merged.modelSelect)) throw new Error("INVALID_MODEL_PICKER: configure either modelSelect or the complete custom picker")
+  return merged
 }
 export function requireChatMapping(selectors) {
   const missing = ["composer", "send", "newChat", "assistant"].filter((key) => !selectors[key])

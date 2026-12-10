@@ -129,12 +129,20 @@ For each implementation change:
 8. Do not publish npm without a separate explicit release request.
 
 - [x] Previous implementation merge: PR 23, `2a63f6d`.
-- [ ] Plan/documentation follow-up: rerun local validation, commit, push, CI-check and merge; record the PR in the delivery report.
+- [x] Plan/documentation follow-up: local regression and final-head CI passed; committed, pushed and merged in PR 24 (`cfb4b2f`).
 - [ ] Full seven-site closure: all applicable S/A/H gates satisfied with evidence. **Not complete.**
 
 ## Local execution checkpoint
 
 The plan/documentation follow-up passed typecheck/build, 413 unit tests (39 files, 1919 assertions), 81 intercepted Chromium tests, fresh installed-tarball imports/MCP stdio/strict TypeScript checks and a production audit with zero known vulnerabilities. No live website or installed-client acceptance was performed. GitHub CI and merge are recorded separately in the delivery report; the full seven-site closure box remains unchecked.
+
+## Continued implementation audit
+
+- [x] Fix saved-configuration/caller-override picker replacement in both directions; verify all seven site IDs and reject shadowed invalid fields. Five new focused tests failed before the fix and now pass.
+- [x] Test the merged configuration through actual Chromium runtime discovery, two same-tab turns and cache for both native/custom replacement directions.
+- [x] Confirm native selection and reject post-input native model drift before Send. Three new Chromium tests failed before the fix and now pass, including continuation with no second dispatch.
+- [x] Revalidate typecheck/build, 418 unit tests (40 files, 1996 assertions) and all 85 intercepted Chromium tests.
+- [ ] Remaining S/A/H live gates above: unchanged; this audit does not supply missing website/account/client access.
 
 ## Execution stops and dependencies
 

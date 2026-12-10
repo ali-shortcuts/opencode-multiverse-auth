@@ -200,6 +200,7 @@ export class BrowserRuntime {
       if (!found && !identity.key && request.messages.some((message) => message.role === "assistant")) throw new Error("BROWSER_CONVERSATION_ID_REQUIRED")
       const context = await this.context(profile)
       let entry = found?.entry
+      let model
       if (entry) entry.submitted = false
       let page = entry?.page
       if (!page) {
@@ -222,7 +223,7 @@ export class BrowserRuntime {
           await freshChat(page, this.site, this.selectors)
           browserStage = "conversation-catalogue"
           const models = await discoverModels(page, this.site, this.selectors)
-          const model = models.get(request.model)
+          model = models.get(request.model)
           if (!model) throw new Error("BROWSER_MODEL_UNAVAILABLE: refresh the model list")
           browserStage = "select-model"
           await selectModel(page, this.selectors, model)
@@ -232,9 +233,9 @@ export class BrowserRuntime {
           await assertReady(page, this.site, this.selectors)
           await assertAnswerHistory(page, this.selectors, entry.answerHashes)
           const models = await discoverModels(page, this.site, this.selectors)
-          const model = models.get(entry.model)
+          model = models.get(entry.model)
           if (!model) throw new Error("BROWSER_MODEL_UNAVAILABLE")
-          if (this.selectors.modelSelect && model.value !== null && await page.locator(this.selectors.modelSelect).inputValue() !== model.value) throw new Error("BROWSER_CONVERSATION_CONFLICT")
+          if (this.selectors.modelSelect && model.value !== null) await selectModel(page, this.selectors, model, { preserveCurrent: true })
           if (this.selectors.modelTrigger && model.value !== null) {
             await selectModel(page, this.selectors, model, { preserveCurrent: true })
             await assertAnswerHistory(page, this.selectors, entry.answerHashes)
@@ -244,7 +245,7 @@ export class BrowserRuntime {
         browserStage = "send-and-wait"
         const text = await this.sendTurn(page, {
           prompt: nextPrompt, signal, timeoutMs: this.options.timeoutMs || 120_000,
-          expectedAnswers: entry.answers, expectedAnswerHashes: [...entry.answerHashes], onSubmit: () => { entry.submitted = true }
+          expectedAnswers: entry.answers, expectedAnswerHashes: [...entry.answerHashes], expectedModel: model, onSubmit: () => { entry.submitted = true }
         })
         signal?.throwIfAborted()
         pool.complete(entry, keys, text)
