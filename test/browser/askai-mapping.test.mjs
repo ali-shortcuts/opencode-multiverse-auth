@@ -114,18 +114,19 @@ describe("askai two-path auth stays fail-closed without a map", () => {
       await cancel(runtime, flow)
     })
   })
-  test("Google opens only the website and its helper names the missing map; no Google error is invented", async () => {
+  test("Google fails fast with BROWSER_MAPPING_REQUIRED before any launch; no Google error is invented", async () => {
+    // Two-path gap G2/G4: a Google path must never create a profile and
+    // launch a browser for a connection that cannot confirm. The Google
+    // status stays "if-offered" (a real link exists in the login modal),
+    // but authorize("google") fails before any launch; the error names the
+    // missing map, never an invented Google failure.
     await withRuntime(async (runtime, seen) => {
-      const flow = await runtime.authorize("google")
-      expect(seen.opened).toBe(1)
-      expect(seen.navigations).toEqual(["https://askai.free/"])
-      expect(flow.instructions).toContain("Manual Google sign-in")
-      expect(flow.instructions).toContain("unavailable until a reviewed chat map is implemented")
-      const html = await (await fetch(flow.url)).text()
-      expect(html).toContain("Manual Google sign-in")
-      expect(html).toContain("BROWSER_MAPPING_REQUIRED")
-      expect(html).not.toContain('type="password"')
-      await cancel(runtime, flow)
+      await expect(runtime.authorize("google")).rejects.toThrow("BROWSER_MAPPING_REQUIRED")
+      await expect(runtime.authorize("google")).rejects.toThrow("no browser was opened and no profile was created")
+      expect(seen.opened).toBe(0)
+      expect(seen.navigations).toEqual([])
+      expect(runtime.helpers.size).toBe(0)
+      expect(runtime.authorization).toBeUndefined()
     })
   })
 })

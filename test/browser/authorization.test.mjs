@@ -61,6 +61,34 @@ test("switching connection methods cannot open another profile while a flow is p
   })
 })
 
+for (const mode of ["google", "cookies"]) {
+  test(`unmapped askai ${mode} path fails fast with BROWSER_MAPPING_REQUIRED before any profile`, async () => {
+    // Two-path gap G2/G4: a google/cookie path must never create a profile
+    // and launch a browser for a connection that cannot confirm. AskAI is
+    // unmapped but Google is offered (if-offered), so the Google check
+    // passes and the map check is what fails — before any launch.
+    await fixture(async (runtime, seen) => {
+      await expect(runtime.authorize(mode)).rejects.toThrow("BROWSER_MAPPING_REQUIRED")
+      await expect(runtime.authorize(mode)).rejects.toThrow("no browser was opened and no profile was created")
+      expect(seen.opened).toBe(0)
+      expect(seen.navigations).toEqual([])
+      expect(runtime.helpers.size).toBe(0)
+      expect(runtime.authorization).toBeUndefined()
+    }, "askai")
+  })
+}
+
+test("mode-switch error names the pending mode and the requested mode", async () => {
+  await fixture(async (runtime) => {
+    const flow = await runtime.authorize("browser")
+    await expect(runtime.authorize("cookies")).rejects.toThrow("BROWSER_SIGN_IN_IN_PROGRESS: a browser connection is already pending; finish or cancel it before starting a cookies connection")
+    await cancel(runtime, flow)
+    const cookies = await runtime.authorize("cookies")
+    await expect(runtime.authorize("browser")).rejects.toThrow("BROWSER_SIGN_IN_IN_PROGRESS: a cookies connection is already pending; finish or cancel it before starting a browser connection")
+    await cancel(runtime, cookies)
+  })
+})
+
 test("failed browser startup releases authorization without caching a failed launch", async () => {
   await fixture(async (runtime, seen) => {
     const context = runtime.context

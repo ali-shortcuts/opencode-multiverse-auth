@@ -171,7 +171,7 @@ test("runtime queues same-profile turns with bounded retained conversation tabs"
     assert.equal(context.pages().length, 3) // Catalogue/user tab plus two distinct conversations.
   } finally { await runtime.dispose(); await context.close() }
 })
-test("unknown model and unsupported features fail before submit", async () => {
+test("unknown model and tool calls fail before submit; sampling/token parameters are ignored", async () => {
   const { context, submissions } = await fixture()
   const runtime = new BrowserRuntime("duckai", { selectors })
   runtime.context = async () => context
@@ -180,9 +180,21 @@ test("unknown model and unsupported features fail before submit", async () => {
     const base = { model: "not-a-model", messages: [{ role: "user", content: "hello" }] }
     await assert.rejects(runtime.chat(profile, base), /BROWSER_MODEL_UNAVAILABLE/)
     await assert.rejects(runtime.chat(profile, { ...base, tools: [{}] }), /BROWSER_TEXT_ONLY/)
-    await assert.rejects(runtime.chat(profile, { ...base, temperature: 0 }), /BROWSER_UNSUPPORTED_PARAMETER/)
     assert.equal(submissions.length, 0)
-    assert.equal(context.pages().length, 1)
+    // Sampling/token parameters the website UI cannot honor are accepted
+    // and ignored, never rejected: Magpie's "Test models" always sends
+    // max_tokens: 16 on its Chat probe, and rejecting it failed every
+    // model with 400 BROWSER_UNSUPPORTED_PARAMETER although discovery
+    // worked. The site decides sampling and reply length.
+    const model = [...(await runtime.models(profile)).values()].find((entry) => entry.name === "Model B").id
+    const answer = await runtime.chat(profile, {
+      model, messages: [{ role: "user", content: "hello" }],
+      temperature: 0, top_p: 1, max_tokens: 16, max_completion_tokens: 100,
+      seed: 7, stop: ["never"], response_format: { type: "json_object" }
+    })
+    assert.equal(answer, "Fixture answer")
+    assert.equal(submissions.length, 1)
+    assert.equal(context.pages().length, 2)
   } finally { await runtime.dispose(); await context.close() }
 })
 test("browser authorization completes only after explicit user confirmation", async () => {
@@ -198,9 +210,11 @@ test("browser authorization completes only after explicit user confirmation", as
     assert.equal(resolved, false)
     const response = await fetch(flow.url, { method: "POST", headers: { origin: new URL(flow.url).origin } })
     assert.equal(response.status, 200)
+    assert.match(await response.text(), /Discovered 2 enabled models/)
     const credential = await result
     assert.equal(runtime.catalogues.get(credential.access).size, 2)
     assert.equal(credential.type, "success")
+    assert.equal(credential.method, "browser")
     assert.equal(credential.refresh, "browser:duckai")
     assert.match(credential.access, /^[0-9a-f-]{36}$/)
     assert.ok(!JSON.stringify(credential).includes("cookie"))
@@ -393,10 +407,13 @@ test("cookie connection seeds only its isolated browser, discovers models and sa
     assert.equal(imported.status, 200)
     const sessionPage = context.pages()[0]
     assert.equal(await sessionPage.evaluate(() => document.cookie.includes("fixture_session=synthetic-import") && document.cookie.includes("__Host-fixture=synthetic-host")), true)
-    assert.equal((await fetch(flow.url, { method: "POST", headers: { origin } })).status, 200)
+    const confirmed = await fetch(flow.url, { method: "POST", headers: { origin } })
+    assert.equal(confirmed.status, 200)
+    assert.match(await confirmed.text(), /Discovered 2 enabled models/)
     const credential = await flow.callback()
     assert.equal(runtime.catalogues.get(credential.access).size, 2)
     assert.equal(JSON.stringify(credential).includes("synthetic-import"), false)
+    assert.equal(credential.method, "cookies")
     assert.equal(credential.refresh, "browser:duckai")
   } finally { await runtime.dispose(); await context.close() }
 })
@@ -444,6 +461,38 @@ test("host bridge preserves identity across two turns and exposes close/list act
     assert.equal((await hooks.auth.action("close-conversation", async () => auth, { conversationId: first.conversation_id })).ok, true)
     assert.equal((await send(messages)).status, 409)
     assert.equal(submissions.length, 2)
+  } finally {
+    await hooks.dispose()
+    BrowserRuntime.prototype.context = original
+    await context.close()
+  }
+})
+
+test("Magpie Test-models probe shape (max_tokens: 16) reaches the browser instead of 400", async () => {
+  // User-observed 2026-12-10 in installed Magpie on Windows: discovery
+  // worked, but "Test models" failed EVERY model with 400
+  // BROWSER_UNSUPPORTED_PARAMETER. Magpie's Chat probe always sends
+  // {"model","messages":[{"role":"user","content":"hi"}],"max_tokens":16}
+  // (yetone/magpie internal/provider/test.go tinyBody); the bridge used to
+  // reject any max_tokens before dispatch. The probe shape must now
+  // complete through the loader exactly as the host sends it.
+  const { context, submissions } = await fixture()
+  const original = BrowserRuntime.prototype.context
+  BrowserRuntime.prototype.context = async () => context
+  const { defineBrowserProvider } = await import("../../src/browser/provider.mjs")
+  const hooks = await defineBrowserProvider("duckai")({}, { selectors, timeoutMs: 2000 })
+  const auth = { type: "oauth", access: newProfileId(), refresh: "browser:duckai" }
+  try {
+    const model = Object.keys(await hooks.provider.models({}, { auth }))[0]
+    const loader = await hooks.auth.loader(async () => auth)
+    const response = await loader.fetch("https://multiverse-browser.invalid/v1/chat/completions", {
+      method: "POST",
+      body: JSON.stringify({ model, messages: [{ role: "user", content: "hi" }], max_tokens: 16 })
+    })
+    assert.equal(response.status, 200, await response.clone().text())
+    const result = await response.json()
+    assert.equal(result.choices[0].message.content, "Fixture answer")
+    assert.equal(submissions.length, 1)
   } finally {
     await hooks.dispose()
     BrowserRuntime.prototype.context = original
@@ -2048,9 +2097,12 @@ test("attribute-identity picker without observable checked state refuses selecti
 })
 
 for (const id of ["t3-chat"]) {
-  test(`${id} screenshot cookie flow hides upload and refuses import without navigation or cookie mutation`, async () => {
+  test(`${id} screenshot cookie flow refuses import before any profile, launch or mutation`, async () => {
+    // Two-path gap G2/G4: a cookie-file path must never create a profile
+    // and launch a browser for a connection that cannot confirm. The
+    // refusal happens in authorize() itself now — no helper page, no
+    // navigation, no cookie mutation — instead of a setup-only helper.
     const context = await browser.newContext()
-    const helperContext = await browser.newContext()
     const sitePage = await context.newPage()
     let visits = 0, imports = 0
     await context.route("**/*", (route) => { visits++; return route.abort() })
@@ -2058,27 +2110,15 @@ for (const id of ["t3-chat"]) {
     const runtime = new BrowserRuntime(id)
     runtime.context = async () => context
     try {
-      const flow = await runtime.authorize("cookies")
-      const helper = await helperContext.newPage()
-      await helper.goto(flow.url)
-      assert.equal(await helper.getByRole("heading", { name: "Cookie import unavailable", exact: true }).count(), 1)
-      assert.equal(await helper.locator('input[type="file"]').count(), 0)
-      assert.equal(await helper.getByRole("button", { name: "Confirm session and discover models", exact: true }).isDisabled(), true)
-      assert.match(flow.instructions, /Do not extract cookies/)
-      const form = new FormData()
-      form.set("cookies", new Blob([JSON.stringify([{ name: "session", value: "synthetic-unneeded", domain: new URL(siteById(id).url).hostname, path: "/" }])], { type: "application/json" }), "fixture.json")
-      const rejected = await fetch(`${flow.url}/cookies`, { method: "POST", headers: { origin: new URL(flow.url).origin }, body: form })
-      assert.equal(rejected.status, 409)
-      const message = await rejected.text()
-      assert.match(message, /BROWSER_MAPPING_REQUIRED/)
-      assert.equal(message.includes("synthetic-unneeded"), false)
+      await assert.rejects(runtime.authorize("cookies"), /BROWSER_MAPPING_REQUIRED/)
+      await assert.rejects(runtime.authorize("cookies"), /no browser was opened and no profile was created/)
       assert.equal(imports, 0)
       assert.equal(visits, 0)
       assert.equal(sitePage.url(), "about:blank")
       assert.equal(runtime.catalogues.size, 0)
-      await helper.getByRole("button", { name: "Cancel connection", exact: true }).click()
-      await assert.rejects(flow.callback(), /BROWSER_SIGN_IN_CANCELLED/)
-    } finally { await runtime.dispose(); await helperContext.close(); await context.close() }
+      assert.equal(runtime.helpers.size, 0)
+      assert.equal(runtime.authorization, undefined)
+    } finally { await runtime.dispose(); await context.close() }
   })
 }
 

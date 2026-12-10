@@ -41,6 +41,44 @@ evidence needed from Windows before either selector may be added.
   (0 menuitems), so the 23/10/13 catalogue from the earlier cloud run
   must never be hardcoded. `liveChatVerified` stays false.
 
+- Acceptance round 2 (same day, Playwright, this VM, guest only, 2 sends)
+  re-verified the two items above: second turn in the same tab AND a
+  model switch — see "Live guest evidence, acceptance round 2" below.
+  Still not re-verified: error path and owner-side Windows confirmation.
+  `liveChatVerified` stays false.
+
+## Live guest evidence, acceptance round 2 — 2026-12-10 (Playwright, this VM, guest only)
+
+- HTTP 200, no gate, no CAPTCHA, no 429/403. Two sends total, both
+  submitted on the FIRST Send click (real key events after a ~10 s
+  settle; no re-click needed, no blind resend). Default model on load:
+  Gemma 4 26B.
+- Turn 1 on Gemma 4 26B completed with the exact reply "OK", ~3 s after
+  Send; Stop (`button[aria-label="Stop"]`) present while busy, detached
+  on completion; final text stable across two 1 s-apart polls.
+- The model picker OPENED in the VM headless probe this time (23
+  `[role="menuitem"]` items, twice: before turn 1 and after it) — the
+  earlier "0 menuitems" result did not reproduce. No item carries
+  `aria-disabled` or `aria-checked`: UPGRADE is text inside the item
+  only, so the existing `:not(:has-text("Upgrade"))` filter is the only
+  observed enabled-ness signal, and the trigger label is the only
+  observed selection proof. Clicking GPT-5.4 Mini (first item, no
+  UPGRADE tag) changed the trigger label to "GPT-5.4 Mini".
+- Turn 2, SAME tab and conversation, on GPT-5.4 Mini: asked what single
+  word had just been replied; exact reply "OK" in ~2 s — context
+  carried across the model switch. Stop detached; no error text; no
+  failed requests (statuses 200x90, 204x1). No done element observed;
+  completion again Stop detach + text stability only.
+- Open questions, NOT claims: only ONE `POST /api/chat/guest` response
+  was observed across the two completed sends, so this run does NOT
+  re-confirm "exactly two dispatches" — the second turn's dispatch path
+  was not captured. Only ONE `.chat-markdown.bg-transparent.text-foreground`
+  element was present after two turns, so do not assert one assistant
+  element per turn. The 23-item catalogue still must never be hardcoded.
+- Every load again threw one uncaught `ReferenceError: e is not defined`
+  (inline script) yet the app worked after hydration.
+  `liveChatVerified` stays false.
+
 This reviewed map is now a production default, not just a research override. The local Gemma-shaped regression exercises that same default with a separate reasoning block to prevent regression. Google/cookie validity, installed Magpie behavior, quota/error variants and seven-site readiness remain unverified. An independent alternate-enabled-UI-model guest result is recorded below. All `liveChatVerified` flags remain false as the full-acceptance boundary; the observed guest flow is recorded separately.
 
 **Guest flow observed, not full integration acceptance.** Use website Google sign-in manually only where actually offered, or guest access where permitted. Never bypass CAPTCHA, access gates, quota, payment or browser restrictions. Never silently resend an uncertain message or switch models to obtain a reply.

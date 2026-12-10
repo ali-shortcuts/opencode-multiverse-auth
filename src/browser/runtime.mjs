@@ -80,7 +80,7 @@ export class BrowserRuntime {
     if (!["browser", "cookies", "google", "cookie-paste"].includes(mode)) throw new Error("INVALID_BROWSER_AUTH_MODE")
     if (this.disposed) throw new Error("BROWSER_RUNTIME_CLOSED")
     if (this.authorization) {
-      if (this.authorization.mode !== mode) throw new Error("BROWSER_SIGN_IN_IN_PROGRESS: finish or cancel the existing browser connection before changing methods")
+      if (this.authorization.mode !== mode) throw new Error(`BROWSER_SIGN_IN_IN_PROGRESS: a ${this.authorization.mode} connection is already pending; finish or cancel it before starting a ${mode} connection`)
       return this.authorization.opening
     }
     if (mode === "google" && manualGoogleStatus(this.site.id) !== "if-offered") {
@@ -93,6 +93,17 @@ export class BrowserRuntime {
           ? "G4F Chat does not offer Continue with Google; use guest access or paste own site cookies instead"
           : "Google sign-in is not available in the reviewed website UI"
       throw new Error(`BROWSER_GOOGLE_NOT_AVAILABLE: ${reason}. No fallback was started.`)
+    }
+    // Fail fast for the two auth paths when the chat map is missing.
+    // The browser/guest path keeps its setup-only launch for inspection, and
+    // the cookie-paste host path already opens no browser and no profile
+    // until a valid paste is accepted; Google and cookie-file paths must
+    // never create a profile and launch a browser for a connection that
+    // cannot confirm (Gaps G2, G4). No profile is created on this throw.
+    if (mode === "google" || mode === "cookies") {
+      try { requireChatMapping(this.selectors) } catch {
+        throw new Error("BROWSER_MAPPING_REQUIRED: this path cannot confirm a connection until a reviewed chat map is implemented; no browser was opened and no profile was created; see docs/BROWSER-MAPPING.md")
+      }
     }
     const opening = mode === "cookie-paste" ? this.#authorizeCookiePaste() : this.#authorizeFresh(mode)
     const pending = this.authorization = { mode, opening }
@@ -146,7 +157,7 @@ export class BrowserRuntime {
             const models = await discoverModels(page, this.site, this.selectors)
             this.cataloguePages.set(profile, page)
             this.catalogues.set(profile, models)
-            return
+            return models.size
           } catch {}
         }
         throw new Error("BROWSER_NOT_READY")
@@ -156,7 +167,10 @@ export class BrowserRuntime {
     if (this.disposed) helper.cancel()
     const completed = helper.completion.then(() => {
       finished = true
-      return { type: "success", access: profile, refresh: `browser:${this.site.id}`, expires: 0 }
+      // Record which path actually confirmed (Gap G9). The host must
+      // never record a guest confirmation as a Google login, or a
+      // cookie confirmation as a Google login.
+      return { type: "success", access: profile, refresh: `browser:${this.site.id}`, expires: 0, method: "cookie-paste" }
     }).catch(async (error) => {
       finished = true
       await cleanup()
@@ -205,7 +219,7 @@ export class BrowserRuntime {
               const models = await discoverModels(candidate, this.site, this.selectors)
               this.cataloguePages.set(profile, candidate)
               this.catalogues.set(profile, models)
-              return
+              return models.size
             } catch {}
           }
           throw new Error("BROWSER_NOT_READY")
@@ -220,7 +234,8 @@ export class BrowserRuntime {
       if (!context.pages().length) helper.cancel()
       this.helpers.add(helper)
       const completed = helper.completion.then(() => ({
-        type: "success", access: profile, refresh: `browser:${this.site.id}`, expires: 0
+        // Record which path actually confirmed (Gap G9).
+        type: "success", access: profile, refresh: `browser:${this.site.id}`, expires: 0, method: mode
       })).catch(async (error) => {
         await context.close().catch(() => {})
         this.cataloguePages.delete(profile)
@@ -307,7 +322,16 @@ export class BrowserRuntime {
     const keys = messageKeys(request.messages)
     if (typeof request.model !== "string") throw new Error("BROWSER_MODEL_REQUIRED")
     if (request.n !== undefined && request.n !== 1) throw new Error("BROWSER_SINGLE_RESPONSE_ONLY")
-    for (const key of ["response_format", "temperature", "top_p", "max_tokens", "max_completion_tokens", "seed", "stop"]) if (request[key] !== undefined) throw new Error(`BROWSER_UNSUPPORTED_PARAMETER: ${key}`)
+    // Sampling/token parameters the website UI cannot honor (response_format,
+    // temperature, top_p, max_tokens, max_completion_tokens, seed, stop)
+    // are ACCEPTED AND IGNORED, never rejected: the site decides sampling
+    // and reply length, and every standard AI SDK caller may send them.
+    // Magpie's "Test models" always sends max_tokens: 16 on its Chat probe
+    // (yetone/magpie internal/provider/test.go tinyBody); rejecting it made
+    // every model fail the test with 400 BROWSER_UNSUPPORTED_PARAMETER
+    // although discovery worked. Tool calling and multi-response (n) are
+    // still rejected above because they change what is sent, not
+    // only how the site samples it.
     const identity = { key: scope.key ?? request.conversation_id ?? null, agent: scope.agent ?? "", model: request.model, keys }
     if (identity.key !== null && !validConversationKey(identity.key) || identity.agent && !/^[a-f0-9]{64}$/.test(identity.agent)) throw new Error("BROWSER_INVALID_CONVERSATION")
     return this.serial(profile, async () => {
