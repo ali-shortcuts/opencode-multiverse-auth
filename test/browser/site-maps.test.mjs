@@ -27,13 +27,30 @@ test("partial maps remain setup-only and are not counted as completed maps", () 
   const ready = SITES.filter((site) => {
     try { requireChatMapping(selectorMap(site)); return true } catch { return false }
   })
-  expect(ready.map(({ id }) => id)).toEqual(["duckai", "g4f", "gemma"])
-  for (const id of ["askai", "t3-chat", "infinall", "arena"]) {
+  expect(ready.map(({ id }) => id)).toEqual(["duckai", "gemma"])
+  for (const id of ["askai", "infinall", "arena", "g4f"]) {
     const runtime = new BrowserRuntime(id)
     try { expect(() => requireChatMapping(runtime.selectors)).toThrow("BROWSER_MAPPING_REQUIRED") }
     finally { void runtime.dispose() }
   }
-  for (const id of ["askai", "t3-chat", "infinall", "arena"]) expect(siteById(id).selectors).toEqual({})
+  for (const id of ["askai", "infinall", "arena"]) expect(siteById(id).selectors).toEqual({})
+  // G4F is partial too: controls/busy/modelSelect reviewed, assistant
+  // removed as disproven 2026-12-10, so it stays setup-only.
+  expect(siteById("g4f").selectors).toEqual({
+    composer: "#userInput", send: "#sendButton", newChat: 'button[aria-label="Start a new conversation"]',
+    busy: ".stop_generating:not(.stop_generating-hidden)", modelSelect: "#model"
+  })
+  expect(() => requireChatMapping(siteById("g4f").selectors)).toThrow("BROWSER_MAPPING_REQUIRED: configure assistant; see docs/BROWSER-MAPPING.md")
+  // T3 Chat is partial, not empty: composer/send/newChat/busy reviewed
+  // 2026-12-10, error pinned from one live hCaptcha-alert sighting
+  // (corrected re-run, same day), assistant still missing, so it stays
+  // setup-only too.
+  expect(siteById("t3-chat").selectors).toEqual({
+    composer: "textarea#chat-input", send: 'button[type="submit"][aria-label="Send message"]',
+    newChat: 'a:has-text("New Chat")', busy: 'button:has-text("Cancel message")',
+    error: 'div[role="alert"]'
+  })
+  expect(() => requireChatMapping(siteById("t3-chat").selectors)).toThrow("BROWSER_MAPPING_REQUIRED: configure assistant; see docs/BROWSER-MAPPING.md")
 })
 
 test("partial Duck.ai defaults permit a future reviewed answer map but reject invalid/mixed picker overrides", () => {
@@ -56,11 +73,15 @@ test("Gemma keeps final-answer separation and the reviewed production picker", (
   expect(() => requireChatMapping(map)).not.toThrow()
 })
 
-test("Gemma completes without a done or error selector: Stop detach plus text stability only", () => {
+test("Gemma completes without a done or error selector: new element, Stop detach, text stability", () => {
   // Live 2026-12-10: no dedicated done element exists on gemmaai.online/chat
-  // and no error element was observed. Completion is therefore defined by the
-  // busy control detaching plus stable final-answer text (see sendChat in
-  // src/browser/ui.mjs). Inventing a done/error selector here would be a fake.
+  // and no error element was observed. Completion is therefore defined by
+  // all three together (see sendChat in src/browser/ui.mjs): a NEW
+  // assistant element (count exactly expectedAnswers + 1), the busy
+  // control detaching, plus stable final-answer text. A Test-shaped "hi"
+  // probe false-completed at 2,389 ms on stale turn-2 text ("OK") with
+  // the count stuck at 2, so stable last-assistant text alone is never
+  // completion. Inventing a done/error selector here would be a fake.
   const map = selectorMap(siteById("gemma"))
   expect(map.busy).toBe('button[aria-label^="Stop"]')
   expect(map.done).toBeUndefined()

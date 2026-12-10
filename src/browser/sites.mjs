@@ -47,30 +47,72 @@ const definitions = [
   },
   {
     id: "g4f", label: "G4F Chat", url: "https://g4f.dev/chat/", anonymous: true,
-    // Controls inspected in clean CI; sidebar New Chat corrected from live DOM.
-    // Catalogue observed; chat still unverified; see docs/PUBLIC-UI-REVIEW.md.
-    // LIVE 2026-12-10, guest-only Playwright, two fresh profiles, 0 sends:
-    // the first-visit gate is a same-origin full-viewport
-    // iframe.hljs-iframe[title="Language selection"]
-    // (src /language-selection.html) holding a "Continue" button and
-    // per-language Load buttons. It does NOT clear on its own: still present
-    // after a 20 s wait, after reload, and on a second fresh profile.
-    // Completing it is a human graphical choice inside the iframe; the plugin
-    // must never click inside it, force a click, or remove it. elementFromPoint
-    // at the New Chat and composer centres hits the iframe; at the Send centre
-    // it hits div#g4f-cake-panel (floating "CAKE BAKER" panel), so Send may
-    // stay covered even after the language choice. No Google button exists
-    // anywhere in the reviewed UI, so manualGoogleStatus("g4f") is
-    // "not-offered". #model DOES populate behind the gate: one empty-value
-    // option at load, 94 enabled options at ~25-27 s (provider 89 options at
-    // ~23 s); discovery reads those live options only, never a hardcoded
-    // catalogue. Assistant/done/error remain UNPROVEN: 0 .message and 0
-    // assistant matches in every snapshot, so the assistant selector below
-    // is the source-reviewed default, not a live-validated answer marker.
-    // Do not invent or remove selectors from this evidence alone.
+    // PARTIAL MAP. Guest chat PROVEN working by live probe 2026-12-10
+    // (guest-only Playwright, 1 send "Reply with exactly: OK", completed
+    // ~6 s, exact "OK"; oma-round3-evidence/result.json) — but the
+    // plugin still cannot run chat: no assistant selector satisfies the
+    // runtime's consumption contract (see below), so requireChatMapping
+    // fails and liveChatVerified stays false. A VM guest send does NOT
+    // by itself satisfy installed-host acceptance.
+    // First-visit gate (earlier evidence, two fresh profiles, 0 sends):
+    // a same-origin full-viewport iframe.hljs-iframe[title="Language
+    // selection"] holding a "Continue" button; it does NOT clear on its
+    // own. The 2026-12-10 probe cleared it via Continue (4th
+    // consecutive clear). Completing it is a human graphical choice
+    // inside the iframe; the plugin must never click inside it, force a
+    // click, or remove it.
+    // Consent modal: GONE after the authorized
+    // button#ai-consent-accept click (overlay/dialog/button
+    // visible=false, rect 0x0). Cake panel: toggle OFF once collapsed
+    // it (panel shrank, "CAKE BAKER OFF", elementFromPoint at the Send
+    // centre now the paper-plane icon — no longer covered). The plugin
+    // never clicks consent or the cake toggle; these are human choices
+    // in the isolated browser, recorded here as observed facts.
+    // newChat button[aria-label="Start a new conversation"] opens a
+    // usable composer textarea#userInput.box + #sendButton. select#model
+    // 97/97 enabled, value "auto" (catalogue 94 -> 95 -> 97 across
+    // loads — never hardcode it; discovery reads live options only).
+    // busy is PROVEN: div.stop_generating visible without
+    // -hidden at 3 s during generation, then gains class
+    // stop_generating-hidden + 0x0 rect when done. The selector below
+    // matches exactly that.
+    // assistant: REMOVED, not replaced. The prior source-reviewed
+    // default ".message:has(> .assistant) .content_inner" matched 0
+    // live elements: both turns are plain div.message with NO
+    // ".assistant" child and NO class-level user-vs-assistant
+    // distinction. Assistant turn = the 2nd div.message in
+    // main.chat-container; its answer is in div.content_inner > p
+    // ("OK"), prefixed with provider text (the probe records the exact
+    // prefix — a provider host plus model id plus "OK (1 words, 2 chars,
+    // 101 tokens, 0.01$) Edit"). User turn = the 1st div.message ("Reply with
+    // exactly: OK (4 words, 18 chars, 13 tokens) Edit"). The only
+    // discriminator is order + provider-prefix text.
+    // Why no selector safely satisfies the contract: the runtime
+    // counts assistant matches (expectedAnswers before submit,
+    // expectedAnswers + 1 after) and reads nth(expectedAnswers), and
+    // checks done only as a DESCENDANT of that element. "div.message"
+    // matches BOTH turns (count 2 after one turn, so the runtime would
+    // refuse with BROWSER_AMBIGUOUS_RESPONSE). Order-based forms
+    // (nth-child / nth=) assume a sibling structure and strict
+    // alternation the probe did not establish (main.chat-container has
+    // 6 children; the turns' parent/sibling relation is not in the
+    // evidence) and would break multi-turn. A provider-prefix match
+    // cannot be pinned because the prefix varies per provider/model.
+    // div.stop_generating is page-level, not inside div.message, so it
+    // can only serve as busy, never as done. Error behaviour is NOT
+    // proven (no error occurred in the probe). Do NOT force a selector.
+    // What would settle assistant: (1) a DOM snapshot showing each
+    // turn's children (does the user turn have .content_inner? any
+    // distinguishing child/attribute?), (2) a multi-turn snapshot (2
+    // user + 2 assistant div.message) confirming the counting form
+    // holds across turns, (3) either a descendant completion marker
+    // inside the assistant element or a runtime change to accept a
+    // page-level done signal. Until then chat is blocked before any
+    // submit; catalogue inspection still works via discoverUIModels.
+    // No Google button exists anywhere in the reviewed UI, so
+    // manualGoogleStatus("g4f") is "not-offered".
     selectors: {
       composer: "#userInput", send: "#sendButton", newChat: 'button[aria-label="Start a new conversation"]',
-      assistant: ".message:has(> .assistant) .content_inner",
       busy: ".stop_generating:not(.stop_generating-hidden)", modelSelect: "#model"
     }
   },
@@ -99,21 +141,59 @@ const definitions = [
   },
   {
     id: "t3-chat", label: "T3 Chat", url: "https://t3.chat/", anonymous: true,
-    // NO MAP. Every selector field is ABSENT and must NOT be guessed.
-    // requireChatMapping fails closed with:
-    //   BROWSER_MAPPING_REQUIRED: configure composer, send, newChat,
-    //   assistant, busy or done; see docs/BROWSER-MAPPING.md
-    // BLOCKED: supply each field only from live DOM evidence inspected
-    // on Windows after normal access is restored. Live re-check
-    // 2026-12-10 18:31 Asia/Kabul: ONE guest page load of
-    // https://t3.chat/ returned HTTP 429 again (BROWSER_RATE_LIMITED,
-    // no retry, no second load) — access is still denied from this
-    // VM, so no DOM could be inspected. The owner-reported
-    // textarea#chat-input[aria-label="Message input"] among two
-    // textareas is a candidate only, NOT a reviewed selector.
-    // Terms/Privacy acceptance is not automated. Google status is
-    // "if-offered" by default fallthrough — unobserved, not proof
-    // that Google is offered. No generic "textarea" default.
+    // PARTIAL MAP (2026-12-10). Live probe, guest-only Playwright, 1 send,
+    // under the user's explicit 21:30 authorization; result in
+    // oma-round3-evidence/t3-result.json. HTTP 200 on every attempt in
+    // this probe (net 200:128, 0 errors) — the HTTP 429 seen at 18:31 the
+    // same day is route-dependent, not a standing block.
+    // composer: textarea#chat-input (name="input", aria-label="Message
+    // input"), the only visible composer on landing and after send.
+    // send: button[type="submit"][aria-label="Send message"]; the probe
+    // clicked it and the page navigated to a new thread
+    // https://t3.chat/chat/7dcca226-1472-4484-93c1-fed6a9cc1c15.
+    // newChat: A "New Chat" href="/" (same before and after send). The
+    // "New Thread" link is NOT used: its href was null before send and
+    // "/" after, so its form is ambiguous.
+    // busy: a button with text "Cancel message" during generation.
+    // PROVENANCE DIFFERENCE: the research lane observed it at 21 s;
+    // the probe at 3 s saw no stop button. Chosen form
+    // button:has-text("Cancel message") follows the repo's text-match
+    // convention (Duck.ai newChat). It is busy-only evidence, not a
+    // completion proof.
+    // modelTrigger button[aria-label^="Select model"] was OBSERVED
+    // ("Select model. Current model: GPT-6 Luna") but is NOT in the
+    // selectors below: selectorMap requires the complete picker triple
+    // and the picker items are UNMAPPED (0 structured items found, only
+    // partial menu text — Claude Sonnet 5.5, Claude Opus 5.5, Gemini
+    // 3.8 Flash, Gemini 3.5 Flash-Lite, Nano Banana 2, GPT...). A lone
+    // trigger would throw INVALID_MODEL_PICKER, so it stays comment-only
+    // until reviewed option elements exist.
+    // error: div[role="alert"] — ONE SIGHTING ONLY (corrected re-run
+    // 2026-12-10, load #4 + send #3 under the user's explicit 22:10
+    // authorization, thread
+    // https://t3.chat/chat/a8925b3b-eee5-4c40-ae46-d91972faf837; result in
+    // oma-round3-evidence/t3-rerun2-result.json). The app rendered a red
+    // div[role="alert"] ~60 s after send whose text is a raw JS stack
+    // trace starting "HcaptchaRenderTimeoutError … getHcaptchaToken …
+    // doChatFetchRequest": the chat request waits for an hCaptcha token
+    // that cannot render in this headless VM, times out, and the
+    // exception surfaces as the chat error; no chat POST was ever sent.
+    // The pin is role-based only (no hashed class pinned) and changes
+    // error surfacing only. A second sighting would strengthen it.
+    // assistant/done are still MISSING: completion is UNPROVEN — no
+    // reply ever rendered in any probe. requireChatMapping still FAILS
+    // correctly, naming only assistant, until a completed reply supplies
+    // assistant/done. Do NOT run another VM load/send without fresh
+    // user authorization; the corrected re-run already consumed load #4
+    // / send #3.
+    // Google NOT offered: zero Google buttons/links on landing and
+    // after send, bodyMentionsGoogle false; manualGoogleStatus is
+    // "not-offered" below.
+    selectors: {
+      composer: "textarea#chat-input", send: 'button[type="submit"][aria-label="Send message"]',
+      newChat: 'a:has-text("New Chat")', busy: 'button:has-text("Cancel message")',
+      error: 'div[role="alert"]'
+    }
   },
   {
     id: "gemma", label: "Gemma AI", url: "https://gemmaai.online/chat", anonymous: true,
@@ -176,6 +256,10 @@ export function manualGoogleStatus(id) {
   // link mentioning Google anywhere in the reviewed g4f.dev/chat UI (four
   // snapshots plus timed samples), so Google sign-in is not offered for G4F.
   if (id === "g4f") return "not-offered"
+  // Live 2026-12-10, guest-only Playwright probe, 1 send: zero Google
+  // buttons/links on the t3.chat landing AND after send, and the page
+  // body never mentions Google, so Google sign-in is not offered for T3.
+  if (id === "t3-chat") return "not-offered"
   if (id === "infinall") return "not-observed"
   return "if-offered"
 }

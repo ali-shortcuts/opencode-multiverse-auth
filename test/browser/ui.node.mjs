@@ -124,6 +124,134 @@ test("missing or duplicate composer is caught before any message is sent", async
     assert.equal(submissions.length, 0)
   } finally { await context.close() }
 })
+// Round 3 (2026-12-10, Magpie on Windows after PR #37): Duck.ai failed 6/6
+// with 502 BROWSER_LAYOUT_CHANGED although discovery worked. uniqueVisible
+// read a single instantaneous count(), so a SPA remount that briefly
+// duplicated or detached a control failed the turn even though the layout
+// was fine a moment later. A transient duplicate/absence must now settle;
+// a permanent one must still fail closed with no submit.
+test("transient duplicate composer settles and sends exactly once", async () => {
+  const { context, page, submissions } = await fixture()
+  try {
+    await page.locator("body").evaluate((body) => {
+      const extra = document.createElement("textarea")
+      extra.id = "prompt"
+      body.append(extra)
+      setTimeout(() => extra.remove(), 500)
+    })
+    const text = await sendChat(page, site, selectors, { prompt: "hello", timeoutMs: 5000 })
+    assert.equal(text, "Fixture answer")
+    assert.equal(submissions.length, 1)
+  } finally { await context.close() }
+})
+test("transient missing composer is re-read and sends exactly once", async () => {
+  const { context, page, submissions } = await fixture()
+  try {
+    await page.locator("body").evaluate((body) => {
+      const node = document.getElementById("prompt")
+      node.remove()
+      setTimeout(() => document.getElementById("send").before(node), 500)
+    })
+    const text = await sendChat(page, site, selectors, { prompt: "hello", timeoutMs: 5000 })
+    assert.equal(text, "Fixture answer")
+    assert.equal(submissions.length, 1)
+  } finally { await context.close() }
+})
+// Round 3: Gemma failed 10/10 with 502 BROWSER_UI_TIMEOUT, and the bridge
+// returned only the bare code, so no one could tell which wait expired.
+// A click that never becomes actionable must now name its bounded stage.
+test("unactionable control fails with its staged UI timeout, not a bare code", async () => {
+  const { context, page } = await fixture()
+  try {
+    await page.locator("#send").evaluate((node) => { node.disabled = true })
+    await assert.rejects(clickUIControl(page.locator("#send"), { timeoutMs: 100, stage: "probe-stage" }), /BROWSER_UI_TIMEOUT: probe-stage/)
+    await assert.rejects(clickUIControl(page.locator("#send"), { timeoutMs: 100 }), /BROWSER_UI_TIMEOUT: control-click/)
+  } finally { await context.close() }
+})
+// Gemma needs ~10 s after load before typing works (see sites.mjs), but the
+// submit path probed composer actionability with a 2 s trial click while
+// the fill right after it waits 10 s. A composer covered for 3 s must now
+// send; with the old 2 s probe it timed out before the fill was reached.
+test("composer covered for 3 s still sends (trial click tolerates slow hydration)", async () => {
+  const { context, page, submissions } = await fixture()
+  try {
+    await page.locator("body").evaluate((body) => {
+      const veil = document.createElement("div")
+      veil.style.cssText = "position:fixed;inset:0;z-index:9999"
+      body.append(veil)
+      setTimeout(() => veil.remove(), 3000)
+    })
+    const text = await sendChat(page, site, selectors, { prompt: "hello", timeoutMs: 15000 })
+    assert.equal(text, "Fixture answer")
+    assert.equal(submissions.length, 1)
+  } finally { await context.close() }
+})
+// Round 3 (2026-12-10): Gemma completion rule, verified in sendChat
+// (src/browser/ui.mjs). A turn completes only when (i) a NEW assistant
+// element appears (visible count grows to exactly expectedAnswers + 1),
+// AND (ii) Stop was seen busy and then detached, AND (iii) the text is
+// stable 300 ms. Evidence: two turns on the SAME model give assistant
+// count 2, not 1 (texts ["OK\n", "OK\n"]; round-2's count of 1 was a
+// model-switch artifact), and a Test-shaped "hi" probe FALSE-COMPLETED
+// at 2,389 ms on stale turn-2 text ("OK") with the count stuck at 2 and
+// no new reply started. Stability of the last-assistant text alone is
+// never completion. No Gemma selector change is justified: all pins held.
+async function gemmaFixture({ noNewAnswer = false, preExisting = 0 } = {}) {
+  const gemma = siteById("gemma")
+  const context = await browser.newContext()
+  const submissions = []
+  await context.exposeBinding("recordSubmit", (_source, entry) => submissions.push(entry))
+  await context.route("**/*", (route) => {
+    if (route.request().url() === gemma.url) return route.fulfill({ contentType: "text/html", body: `<!doctype html><meta charset="utf-8">
+  <button aria-label="Start a new chat from the sidebar">New chat</button>
+  <textarea></textarea><button aria-label="Send message">Send</button>
+  <button aria-label="Stop generating" hidden>Stop</button>
+  <section id="answers">${"<div class=\"chat-markdown bg-transparent text-foreground\">OK</div>".repeat(preExisting)}</section>
+  <script>
+  document.querySelector('[aria-label="Start a new chat from the sidebar"]').onclick=()=>{ document.getElementById('answers').replaceChildren(); };
+  document.querySelector('[aria-label="Send message"]').onclick=()=>{
+    window.recordSubmit?.({prompt:document.querySelector('textarea').value});
+    const stop=document.querySelector('[aria-label^="Stop"]');
+    stop.hidden=false;
+    if (!${noNewAnswer}) {
+      const answer=document.createElement('div'); answer.className='chat-markdown bg-transparent text-foreground'; answer.textContent='par'; document.getElementById('answers').append(answer);
+      setTimeout(()=>{ answer.textContent='OK'; stop.hidden=true; },350);
+    } else setTimeout(()=>{ stop.hidden=true; },350);
+  };
+  </script>` })
+    return route.abort()
+  })
+  const page = await context.newPage()
+  await page.goto(gemma.url)
+  return { context, page, submissions }
+}
+test("gemma same-model two turns grow the assistant count 1 to 2, both replies OK", async () => {
+  const { context, page, submissions } = await gemmaFixture()
+  const gemma = siteById("gemma")
+  try {
+    const first = await sendChat(page, gemma, gemma.selectors, { prompt: "hi", timeoutMs: 5000 })
+    assert.equal(first, "OK")
+    assert.equal(await page.locator(gemma.selectors.assistant).filter({ visible: true }).count(), 1)
+    const second = await sendChat(page, gemma, gemma.selectors, { prompt: "hi", timeoutMs: 5000, expectedAnswers: 1 })
+    assert.equal(second, "OK")
+    assert.equal(await page.locator(gemma.selectors.assistant).filter({ visible: true }).count(), 2)
+    assert.deepEqual(await page.locator(gemma.selectors.assistant).filter({ visible: true }).evaluateAll((nodes) => nodes.map((node) => node.innerText)), ["OK", "OK"])
+    assert.equal(submissions.length, 2)
+  } finally { await context.close() }
+})
+test("gemma stale turn-2 text never completes when no new element appears", async () => {
+  // Test-shaped probe: two prior turns left two stable "OK" answers and
+  // the site shows Stop briefly, then hides it, but starts no new reply
+  // (count stays 2, no new POST beyond the one submit). The stable stale
+  // text must time out, not return "OK" as the new turn's answer.
+  const { context, page, submissions } = await gemmaFixture({ noNewAnswer: true, preExisting: 2 })
+  const gemma = siteById("gemma")
+  try {
+    await assert.rejects(sendChat(page, gemma, gemma.selectors, { prompt: "hi", timeoutMs: 800, expectedAnswers: 2 }), /BROWSER_RESPONSE_TIMEOUT/)
+    assert.equal(submissions.length, 1)
+    assert.equal(await page.locator(gemma.selectors.assistant).filter({ visible: true }).count(), 2)
+  } finally { await context.close() }
+})
 test("old answer must be cleared by new-chat control before sending", async () => {
   const { context, page, submissions } = await fixture()
   try {
@@ -500,6 +628,48 @@ test("Magpie Test-models probe shape (max_tokens: 16) reaches the browser instea
   }
 })
 
+test("loader surfaces the staged UI wait and runtime stage, and never leaks raw browser text", async () => {
+  // Round 3: Gemma's 502 carried only "BROWSER_UI_TIMEOUT. Check the
+  // browser window..." so the failing wait was unidentifiable from Magpie.
+  // A staged error must now name its wait and its runtime stage; an
+  // unstaged Playwright TimeoutError must stay generic and must not leak
+  // the selector/URL text it carries.
+  const { context, submissions } = await fixture()
+  const originalContext = BrowserRuntime.prototype.context
+  const originalSendTurn = BrowserRuntime.prototype.sendTurn
+  BrowserRuntime.prototype.context = async () => context
+  const { defineBrowserProvider } = await import("../../src/browser/provider.mjs")
+  const hooks = await defineBrowserProvider("duckai")({}, { selectors, timeoutMs: 2000 })
+  const auth = { type: "oauth", access: newProfileId(), refresh: "browser:duckai" }
+  try {
+    const model = Object.keys(await hooks.provider.models({}, { auth }))[0]
+    const loader = await hooks.auth.loader(async () => auth)
+    const probe = (body) => loader.fetch("https://multiverse-browser.invalid/v1/chat/completions", { method: "POST", body: JSON.stringify(body) })
+    BrowserRuntime.prototype.sendTurn = async () => { throw new Error("BROWSER_UI_TIMEOUT: composer-fill") }
+    const staged = await probe({ model, messages: [{ role: "user", content: "hi" }], max_tokens: 16 })
+    assert.equal(staged.status, 502)
+    const stagedBody = await staged.json()
+    assert.equal(stagedBody.error.code, "BROWSER_UI_TIMEOUT")
+    assert.match(stagedBody.error.message, /BROWSER_UI_TIMEOUT: composer-fill stage send-and-wait\./)
+    assert.equal(submissions.length, 0)
+    const raw = new Error("TimeoutError: locator('textarea#secret-selector') timed out at https://private.example/token")
+    raw.name = "TimeoutError"
+    BrowserRuntime.prototype.sendTurn = async () => { throw raw }
+    const unstaged = await probe({ model, messages: [{ role: "user", content: "hi" }] })
+    assert.equal(unstaged.status, 502)
+    const unstagedBody = await unstaged.json()
+    assert.equal(unstagedBody.error.code, "BROWSER_UI_TIMEOUT")
+    assert.equal(unstagedBody.error.message, "BROWSER_UI_TIMEOUT: stage send-and-wait. Check the browser window and selector mapping; no automatic retry was sent.")
+    assert.ok(!JSON.stringify(unstagedBody).includes("secret-selector"))
+    assert.ok(!JSON.stringify(unstagedBody).includes("private.example"))
+  } finally {
+    BrowserRuntime.prototype.sendTurn = originalSendTurn
+    await hooks.dispose()
+    BrowserRuntime.prototype.context = originalContext
+    await context.close()
+  }
+})
+
 test("privacy-preserving inspection produces unique live-DOM paths without submitting", async () => {
   const { context, page, submissions } = await fixture()
   try {
@@ -730,7 +900,11 @@ test("g4f gated-load catalogue (single empty-value option) fails closed without 
   try {
     // Waits the full bounded catalogue observation window (~30 s) before
     // failing closed; the gated load never populates inside this fixture.
-    await assert.rejects(discoverModels(page, g4f, g4f.selectors), /BROWSER_CATALOGUE_UNAVAILABLE/)
+    // Catalogue-only inspection (discoverUIModels): the chat map is
+    // partial since the assistant selector was removed as disproven, so
+    // discoverModels would fail on the missing map before reading the
+    // catalogue. A missing assistant must not hide live catalogue facts.
+    await assert.rejects(discoverUIModels(page, g4f, g4f.selectors), /BROWSER_CATALOGUE_UNAVAILABLE/)
   } finally { await context.close() }
 })
 
@@ -743,7 +917,7 @@ test("g4f discovery reads populated live native options only, excluding disabled
         select.innerHTML = '<option value="auto">Auto (random public server) (default)</option><option value="srv_fixture:openai/gpt-oss-120b">groq:openai/gpt-oss-120b (743+)</option><option value="locked" disabled>Locked model</option>'
       }, 250)
     })
-    const models = await discoverModels(page, g4f, g4f.selectors)
+    const models = await discoverUIModels(page, g4f, g4f.selectors)
     assert.deepEqual([...models.values()].map((row) => row.name), ["Auto (random public server) (default)", "groq:openai/gpt-oss-120b (743+)"])
     assert.deepEqual([...models.values()].map((row) => row.value), ["auto", "srv_fixture:openai/gpt-oss-120b"])
   } finally { await context.close() }
@@ -1040,6 +1214,40 @@ test("new live-flow runner proves runtime same-tab continuation and cached retry
     assert.equal(submitted.length, 2)
     assert.equal(submitted[0].includes(LIVE_FLOW_PROMPT), true)
     assert.equal(submitted[1].includes(LIVE_FLOW_PROMPT), false)
+  } finally { await context.close() }
+})
+
+test("T3 error selector surfaces the observed hCaptcha alert", async () => {
+  // Live 2026-12-10, corrected re-run (load #4 + send #3, user-authorized
+  // 22:10): ~60 s after send the app rendered a red div[role="alert"]
+  // whose text is a raw JS stack trace starting "HcaptchaRenderTimeoutError
+  // … getHcaptchaToken … doChatFetchRequest" — the chat request waits for
+  // an hCaptcha token that cannot render in this headless VM, times out,
+  // and the exception surfaces as the chat error; no chat POST was ever
+  // sent. ONE SIGHTING ONLY. The fixture reproduces the observed
+  // structure (role + stack-trace text, no hashed class pinned) alongside
+  // the user echo, which must NOT match the error selector.
+  const t3 = siteById("t3-chat")
+  const context = await browser.newContext()
+  await context.route("**/*", (route) => route.request().url() === t3.url
+    ? route.fulfill({ contentType: "text/html", body: `<!doctype html><meta charset="utf-8">
+    <textarea id="chat-input"></textarea><button type="submit" aria-label="Send message">Send</button><a href="/">New Chat</a>
+    <form><div class="prose"><p>Reply with exactly: OK</p></div></form>
+    <div role="alert">HcaptchaRenderTimeoutError: at orElse (...) at getHcaptchaToken (...) at doChatFetchRequest (...)</div>` }) : route.abort())
+  try {
+    const page = await context.newPage()
+    await page.goto(t3.url)
+    // The exact gate sendChat applies: a visible error is
+    // BROWSER_SITE_ERROR, never an assistant success.
+    const alert = page.locator(t3.selectors.error).filter({ visible: true })
+    assert.equal(await alert.count(), 1)
+    assert.match(await alert.first().innerText(), /HcaptchaRenderTimeoutError/)
+    assert.match(await alert.first().innerText(), /getHcaptchaToken/)
+    assert.match(await alert.first().innerText(), /doChatFetchRequest/)
+    // The user echo is not an error, and the gate is visibility-scoped.
+    assert.equal(await page.locator("form > div.prose > p").count(), 1)
+    await alert.first().evaluate((node) => { node.hidden = true })
+    assert.equal(await page.locator(t3.selectors.error).filter({ visible: true }).count(), 0)
   } finally { await context.close() }
 })
 

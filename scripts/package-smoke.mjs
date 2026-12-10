@@ -31,7 +31,7 @@ for (const plugin of Object.values(plugins)) {
 }
 const cliHelp = execFileSync(process.execPath, [resolve(pkgPath, "..", "bin/opencode-multiverse-auth.mjs"), "help"], { encoding: "utf8" })
 assert.match(cliHelp, /--google/)
-assert.match(cliHelp, /manual website Google sign-in/)
+assert.match(cliHelp, /Continue with Google \(manual\)/)
 let output
 try {
   output = execFileSync(process.execPath, [resolve(pkgPath, "..", "bin/opencode-multiverse-auth.mjs"), "doctor", "--json"], { encoding: "utf8" })

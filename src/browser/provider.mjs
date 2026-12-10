@@ -94,7 +94,7 @@ export function defineBrowserProvider(siteId) {
           label: `${mappingRequired ? "Open website setup (chat map missing)" : "Connect website"} · ${(site.id === "duckai" || site.id === "gemma") ? "Guest (no registration)" : "isolated browser"}`,
           authorize: () => runtime.authorize("browser")
         }, {
-          type: "oauth", label: `Paste own site cookies · empty local field${mappingRequired ? " · unavailable (chat map missing)" : ""}`,
+          type: "oauth", label: `Paste own site cookies · empty local field${mappingRequired ? " · session first, chat map pending" : ""}`,
           authorize: () => runtime.authorize("cookie-paste")
         }],
         async loader(getAuth) {
@@ -123,7 +123,15 @@ export function defineBrowserProvider(siteId) {
                 return responseFor(result.text, body.model, body.stream === true, result.conversationId)
               } catch (error) {
                 const code = safeFailure(error)
-                return Response.json({ error: { code, message: `${code}. Check the browser window and selector mapping; no automatic retry was sent.`, type: "browser_bridge_error" } }, {
+                // Surface only allowlisted diagnostic tags: the staged UI
+                // wait (ui.mjs) and the runtime stage (runtime.mjs). Raw
+                // browser text can contain selectors, URLs or page content
+                // and is never returned. Untagged failures keep the generic
+                // message, so no new detail leaks by default.
+                const uiStage = /^BROWSER_UI_TIMEOUT: ([a-z0-9-]+)$/.exec(String(error?.message || ""))?.[1]
+                const browserStage = typeof error?.browserStage === "string" && /^[a-z-]+$/.test(error.browserStage) ? error.browserStage : null
+                const detail = [uiStage, browserStage ? `stage ${browserStage}` : null].filter(Boolean).join(" ")
+                return Response.json({ error: { code, message: `${code}${detail ? `: ${detail}` : ""}. Check the browser window and selector mapping; no automatic retry was sent.`, type: "browser_bridge_error" } }, {
                   status: code === "BROWSER_LOGIN_REQUIRED" ? 401 : code === "BROWSER_CANCELLED" ? 499 : code === "INVALID_MESSAGES" || code === "BROWSER_TEXT_ONLY" || code === "BROWSER_UNSUPPORTED_PARAMETER" || code === "BROWSER_INVALID_CONVERSATION" ? 400 : code.startsWith("BROWSER_CONVERSATION_") || code === "BROWSER_TURN_UNCERTAIN" || code === "BROWSER_CONTROL_OBSTRUCTED" ? 409 : 502
                 })
               }
