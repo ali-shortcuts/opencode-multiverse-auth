@@ -154,6 +154,31 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  gemma-second-model-review:
+    name: opted-in independent Gemma second-model guest acceptance
+    if: github.repository == 'ali-shortcuts/opencode-multiverse-auth' && github.event_name == 'push' && contains(github.event.head_commit.message, '[gemma-second-model-review]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npx playwright-core install --with-deps chromium
+      - name: Independent alternate enabled model, no fallback or rerun
+        env:
+          CI: 'true'
+          MULTIVERSE_GEMMA_SECOND_MODEL_REVIEW: 'yes'
+        run: xvfb-run --auto-servernum node scripts/review-gemma-second-model.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gemma-second-model-${{ github.sha }}
+          path: test-results/gemma-second-model/report.json
+          if-no-files-found: error
+          retention-days: 3
+
   duckai-ui-review:
     name: opted-in Duck.ai catalogue and idle-new-chat research
     if: github.repository == 'ali-shortcuts/opencode-multiverse-auth' && github.event_name == 'push' && contains(github.event.head_commit.message, '[duckai-ui-review]')

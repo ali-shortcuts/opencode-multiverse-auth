@@ -10,12 +10,8 @@ import { publicControlMetadata } from "./review-public-ui.mjs"
 
 // Only controls already observed in clean public/guest reviews. No assistant
 // selector is invented to satisfy runtime readiness. This is NOT a chat map.
-export const DUCKAI_UI = Object.freeze({
-  composer: 'textarea[name="user-prompt"]', send: 'button[type="submit"][aria-label="Ask"]',
-  busy: 'button[aria-label="Stop generating"]', newChat: 'button:has-text("New Chat")',
-  modelTrigger: 'button[data-testid="model-picker-button"]',
-  modelOptions: 'button[role="menuitemradio"]', modelIdAttribute: "data-testid"
-})
+export const DUCKAI_UI = siteById("duckai").selectors
+
 export async function inspectDuckAIUI(page) {
   const site = siteById("duckai")
   if (!isSitePage(site, page.url())) throw new Error("BROWSER_LOGIN_REQUIRED")

@@ -6,9 +6,9 @@ Read [READINESS.md](READINESS.md) first. Exactly seven website origins are allow
 
 | ID | Default URL | Default map / observed access |
 |---|---|---|
-| `duckai` | `https://duck.ai/` | Incomplete assistant/completion map; guest controls and six enabled radio choices observed. No completed live runtime reply. |
+| `duckai` | `https://duck.ai/` | Partial controls/radio-picker defaults; assistant/completion acceptance missing. Six enabled radio choices observed. No completed live runtime reply. |
 | `g4f` | `https://g4f.dev/chat/` | Source-reviewed native-select map. Live catalogue observed; controls later pointer-intercepted. Completed chat unverified. |
-| `askai` | `https://askai.free/` | Incomplete; form reached trial/email offers and chat controls, not usable chat acceptance. |
+| `askai` | `https://askai.free/` | Partial defaults: #messageInput, #newChatButton, #sendButton only. Trial/email offers, no usable-chat acceptance. |
 | `t3-chat` | `https://t3.chat/` | Incomplete; prior 429 not retried. |
 | `gemma` | `https://gemmaai.online/chat` | Reviewed map; one guest model completed two runtime turns. Google/cookie/second model/installed host remain unverified. |
 | `infinall` | `https://app.infinall.ai/` | Incomplete; email gate, no Google observed in that UI. |
@@ -79,3 +79,7 @@ Saved site options and caller overrides use the same shared shape validator befo
 The same picker replacement rule applies between saved browser.json options and caller overrides, not only between an override and built-in defaults. Native-to-custom drops the inherited native selector; custom-to-native drops all inherited custom-picker fields. Same-type partial overrides retain reviewed fields. Validate each layer's selector fields and explicit mixed mechanisms before merging: a valid override cannot hide a malformed saved field. The final map still rejects incomplete custom pickers.
 
 After native selection, the bridge requires one selected enabled non-hidden option with the requested value and normalized displayed label; a disabled/busy select is not confirmation. Runtime continuation checks use that same observation. A second read after composer input, before the final history/error checks and Send, refuses model drift without reselecting or sending. These DOM snapshots do not independently verify a backend model, prevent every possible later website race, or establish a live-site mapping.
+
+## Partial defaults are not executable chat maps
+
+Duck.ai retains its reviewed composer, Ask, New Chat, Stop and complete radio picker but no assistant/done/error. AskAI retains only its three observed controls. Their presence does not make either connection ready: requireChatMapping still fails before confirmation/discovery/chat. A future verified answer/lifecycle override can extend these defaults, but a synthetic selector must never be promoted as a live assistant marker. T3/Infinall/Arena remain without guessed defaults; G4F's obstruction must be resolved normally before changing its reviewed map. Gemma's narrow final-answer selector remains unchanged.

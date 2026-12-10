@@ -139,3 +139,26 @@ test("a stalled browser diagnostic observation has a bounded deadline", async ()
   expect(source.indexOf('stage("dispatch-marked-before-click")')).toBeLessThan(source.indexOf('await clickUIControl(send)'))
   expect(source).toContain('renameSync(`${path}.tmp`, path)')
 })
+
+test("independent Gemma second-model research requires explicit first-attempt CI opt-in and cannot rerun old scenarios", async () => {
+  const { reviewGemmaSecondModel, SECOND_MODEL_PROMPT } = await import("../../scripts/review-gemma-second-model.mjs")
+  const keys = ["CI", "MULTIVERSE_GEMMA_SECOND_MODEL_REVIEW", "GITHUB_RUN_ATTEMPT"]
+  const previous = keys.map((key) => process.env[key])
+  try {
+    for (const [ci, enabled, attempt] of [["true", "no", "1"], ["false", "yes", "1"], ["true", "yes", "2"], ["true", "yes", undefined]]) {
+      for (const [index, value] of [ci, enabled, attempt].entries()) {
+        if (value === undefined) delete process.env[keys[index]]
+        else process.env[keys[index]] = value
+      }
+      await expect(reviewGemmaSecondModel()).rejects.toThrow("GEMMA_SECOND_MODEL_OPT_IN_REQUIRED_NO_RERUN")
+    }
+    expect(SECOND_MODEL_PROMPT).not.toMatch(/\b(?:OK|READY|DONE|PING)\b/)
+    const source = readFileSync(new URL("../../scripts/review-gemma-second-model.mjs", import.meta.url), "utf8")
+    expect(source).not.toMatch(/\.(?:fetch|request|addCookies|cookies|storageState|screenshot)\s*\(/)
+    expect(source).toContain("liveChatVerified: false")
+    expect(source).toContain("headless: false")
+    expect(source).toContain("report.turnUncertain = true")
+  } finally {
+    keys.forEach((key, index) => { if (previous[index] === undefined) delete process.env[key]; else process.env[key] = previous[index] })
+  }
+})

@@ -1,7 +1,17 @@
 // This is a closed allowlist, not a configurable endpoint registry.
 // Conversation URLs are deliberately not defaults: never reopen somebody's old chat.
 const definitions = [
-  { id: "duckai", label: "Duck.ai", url: "https://duck.ai/", anonymous: true },
+  {
+    id: "duckai", label: "Duck.ai", url: "https://duck.ai/", anonymous: true,
+    // Partial reviewed controls only. No final-assistant/lifecycle acceptance:
+    // requireChatMapping still refuses connection/chat until assistant is known.
+    selectors: {
+      composer: 'textarea[name="user-prompt"]', send: 'button[type="submit"][aria-label="Ask"]',
+      newChat: 'button:has-text("New Chat")', busy: 'button[aria-label="Stop generating"]',
+      modelTrigger: 'button[data-testid="model-picker-button"]',
+      modelOptions: 'button[role="menuitemradio"]', modelIdAttribute: "data-testid"
+    }
+  },
   {
     id: "g4f", label: "G4F Chat", url: "https://g4f.dev/chat/", anonymous: true,
     // Controls inspected in clean CI; sidebar New Chat corrected from live DOM.
@@ -12,7 +22,12 @@ const definitions = [
       busy: ".stop_generating:not(.stop_generating-hidden)", modelSelect: "#model"
     }
   },
-  { id: "askai", label: "AskAI.free", url: "https://askai.free/", anonymous: true },
+  {
+    id: "askai", label: "AskAI.free", url: "https://askai.free/", anonymous: true,
+    // Controls observed after the public form; not an editable authorized chat
+    // or a complete map. Never guess assistant/completion/picker selectors.
+    selectors: { composer: "#messageInput", newChat: "#newChatButton", send: "#sendButton" }
+  },
   { id: "t3-chat", label: "T3 Chat", url: "https://t3.chat/", anonymous: true },
   {
     id: "gemma", label: "Gemma AI", url: "https://gemmaai.online/chat", anonymous: true,

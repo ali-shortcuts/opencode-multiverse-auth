@@ -321,3 +321,13 @@ Four focused regressions initially failed: safe recovery controls after a not-re
 Two actual Chromium fixtures cover the user-visible paths: submit an unready helper form, use Back without another check/window and explicitly confirm once ready; close the real pending website context and observe callback cancellation with zero sends/replacement contexts while the helper context remains open.
 
 Final local validation: **430 unit tests / 42 files / 2098 assertions**, typecheck/build, **89 Chromium synthetic tests** and production dependency audit (zero known vulnerabilities), all pass. No live provider traffic, login, uncertain scenario retry or public-review rerun was used. Missing website mappings are unchanged.
+
+## Owner-directed site-map priority implementation
+
+Added site-map tests before changing defaults: three failed and two passed on the preceding implementation. Duck.ai now has only the specified reviewed controls/radio picker (shared with its no-dispatch inspector); AskAI has only its three observed controls. All five incomplete sites remain setup-only. Mapping-policy tests use actual completeness, not empty-object heuristics, so the existing ten browser/cookie setup guards remain covered.
+
+New site-shaped Chromium fixtures use unmodified Gemma production selectors through ten enabled options, delayed Send, separate reasoning/final blocks, an alternate synthetic model, exact same-tab two turns and cache without a third attempt. A broad .chat-markdown history check is rejected. Duck.ai's partial production map reads repeatable enabled options and preserves checked state with zero reselection; normal runtime models/chat remain blocked. AskAI's noneditable or editable public control never bypasses the absent answer/lifecycle map or clicks Trial/login/Send.
+
+An independent Gemma second-model research runner is tested against an intercepted graphical-DOM fixture for two completed exact marker replies, same tab/ID and completed cache; a 403 fixture stops before any attempt. Unit guards require explicit first-attempt CI opt-in, refuse reruns, forbid old scenario prompts and verify no HTTP/cookie escape hatch. The runner checkpoints conservative possible dispatch before every Send and never automatically retries or falls back. The live run result is separate from these synthetic checks.
+
+Local validation: **436 unit tests / 43 files / 2142 assertions**, typecheck/build and **94 intercepted Chromium tests**, all pass. No missing assistant selector was invented and no generic runtime/UI bypass was added. Full live acceptance flags remain false.

@@ -2,7 +2,7 @@
 
 Date: 2026-12-09. **This is an experimental build, not a completed seven-site integration.** Browser launch, a model menu, synthetic tests and green CI do not establish a completed live conversation.
 
-**Latest local validation:** 430 unit tests and 89 Chromium synthetic tests pass after helper recovery and pending-browser-close cancellation. These do not change the live website evidence below.
+**Latest local validation:** 436 unit tests and 94 Chromium synthetic tests pass after partial control maps and production-Gemma regression coverage. These do not change the live website evidence below.
 
 Execution order, remaining TODOs and completion criteria are tracked in [COMPLETION-PLAN.md](COMPLETION-PLAN.md). That checklist does not promote unverified website or host paths to ready.
 
@@ -22,7 +22,7 @@ UI model labels are not independent proof of underlying model identity, entitlem
 
 ## Default maps and full-acceptance boundary
 
-Exactly two default maps exist: G4F and Gemma. Five remain incomplete. All seven offline `liveChatVerified` flags deliberately remain false: that flag represents full site acceptance, not the narrower verified Gemma guest flow.
+Two complete-shaped default maps exist: G4F and Gemma. Duck.ai now has a partial control/radio-picker map without assistant; AskAI has only its three observed controls. T3, Infinall and Arena still have no selector defaults. Five chat maps therefore remain incomplete. All seven offline `liveChatVerified` flags deliberately remain false: that flag represents full site acceptance, not the narrower verified Gemma guest flow.
 
 A site is not fully accepted until its real assistant/completion mapping, a complete runtime response, same-conversation follow-up and installed-host flow are verified. Google, cookie import and additional model selections require separate real evidence. Guest access alone cannot establish those paths.
 
@@ -104,3 +104,13 @@ Validation: **426 unit tests / 42 files / 2068 assertions**, typecheck/build and
 Not-ready/mapping/cookie-import responses now preserve safe same-helper Back and Cancel controls instead of leaving a plain-text dead end. Returning uses a GET and does not repeat validation or create a profile. Closing the isolated browser during pending browser/cookie setup now cancels its helper and releases the pending slot after normal cleanup; the listener is removed on settlement. No replacement browser is opened automatically and the helper/personal browser is not closed.
 
 Four focused new regressions failed before these fixes. Final local validation: **430 unit tests / 42 files / 2098 assertions**, typecheck/build, **89 intercepted Chromium tests**, production dependency audit with zero known vulnerabilities. The two new Chromium fixtures verify actual recovery navigation and real context-close cancellation while leaving the helper browser open. This is local lifecycle/UI evidence, not completion of a missing website map, Google login or live chat acceptance.
+
+## Owner-plan mapping checkpoint
+
+Execution priority is now Gemma, Duck.ai, AskAI, T3, G4F, Infinall, Arena. Gemma defaults were not rewritten: a real Chromium fixture now uses those exact defaults (no selector overrides) to test ten enabled choices, delayed Send, reasoning/final separation, synthetic alternate model selection, same-tab two-turn history and cache without a third Send. This is not live second-model evidence.
+
+Duck.ai partial production defaults now retain only its observed composer/Ask/New Chat/Stop and complete radio picker. The zero-dispatch inspector uses that same frozen map. Assistant/done/error are deliberately absent. AskAI defaults retain only #messageInput, #newChatButton and #sendButton, not a guessed answer/lifecycle/picker. Runtime discovery/connection/chat still reject both partial maps. Policy tests identify incompleteness with requireChatMapping rather than testing whether the selector object is empty.
+
+The owner additionally supplied unlinked probe summaries reporting two T3 textareas, G4F backend/challenge failures, Infinall CloudFront 403, Arena Cloudflare 403 and Gemma JavaScript/account-list/FedCM warnings. These are owner-reported triage, not independently reproduced runs or established causes. No API endpoint was probed to reproduce them, and no challenge/quota/login/trial bypass was added. Earlier recorded access observations remain historical and are not erased.
+
+A separately opted-in independent Gemma alternate-enabled-model runner is implemented and fixture-tested. It persists conservative dispatch checkpoints, stops after an uncertain/failing turn, refuses CI reruns and never changes liveChatVerified. Record the actual run result separately before changing the second-model acceptance status. Google/cookie and installed-host gates remain separate and incomplete.
