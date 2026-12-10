@@ -8,7 +8,7 @@ Read [READINESS.md](READINESS.md) first. Exactly seven website origins are allow
 |---|---|---|
 | `duckai` | `https://duck.ai/` | Partial controls/radio-picker defaults; assistant/completion acceptance missing. Six enabled radio choices observed. No completed live runtime reply. |
 | `g4f` | `https://g4f.dev/chat/` | Source-reviewed native-select map. Live catalogue observed; controls later pointer-intercepted. Completed chat unverified. |
-| `askai` | `https://askai.free/` | Partial defaults: #messageInput, #newChatButton, #sendButton only. Trial/email offers, no usable-chat acceptance. |
+| `askai` | `https://askai.free/` | No map: live guest DOM 2026-12-10 shows no chat composer/picker on / or /ai-chat; stale #messageInput/#sendButton/#newChatButton removed. Trial/email offers and hidden Google link; no usable-chat acceptance. |
 | `t3-chat` | `https://t3.chat/` | Incomplete; prior 429 not retried. |
 | `gemma` | `https://gemmaai.online/chat` | Reviewed final-answer map; recorded initial guest flow and independent alternate-enabled-UI-model two-turn/cache flow. Google/cookie/installed host remain unverified. |
 | `infinall` | `https://app.infinall.ai/` | Incomplete; email gate, no Google observed in that UI. |
@@ -82,7 +82,7 @@ After native selection, the bridge requires one selected enabled non-hidden opti
 
 ## Partial defaults are not executable chat maps
 
-Duck.ai retains its reviewed composer, Ask, New Chat, Stop and complete radio picker but no assistant/done/error. AskAI retains only its three observed controls. Their presence does not make either connection ready: requireChatMapping still fails before confirmation/discovery/chat. A future verified answer/lifecycle override can extend these defaults, but a synthetic selector must never be promoted as a live assistant marker. T3/Infinall/Arena remain without guessed defaults; G4F's obstruction must be resolved normally before changing its reviewed map. Gemma's narrow final-answer selector remains unchanged.
+Duck.ai retains its reviewed composer, Ask, New Chat, Stop and complete radio picker but no assistant/done/error. AskAI has no map: its three previously observed IDs were removed after the 2026-12-10 live re-check proved them absent on / and /ai-chat. requireChatMapping still fails before confirmation/discovery/chat for both sites. A future verified answer/lifecycle override can extend these defaults, but a synthetic selector must never be promoted as a live assistant marker. T3/Infinall/Arena remain without guessed defaults; G4F's obstruction must be resolved normally before changing its reviewed map. Gemma's narrow final-answer selector remains unchanged.
 
 ## Pre-Send custom-model verification
 

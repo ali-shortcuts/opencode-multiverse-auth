@@ -37,7 +37,7 @@ Agents retain their host's own tools. Website chat stays text-only; native tool 
 
 For the owner-operated v6 test build, use the packed artifact and [Magpie installation guide](docs/INSTALL-MAGPIE.md). The owner has chosen to perform live acceptance after merge; merging this test baseline does not certify the missing mappings or publish v6 on npm.
 
-Requires Node.js 20+, a local graphical desktop, and installed Chrome or Edge. The package depends on `playwright-core`; it does **not** download a browser at install time. Do not use your everyday browser's profile directory. Google may refuse an automation-controlled browser; this package does not bypass that restriction.
+Requires Windows 10/11, Node.js 20+, a local graphical desktop, and installed Chrome or Edge on Windows. The package depends on `playwright-core`; it does **not** download a browser at install time. Do not use your everyday browser's profile directory. Google may refuse an automation-controlled browser; this package does not bypass that restriction. macOS and Linux are not supported.
 
 ```sh
 npm install

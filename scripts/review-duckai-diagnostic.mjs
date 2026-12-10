@@ -8,7 +8,7 @@ import { mkdirSync, writeFileSync, renameSync } from "node:fs"
 import { pathToFileURL } from "node:url"
 import { siteById, isSitePage } from "../src/browser/sites.mjs"
 import { discoverUIModels, selectModel, uniqueVisible, clickUIControl, hasActiveGeneration } from "../src/browser/ui.mjs"
-import { DUCKAI_UI } from "./review-duckai-ui.mjs"
+import { DUCKAI_UI, VERIFIED_USER_MESSAGE } from "./review-duckai-ui.mjs"
 import { observeBrowserNetwork } from "./browser-network-summary.mjs"
 import { messageStructure } from "./review-live-flow.mjs"
 
@@ -48,7 +48,7 @@ export async function inspectDuckDiagnostic(page, report = { id: "duckai", liveC
   const stage = (value) => { signal?.throwIfAborted(); report.stage = value; onProgress(value) }
   stage("read-catalogue")
   const input = await uniqueVisible(page, DUCKAI_UI.composer)
-  if (!await input.isEditable() || await input.inputValue() || await hasActiveGeneration(page, DUCKAI_UI.busy) || await page.locator('[data-testid="user-message"]').count()) throw new Error("BROWSER_RESEARCH_NOT_EMPTY_IDLE")
+  if (!await input.isEditable() || await input.inputValue() || await hasActiveGeneration(page, DUCKAI_UI.busy) || await page.locator(VERIFIED_USER_MESSAGE).count()) throw new Error("BROWSER_RESEARCH_NOT_EMPTY_IDLE")
   const models = await discoverUIModels(page, site, DUCKAI_UI)
   const selected = [...models.values()].filter((model) => model.value === DUCK_DIAGNOSTIC_CHOICE)
   if (selected.length !== 1) throw new Error("BROWSER_REVIEWED_MODEL_UNAVAILABLE")

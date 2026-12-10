@@ -3,6 +3,7 @@ import { mkdtemp, realpath, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { BrowserRuntime } from "../../src/browser/runtime.mjs"
+import { manualGoogleStatus } from "../../src/browser/sites.mjs"
 
 async function fixture(check, siteId = "duckai") {
   const runtime = new BrowserRuntime(siteId)
@@ -125,7 +126,7 @@ test("manual Google opens only the website, reuses pending setup and exposes no 
   }, "gemma")
 })
 
-for (const id of ["duckai", "infinall"]) {
+for (const id of ["duckai", "g4f", "infinall"]) {
   test(`${id} manual Google does not invent support or open a replacement cookie flow`, async () => {
     await fixture(async (runtime, seen) => {
       await expect(runtime.authorize("google")).rejects.toThrow("BROWSER_GOOGLE_NOT_AVAILABLE")
@@ -135,7 +136,65 @@ for (const id of ["duckai", "infinall"]) {
   })
 }
 
-for (const id of ["duckai", "arena", "infinall"]) {
+test("duckai manual Google names the site and its two real methods, before any launch", async () => {
+  await fixture(async (runtime, seen) => {
+    await expect(runtime.authorize("google")).rejects.toThrow("BROWSER_GOOGLE_NOT_AVAILABLE: Duck.ai does not offer Continue with Google; use guest access or paste own site cookies instead")
+    expect(seen.opened).toBe(0)
+    expect(seen.navigations).toEqual([])
+    expect(runtime.helpers.size).toBe(0)
+    expect(runtime.authorization).toBeUndefined()
+  }, "duckai")
+})
+
+test("g4f manual Google names the site and its two real methods, before any launch", async () => {
+  await fixture(async (runtime, seen) => {
+    await expect(runtime.authorize("google")).rejects.toThrow("BROWSER_GOOGLE_NOT_AVAILABLE: G4F Chat does not offer Continue with Google; use guest access or paste own site cookies instead")
+    expect(seen.opened).toBe(0)
+    expect(seen.navigations).toEqual([])
+    expect(runtime.helpers.size).toBe(0)
+    expect(runtime.authorization).toBeUndefined()
+  }, "g4f")
+})
+
+test("gemma manual Google stays if-offered: Continue with Google lives in the Login dialog", () => {
+  // Live 2026-12-10, guest-only Playwright: no Google button/link on the
+  // guest page itself, but the visible "Login" button opens a "Sign in to
+  // Gemma AI" dialog containing a visible "Continue with Google" button
+  // (never clicked). So Google is offered — behind Login — and the plugin
+  // must keep the manual-click path, never auto-click either button.
+  expect(manualGoogleStatus("gemma")).toBe("if-offered")
+  expect(manualGoogleStatus("duckai")).toBe("not-offered")
+  expect(manualGoogleStatus("g4f")).toBe("not-offered")
+})
+
+test("duckai cookie entry accepts own-site JSON now that the live map is complete", async () => {
+  // Live assistant evidence 2026-12-10 (owner DevTools): requireChatMapping
+  // passes for Duck.ai, so the map gate no longer disables cookie entry.
+  // Validation is unchanged: site-only duck.ai JSON, one mutation only.
+  await fixture(async (runtime, seen) => {
+    const added = []
+    const old = runtime.context
+    runtime.context = async (...args) => { const context = await old(...args); context.addCookies = async (rows) => { added.push(rows) }; return context }
+    const flow = await runtime.authorize("cookie-paste")
+    const send = (cookies) => fetch(`${flow.url}/cookies`, { method: "POST", headers: { origin: new URL(flow.url).origin }, body: new URLSearchParams({ cookies }) })
+    expect(seen.opened).toBe(0)
+    expect((await send("invalid-json")).status).toBe(409)
+    expect((await send(JSON.stringify([{ name: "session", value: "fixture", domain: "accounts.google.com" }]))).status).toBe(409)
+    expect(seen.opened).toBe(0)
+    const value = JSON.stringify([{ name: "session", value: "fixture-only", domain: "duck.ai" }])
+    expect((await send(value)).status).toBe(200)
+    expect(seen.opened).toBe(1)
+    expect(added).toHaveLength(1)
+    expect(seen.navigations).toEqual(["https://duck.ai/"])
+    expect((await send(value)).status).toBe(409)
+    expect(added).toHaveLength(1)
+    expect(await (await fetch(flow.url)).text()).not.toContain("fixture-only")
+    await cancel(runtime, flow)
+    expect(seen.closed).toBe(1)
+  }, "duckai")
+})
+
+for (const id of ["arena", "infinall"]) {
   test(`${id} cookie entry opens only an empty local field; missing maps block import before launch`, async () => {
     await fixture(async (runtime, seen) => {
       const flow = await runtime.authorize("cookie-paste")

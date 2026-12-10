@@ -27,7 +27,7 @@ Anything pasted here is public and cannot be unpublished.
 - Plugin version: <!-- `npx opencode-multiverse-auth doctor --json`, or the version in package.json -->
 - Host: <!-- magpie / OpenCode 1.x / OpenCode 2.x, and its version -->
 - Node version: <!-- `node --version` -->
-- OS: <!-- macOS / Windows / Linux -->
+- OS: <!-- Windows 10 / Windows 11 -->
 
 ## Doctor output
 

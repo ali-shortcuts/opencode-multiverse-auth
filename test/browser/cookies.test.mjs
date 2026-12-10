@@ -11,8 +11,15 @@ test("cookie import accepts scoped JSON, normalizes browser fields, drops unrela
   expect(parse([{ ...cookie, session: true, expires: -1 }])[0].expires).toBeUndefined()
   expect(parseSiteCookies(JSON.stringify([{ ...cookie, domain: ".infinall.ai" }]), siteById("infinall"))).toHaveLength(1)
 })
-for (const domain of ["accounts.google.com", ".google.com", "duck.ai.evil.test", ".ai", "t3.chat", undefined]) {
+for (const domain of ["duck.ai.evil.test", ".ai", "t3.chat", undefined]) {
   test(`rejects unrelated cookie domain ${domain}`, () => { expect(() => parse([{ ...cookie, domain }])).toThrow("COOKIE_IMPORT_WRONG_SITE") })
+}
+for (const domain of ["accounts.google.com", ".google.com", "google.com", "mail.google.com"]) {
+  test(`rejects Google cookie domain ${domain} with its own code, not wrong-site`, () => {
+    expect(() => parse([{ ...cookie, domain }])).toThrow("COOKIE_IMPORT_GOOGLE_NOT_ALLOWED")
+    // A Google-looking name on the selected site is still the site's own cookie.
+    expect(parse([{ ...cookie, name: "google-session" }])).toHaveLength(1)
+  })
 }
 test("cookie import rejects expired, malformed, oversized and ambiguous data without values in errors", () => {
   const invalid = [[], [cookie, cookie], [{ ...cookie, value: "line\nbreak" }], [{ ...cookie, name: "invalid;name" }], [{ ...cookie, expires: 1 }], [{ ...cookie, secure: "true" }], [{ ...cookie, sameSite: "whatever" }], [{ ...cookie, sameSite: "__proto__" }], [{ ...cookie, partitionKey: { topLevelSite: "https://duck.ai" } }], [{ ...cookie, sameSite: "none", secure: false }], [{ ...cookie, path: "relative" }], { cookies: [cookie], origins: [{}] }, [{ ...cookie, value: "x".repeat(8193) }]]
@@ -70,7 +77,7 @@ test("a rejected cookie file may be corrected before any browser mutation", asyn
   const { createSiteCookieImporter } = await import("../../src/browser/cookies.mjs")
   const calls = []
   const importer = createSiteCookieImporter({ addCookies: async () => { calls.push("add") } }, { goto: async () => { calls.push("goto"); return { status: () => 200 } } }, siteById("duckai"))
-  await expect(importer(JSON.stringify([{ ...cookie, domain: ".google.com" }]))).rejects.toThrow("COOKIE_IMPORT_WRONG_SITE")
+  await expect(importer(JSON.stringify([{ ...cookie, domain: ".google.com" }]))).rejects.toThrow("COOKIE_IMPORT_GOOGLE_NOT_ALLOWED")
   expect(calls).toEqual([])
   await importer(JSON.stringify([cookie]))
   expect(calls).toEqual(["add", "goto"])

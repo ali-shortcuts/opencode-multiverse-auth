@@ -28,16 +28,16 @@ import { codedError } from "../core/errors.mjs"
  * openBrowserCommand(platform) -> [command, ...args] | null
  *
  * The platform opener, as an argv array (the URL is appended by the
- * caller). null when the platform has no known opener. Pure, so tests can
- * pin the Windows quoting without spawning anything.
+ * caller). Windows only (Windows 10/11, Chrome/Edge): null on every other
+ * platform, so openBrowser fails closed with BROWSER_OPEN_FAILED there.
+ * macOS and Linux support was removed. Pure, so tests can pin the Windows
+ * quoting without spawning anything.
  *
  * @param {string} [platform]
  * @returns {string[] | null}
  */
 export function openBrowserCommand(platform = process.platform) {
-  if (platform === "darwin") return ["open"]
   if (platform === "win32") return ["cmd.exe", "/c", "start", ""]
-  if (platform === "linux") return ["xdg-open"]
   return null
 }
 

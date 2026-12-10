@@ -3,11 +3,44 @@
 const definitions = [
   {
     id: "duckai", label: "Duck.ai", url: "https://duck.ai/", anonymous: true,
-    // Partial reviewed controls only. No final-assistant/lifecycle acceptance:
-    // requireChatMapping still refuses connection/chat until assistant is known.
+    // Assistant selector from LIVE DOM evidence (owner DevTools, 2026-12-10,
+    // completed guest chat, one turn, model GPT-6 Luna; Elements find
+    // "Hello! What would you like to work on?", 1 of 1):
+    //   h3[data-response-heading="active"] ("Duck.ai said", visually hidden)
+    //   ~ div div.space-y-4.whitespace-normal > p (final-answer text)
+    //   then div[data-message-actions="true"] (action row), then
+    //   form[data-chat-footer="true"] (composer).
+    // The selector anchors on the stable per-turn heading attribute plus
+    // stable Tailwind utilities (space-y-4, whitespace-normal). NO
+    // build-hashed class is pinned anywhere: the observed classes
+    // (lowRs8AJr4CRGAgaWAlx, NqEKrz_7_m5WAEP0iQsi, IBx5GIRzX4uCP2RiGcHQ,
+    // Ev3dKFMTWJVQqppdyOo3, P_VbgfSc1lfUKVx4fL38, FiWIqx2iP14IVKqQ2gf8,
+    // oAlVHwqPROPOzHV0Ivi2, mdf7OSVQjJReJd0mRUCv, euqpt1GULXCjy40V7MUd,
+    // MQia3ACWPen6rnvdhnil) look build-hashed and may change on redeploy.
+    // The container (not the <p>) is the assistant element so a
+    // multi-paragraph answer renders as one element; selecting the <p>
+    // would trip BROWSER_AMBIGUOUS_RESPONSE. Residual risks: whether
+    // older turns keep data-response-heading="active" is UNVERIFIED
+    // (one turn only), so multi-turn counting is not proven; the
+    // collapsed lowRs8AJr4CRGAgaWAlx sibling and the collapsed
+    // MQia3ACWPen6rnvdhnil div are UNSEEN (contents unknown); the
+    // data-dark-theme wrapper div's class was cut off in the evidence
+    // (unknown). A markup change fails closed, never silently misreads.
+    // done stays undefined: no terminal marker was observed INSIDE the
+    // answer container, and sendChat only checks done as an answer
+    // descendant. div[data-message-actions="true"] and "Jump to latest
+    // response" are siblings/page-level corroborating markers, recorded
+    // here but not wired as done. Completion is Stop detach plus 300 ms
+    // text stability (the Gemma pattern). error is role-based:
+    // p[role="alert"] was seen in both stalled VM runs; its hashed class
+    // is NOT pinned, and no alert was present in the completed chat.
+    // Guest-only for this integration: manualGoogleStatus("duckai") is
+    // "not-offered". Never invent Google support for Duck.ai.
     selectors: {
       composer: 'textarea[name="user-prompt"]', send: 'button[type="submit"][aria-label="Ask"]',
       newChat: 'button:has-text("New Chat")', busy: 'button[aria-label="Stop generating"]',
+      assistant: 'h3[data-response-heading="active"] ~ div div.space-y-4.whitespace-normal',
+      error: 'p[role="alert"]',
       modelTrigger: 'button[data-testid="model-picker-button"]',
       modelOptions: 'button[role="menuitemradio"]', modelIdAttribute: "data-testid"
     }
@@ -16,6 +49,25 @@ const definitions = [
     id: "g4f", label: "G4F Chat", url: "https://g4f.dev/chat/", anonymous: true,
     // Controls inspected in clean CI; sidebar New Chat corrected from live DOM.
     // Catalogue observed; chat still unverified; see docs/PUBLIC-UI-REVIEW.md.
+    // LIVE 2026-12-10, guest-only Playwright, two fresh profiles, 0 sends:
+    // the first-visit gate is a same-origin full-viewport
+    // iframe.hljs-iframe[title="Language selection"]
+    // (src /language-selection.html) holding a "Continue" button and
+    // per-language Load buttons. It does NOT clear on its own: still present
+    // after a 20 s wait, after reload, and on a second fresh profile.
+    // Completing it is a human graphical choice inside the iframe; the plugin
+    // must never click inside it, force a click, or remove it. elementFromPoint
+    // at the New Chat and composer centres hits the iframe; at the Send centre
+    // it hits div#g4f-cake-panel (floating "CAKE BAKER" panel), so Send may
+    // stay covered even after the language choice. No Google button exists
+    // anywhere in the reviewed UI, so manualGoogleStatus("g4f") is
+    // "not-offered". #model DOES populate behind the gate: one empty-value
+    // option at load, 94 enabled options at ~25-27 s (provider 89 options at
+    // ~23 s); discovery reads those live options only, never a hardcoded
+    // catalogue. Assistant/done/error remain UNPROVEN: 0 .message and 0
+    // assistant matches in every snapshot, so the assistant selector below
+    // is the source-reviewed default, not a live-validated answer marker.
+    // Do not invent or remove selectors from this evidence alone.
     selectors: {
       composer: "#userInput", send: "#sendButton", newChat: 'button[aria-label="Start a new conversation"]',
       assistant: ".message:has(> .assistant) .content_inner",
@@ -24,15 +76,71 @@ const definitions = [
   },
   {
     id: "askai", label: "AskAI.free", url: "https://askai.free/", anonymous: true,
-    // Controls observed after the public form; not an editable authorized chat
-    // or a complete map. Never guess assistant/completion/picker selectors.
-    selectors: { composer: "#messageInput", newChat: "#newChatButton", send: "#sendButton" }
+    // No map. Live guest DOM re-checked 2026-12-10 (Playwright, guest only,
+    // no login/trial/cookie, 0 sends) on https://askai.free/ AND
+    // https://askai.free/ai-chat — HTTP 200, no CAPTCHA, body class
+    // "landing". The stale IDs #messageInput, #sendButton and #newChatButton
+    // are ABSENT (count 0 on both pages) and were REMOVED here; do not
+    // re-add them without live DOM evidence from a permitted usable chat
+    // session. The only textarea is the landing hero form
+    // textarea#heroTextarea.lp-textarea (name="initialQuery") inside
+    // form#heroForm (GET /chatgpt-4o) — NOT a chat composer; never submit
+    // it as chat. No model picker exists for guests (no select, no picker
+    // trigger; the /ai-chat headings only name models in landing links —
+    // never hardcode them). No assistant/busy/done/error marker exists.
+    // Google IS offered in the DOM as a hidden link
+    // a.btn.btn-google[href="/auth/google"] ("Sign In with Google") inside
+    // the login modal: manual user click only, plugin never clicks or
+    // captures; manualGoogleStatus stays "if-offered". Confirmation stays
+    // disabled (BROWSER_MAPPING_REQUIRED) until a reviewed map exists, so
+    // a guest session can never confirm a Google connection. Cookie import
+    // likewise stays unavailable while the map is missing.
+    selectors: {}
   },
-  { id: "t3-chat", label: "T3 Chat", url: "https://t3.chat/", anonymous: true },
+  {
+    id: "t3-chat", label: "T3 Chat", url: "https://t3.chat/", anonymous: true,
+    // NO MAP. Every selector field is ABSENT and must NOT be guessed.
+    // requireChatMapping fails closed with:
+    //   BROWSER_MAPPING_REQUIRED: configure composer, send, newChat,
+    //   assistant, busy or done; see docs/BROWSER-MAPPING.md
+    // BLOCKED: supply each field only from live DOM evidence inspected
+    // on Windows after normal access is restored. Live re-check
+    // 2026-12-10 18:31 Asia/Kabul: ONE guest page load of
+    // https://t3.chat/ returned HTTP 429 again (BROWSER_RATE_LIMITED,
+    // no retry, no second load) — access is still denied from this
+    // VM, so no DOM could be inspected. The owner-reported
+    // textarea#chat-input[aria-label="Message input"] among two
+    // textareas is a candidate only, NOT a reviewed selector.
+    // Terms/Privacy acceptance is not automated. Google status is
+    // "if-offered" by default fallthrough — unobserved, not proof
+    // that Google is offered. No generic "textarea" default.
+  },
   {
     id: "gemma", label: "Gemma AI", url: "https://gemmaai.online/chat", anonymous: true,
     // Guest runtime two-turn/same-tab flow observed in CI 48361249310.
     // Not Google/cookie/Magpie acceptance or independent model verification.
+    // Google: LIVE 2026-12-10, guest-only Playwright, 0 sends at check time:
+    // no Google button/link anywhere on the guest page itself, but the
+    // visible "Login" button opens a "Sign in to Gemma AI" dialog that DOES
+    // contain a visible button "Continue with Google" (never clicked).
+    // manualGoogleStatus("gemma") therefore stays "if-offered": the user
+    // clicks Login, then Continue with Google, manually in the isolated
+    // browser. The plugin never clicks either button.
+    // No done/error selector: completion is Stop detaching plus stable text.
+    // LIVE 2026-12-10, guest-only Playwright, 2 sends total: turn 1 on the
+    // default model completed with the exact reply "OK" (~2 s after Send;
+    // POST /api/chat/guest observed as the site's own UI endpoint, never
+    // replayed by the plugin). The FIRST click did NOT submit (no chat was
+    // created, "No chats yet" on reload) — submit is flaky until the app
+    // hydrates, so type only after a ~10 s settle and never resend blindly.
+    // Multi-turn and model-switch were NOT re-verified in this run (send
+    // budget exhausted by the failed first click); they rest on CI runs
+    // 48361249310 (two-turn + cache) and 48462454104 (alternate model).
+    // The model menu did not open in the VM headless probes (0 menuitems),
+    // so picker state could not be re-read here; never hardcode the 23/10/13
+    // catalogue from the earlier cloud run. Every load throws one uncaught
+    // ReferenceError ("e is not defined", inline chat:2:2254) yet the app
+    // still works after hydration; no failed requests, no error element seen.
     selectors: {
       composer: "textarea", send: 'button[aria-label="Send message"]',
       newChat: 'button[aria-label="Start a new chat from the sidebar"]',
@@ -58,6 +166,10 @@ export function siteById(id) {
 export function manualGoogleStatus(id) {
   siteById(id)
   if (id === "duckai") return "not-offered"
+  // Live 2026-12-10, guest-only Playwright, two fresh profiles: no button or
+  // link mentioning Google anywhere in the reviewed g4f.dev/chat UI (four
+  // snapshots plus timed samples), so Google sign-in is not offered for G4F.
+  if (id === "g4f") return "not-offered"
   if (id === "infinall") return "not-observed"
   return "if-offered"
 }
