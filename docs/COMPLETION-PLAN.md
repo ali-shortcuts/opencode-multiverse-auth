@@ -109,7 +109,8 @@ Run after at least one site is accepted through the real runtime. Repeat model-l
 - [ ] **H1 Magpie:** install the packed build; verify both connection choices, discovered model list, full reply, exact follow-up, cache, refresh and cancellation in the actual client.
 - [ ] **H2 OpenCode 1.x:** verify the installed server/plugin entry point and actual client version, not just hook unit tests.
 - [ ] **H3 OpenCode 2.x:** verify root setup, streamed Request cancellation, account switching and conversation identity in the actual client.
-- [ ] **H4 Claude Code:** load the stdio MCP configuration in the actual client; exercise sites/models/chat/close tools. Do not claim primary-model replacement or Anthropic API compatibility.
+- [x] **H4a Claude Code offline health:** installed Linux client 2.1.337 recognizes the packed/installed stdio MCP server as Connected in a disposable, credential-free configuration. Reproducible with `scripts/claude-code-smoke.mjs`; not a live tool/session test.
+- [ ] **H4b Claude Code live tools:** load the stdio MCP configuration in the actual client; exercise sites/models/chat/close tools. Do not claim primary-model replacement or Anthropic API compatibility.
 - [ ] **H5 Agent harness:** exercise the installed typed harness with a real accepted profile; verify two logical agents cannot reuse one another's conversation. Agent labels are not an authentication boundary.
 - [ ] **H6 DeepSeek harness:** identify the actual product/version and integration contract before implementation. Until identified, retain blocked status; website DeepSeek model availability is a separate question, not an eighth provider.
 
@@ -141,11 +142,11 @@ The plan/documentation follow-up passed typecheck/build, 413 unit tests (39 file
 - [x] Fix saved-configuration/caller-override picker replacement in both directions; verify all seven site IDs and reject shadowed invalid fields. Five new focused tests failed before the fix and now pass.
 - [x] Test the merged configuration through actual Chromium runtime discovery, two same-tab turns and cache for both native/custom replacement directions.
 - [x] Confirm native selection and reject post-input native model drift before Send. Three new Chromium tests failed before the fix and now pass, including continuation with no second dispatch.
-- [x] Revalidate typecheck/build, 418 unit tests (40 files, 1996 assertions) and all 85 intercepted Chromium tests.
+- [x] Revalidate typecheck/build, 420 unit tests (41 files, 2014 assertions, including optional-client smoke failure/cleanup guards) and all 85 intercepted Chromium tests.
 - [ ] Remaining S/A/H live gates above: unchanged; this audit does not supply missing website/account/client access.
 
 ## Execution stops and dependencies
 
-Current environment can edit/test/package the implementation and use GitHub CI. Direct outbound access is restricted to the configured code/package hosts; there is no account-authorized graphical website session or installed Magpie/Claude Code session here. Existing CI public-review jobs provide narrow research only, not a substitute for account access. Repeating them without a new hypothesis does not complete a missing map.
+Current environment can edit/test/package the implementation and use GitHub CI. Direct outbound access is restricted to the configured code/package hosts; there is no account-authorized graphical website session, installed Magpie session or authenticated Claude Code session here. An isolated installed Claude Code offline health check is now available and passed, as recorded in H4a; it cannot perform the blocked live gates. Existing CI public-review jobs provide narrow research only, not a substitute for account access. Repeating them without a new hypothesis does not complete a missing map.
 
 Continue automatically through safe local changes and regression/delivery gates. Stop a blocked live gate, preserve its exact reason and proceed to other independent tasks. Do not ask the owner to repeat previous downloads, diagnostics or reports. A new authorized graphical session/client environment (and the identity of the separately named DeepSeek harness) is a prerequisite, not a debugging task to silently mark complete. If no independent task remains, report partial completion rather than manufacturing evidence or an empty implementation commit.

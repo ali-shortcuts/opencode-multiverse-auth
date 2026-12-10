@@ -8,7 +8,7 @@ All website operations stay browser-only. Host protocols below are **local compa
 |---|---|---|---|
 | Magpie / OpenCode 1.x | Seven named plugin exports; browser/cookie confirmation; model discovery; local fetch bridge; session/agent headers; host actions where available | Hook contracts, installed-package imports and synthetic browser flows | Installed Magpie end-to-end acceptance, every site's authentication/chat |
 | OpenCode 2.x | Package-root `setup`; integration methods; live-account local fetch; model refresh; cleanup | Synthetic setup, streamed requests, two turns, account switching, cache and disconnect | Features absent from the 2.x host contract, native website tool calls |
-| Claude Code | **Stdio MCP tool server** exposing browser text advice, model discovery and scoped conversations | Standard MCP SDK handshake/tools/cancellation, installed stdio process, synthetic browser agent flow | Replacement of Claude Code's primary Anthropic model, an Anthropic HTTP endpoint, or an actual installed Claude Code session |
+| Claude Code | **Stdio MCP tool server** exposing browser text advice, model discovery and scoped conversations | Standard MCP SDK handshake/tools/cancellation, installed stdio process, synthetic browser agent flow; installed Claude Code 2.1.337 stdio health check | Replacement of Claude Code's primary Anthropic model, an Anthropic HTTP endpoint, or an actual installed Claude Code session |
 | Other MCP-capable agents | Same local stdio tools | Standard SDK client/server protocol | Every third-party MCP client's behavior/version |
 | Custom JavaScript agent harness | `opencode-multiverse-auth/harness` export | Profile routing, cancellation, agent scopes, errors, disposal and browser fixtures | Arbitrary host-specific tool/function-call protocols |
 | DeepSeek | A website UI model **only if actually selectable in that connected session**; generic text harness/MCP access | No invented DeepSeek model ID or eighth provider | DeepSeek API/key integration or compatibility with an unspecified product named DeepSeek harness |
@@ -67,9 +67,21 @@ Use the standard local `mcpServers` shape in the client's project configuration,
 }
 ```
 
-Client configuration location/enablement can vary by Claude Code version. This project verifies the MCP protocol path, not an installed Claude Code client. Do not place cookies, passwords, API keys or transcripts in MCP configuration.
+Client configuration location/enablement can vary by Claude Code version. An isolated Linux smoke with installed Claude Code **2.1.337** recognized the installed package as a connected stdio MCP server. This is client configuration/health evidence only, not an authenticated Claude Code session or live invocation of all four browser tools. Do not place cookies, passwords, API keys or transcripts in MCP configuration.
 
 The executable alias is `opencode-multiverse-mcp`. It uses **stdio only**, opens no HTTP listener and emits protocol output only on stdout. Diagnostics are bounded and credentials/raw browser errors are not emitted. The MCP SDK is a local protocol dependency, not a provider SDK. It is not used to serve HTTP, OAuth or an upstream transport.
+
+### Optional installed Claude Code health smoke
+
+Install the packed Multiverse build into a separate consumer directory. With an already-installed Claude Code executable, run from this checkout:
+
+```sh
+node scripts/claude-code-smoke.mjs /absolute/path/to/claude /absolute/path/to/consumer
+```
+
+This opt-in script creates a disposable empty project, fresh HOME/client configuration and an empty Multiverse configuration. It does not inherit credentials, hooks, NODE_OPTIONS or proxy settings; telemetry/error reporting/auto-updates are disabled for the client process. It registers the consumer's installed stdio executable and requires `claude mcp list` to report Connected. Subprocesses are time/output bounded. It deletes the disposable project/configuration afterwards and never changes the owner's client configuration. No model prompt, website browser operation or login is invoked. The tested client is a separately installed test tool, not a production package dependency or an upstream API adapter.
+
+Client health is distinct from live use: the remaining acceptance gate is an authorized installed-client session using sites/models/chat/close with a verified website connection.
 
 ### Tools
 

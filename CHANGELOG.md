@@ -1,5 +1,7 @@
 # Unreleased — observed Gemma guest flow and browser stability
 
+- Add an opt-in isolated installed-Claude-Code stdio health smoke. Actual Linux client 2.1.337 recognizes the installed MCP server as Connected; this is not an authenticated live-tool session and adds no client/official provider dependency to the package.
+
 - Apply reviewed picker-type replacement consistently across saved configuration, caller overrides and site defaults. Validate both configuration layers before merging so overrides cannot hide malformed fields. Add all-seven-site regressions and actual runtime/two-turn/cache coverage for both replacement directions.
 - Confirm the native select's enabled, visible selected option/value/label after selection and read it again after input before Send. Refuse website-reverted selection and post-input model drift without switching models back or dispatching another turn.
 

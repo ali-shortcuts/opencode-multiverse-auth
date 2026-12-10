@@ -2,7 +2,7 @@
 
 Date: 2026-12-09. **This is an experimental build, not a completed seven-site integration.** Browser launch, a model menu, synthetic tests and green CI do not establish a completed live conversation.
 
-**Latest local validation:** 418 unit tests and 85 Chromium synthetic tests pass after layered picker-configuration and native-selection fixes. These do not change the live website evidence below.
+**Latest local validation:** 420 unit tests and 85 Chromium synthetic tests pass after layered picker-configuration and native-selection fixes. These do not change the live website evidence below.
 
 Execution order, remaining TODOs and completion criteria are tracked in [COMPLETION-PLAN.md](COMPLETION-PLAN.md). That checklist does not promote unverified website or host paths to ready.
 
@@ -84,3 +84,9 @@ All checks remain local or intercepted fixtures: **413 unit tests / 39 files / 1
 Saved options and caller overrides now replace model-picker types consistently before built-in site defaults are applied. Each layer is validated before merging; invalid saved fields cannot disappear behind a valid override. All seven site IDs have regression coverage. A real intercepted Chromium fixture tests both replacement directions through runtime model discovery, two same-tab turns and cache.
 
 Native selection now confirms the actual selected option and refuses a website reverting the choice. Runtime reads it again after composer input before dispatch, rejecting first-turn/follow-up model drift with zero extra sends. Three new Chromium regressions failed before the fix and pass afterwards. Local validation: **418 unit tests / 40 files / 1996 assertions**, **85 synthetic Chromium tests**, typecheck/build. These do not change any live-site flags, the five missing maps or the account/installed-host prerequisites. No live prompts or uncertain scenario replays were performed.
+
+## Installed Claude Code health checkpoint
+
+A separately installed Linux Claude Code **2.1.337** successfully recognized this build's installed MCP stdio executable as **Connected** via its actual `mcp add` / `mcp list` commands. The reproducible opt-in `scripts/claude-code-smoke.mjs` passed with a disposable empty project, isolated HOME/client configuration, no inherited credentials and an empty Multiverse configuration. No model prompt, login or browser action was invoked; no production dependency was added. This advances installed-client configuration/health evidence only. An authenticated four-tool/live-website client session remains unverified, as do the other host/site acceptance gates. The earlier English/harness checkpoint above describes the historical state before this client smoke.
+
+Final installed-client smoke guards also pass: missing/invalid paths produce bounded redacted failures; a non-Claude executable is rejected and the disposable project/configuration is removed. Latest unit total: **420 tests / 41 files / 2014 assertions**. The 85-test Chromium result above is unchanged; subsequent edits affect the optional client smoke/tests and documentation only.
