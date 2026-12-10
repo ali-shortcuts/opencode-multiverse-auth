@@ -150,9 +150,11 @@ export class BrowserRuntime {
       completed.catch(() => {})
       return {
         url: helper.url, method: "auto",
-        instructions: (mappingRequired ? "Chat integration is not configured for this site. The browser can be used for sign-in/inspection, but confirmation cannot connect models until a selector map is configured and the connection restarted. See docs/BROWSER-MAPPING.md. " : "") + (mode === "cookies"
-          ? "Select your own site's JSON cookie file on the local helper page. It is imported only into the separate browser, never into host credentials or an API client. Check the website, then confirm to discover models. Never provide Google cookies or share this file in chat."
-          : (this.site.id === "duckai" ? "Guest access: no Google sign-in is required. " : "Sign in on the website where required; use its Google option only if offered, or guest access where allowed. ") + "The plugin uses a separate isolated browser profile, not your personal Chrome profile. Do not sign in to Chrome or enable browser sync. Keep the helper page open and finish website welcome/language/consent screens in the separate window before confirming. Repeated connection clicks reuse this pending setup; use Cancel connection on the helper to abandon it."),
+        instructions: mappingRequired
+          ? "Chat integration is not configured for this site. This is setup/inspection only, not a Google sign-in error. Confirmation and cookie import are unavailable until a reviewed chat map is implemented. Do not extract cookies, select a file or repeat sign-in to repair this missing map. Cancel this setup; see docs/BROWSER-MAPPING.md."
+          : mode === "cookies"
+            ? "Select your own site's JSON cookie file on the local helper page. The fresh website browser may stay blank until import. It is imported only into that separate browser, never into host credentials or an API client. Check the website, then confirm to discover models. Never provide Google cookies or share this file in chat."
+            : (this.site.id === "duckai" ? "Guest access: no Google sign-in is required. " : "Sign in on the website where required; use its Google option only if offered, or guest access where allowed. ") + "The isolated website browser manages its own session cookies; no cookie extraction or re-import is needed. It is not your personal Chrome profile. Do not sign in to Chrome or enable browser sync. Keep the helper page open and finish website welcome/language/consent screens in the separate window before confirming. Repeated connection clicks reuse this pending setup; use Cancel connection on the helper to abandon it.",
         callback: () => completed
       }
     } catch {

@@ -352,3 +352,13 @@ Reproduced six failing intercepted Chromium regressions before their fixes:
 Discovery now refuses the synthetic current-model fallback; pre-Send verification covers custom as well as native pickers, without reselection; attribute-based selection must have observable checked state. The successful generic attribute fixture was updated to actually expose and update checked state rather than infer success from a click. The narrow Gemma selector and all seven production maps are unchanged.
 
 Final full Chromium result: **99 passed, 0 failed, 0 skipped**. Build/typecheck and **436 unit tests / 43 files / 2143 assertions** pass. These are local intercepted-browser regressions, not new live acceptance of the modified driver. Earlier counts are historical. The audit records the completed expected doctor exit 1, fresh installed-tarball public imports/seven providers/two methods/actual stdio MCP four-tool handshake/strict declarations, zero-vulnerability audit and clean diff check.
+
+## Screenshot-driven cookie-loop correction
+
+Owner screenshots showed Duck.ai and T3 helpers with BROWSER_MAPPING_REQUIRED, disabled Confirm and an enabled cookie-file form. That is a missing chat map, not evidence of a Google failure or absent session cookies. No screenshot nonce or local URL was copied into project files.
+
+Two new unit regressions were first reproduced failing: an unmapped helper still solicited/applied a cookie upload, and browser-mode copy did not explain its browser-managed session. The helper now hides the file form and refuses both confirmation and import before file parsing/browser mutation when mappingRequired. Cancellation, nonce/origin protection and mapped-site import remain intact. Host instructions no longer ask the user to upload cookies or repeat login in this blocked state; the cookie method label marks it unavailable.
+
+Two new intercepted Chromium tests reproduce Duck.ai/T3 cookie setup with actual helper DOM, disabled confirmation and no file input. A direct upload is refused with zero cookie mutation, zero provider navigation, no models and safe cancellation. The mapped synthetic cookie-import/model-discovery test still passes. This tests the blocker, not live Google login or real account-cookie acquisition. No extractor, personal-profile attachment, cookie export, retry or bypass was implemented.
+
+Validation: npm ci/build/typecheck, **438 unit tests / 43 files / 2185 assertions**, and **101 intercepted Chromium tests**, all passing. All seven liveChatVerified flags and production selectors are unchanged. Earlier suite counts are historical.

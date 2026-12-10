@@ -2,7 +2,7 @@
 
 Date: 2026-12-09. **This is an experimental build, not a completed seven-site integration.** Browser launch, a model menu, synthetic tests and green CI do not establish a completed live conversation.
 
-**Latest local validation:** 436 unit tests / 43 files / 2143 assertions and **99 intercepted Chromium tests** pass after missing-picker and custom-model fail-closed corrections. These do not change the live website evidence below. The [completion audit](SEVEN-SITE-COMPLETION-AUDIT.md) records each site's root cause, evidence limits, unavailable tests and next permitted action.
+**Latest local validation:** 438 unit tests / 43 files / 2185 assertions and **101 intercepted Chromium tests** pass after screenshot-driven missing-map cookie-import protection, missing-picker and custom-model fail-closed corrections. These do not change the live website evidence below. The [completion audit](SEVEN-SITE-COMPLETION-AUDIT.md) records each site's root cause, evidence limits, unavailable tests and next permitted action.
 
 Execution order, remaining TODOs and completion criteria are tracked in [COMPLETION-PLAN.md](COMPLETION-PLAN.md). That checklist does not promote unverified website or host paths to ready.
 
@@ -124,3 +124,7 @@ UI identities were `ui-8d86759b2ede4bbb5290d80e0f7c3b9a` initially and `ui-c15a2
 ## Final owner-criteria audit follow-up
 
 Removed the picker-free `current` placeholder: no observed picker means `BROWSER_CATALOGUE_UNAVAILABLE`, not model discovery or session confirmation. Both text and radio custom-picker states are now rechecked after input and before Send; an unverifiable attribute-only selection is refused before an option click. Six regressions were reproduced failing before these fixes; all pass with zero attempts/model clicks in the rejection paths. Production selectors, Infinall access/cookie policy and all seven false liveChatVerified flags are unchanged. No new live research scenario or uncertain replay occurred; unavailable account/client tests remain open in the audit.
+
+## Screenshot-driven cookie-loop clarification
+
+A helper with BROWSER_MAPPING_REQUIRED is not a Google-login error. No extraction or re-import of cookies can supply a missing assistant/completion map. For incomplete maps the helper now solicits no cookie file and refuses even direct import before parsing or browser mutation; its host instructions stop recommending repeated sign-in/import. For mapped browser connections, Chrome manages the isolated session cookies itself without an extractor. The accepted mapped-cookie file path remains explicit, fresh-profile and own-site only. This correction does not complete Duck.ai/T3 or any other live mapping/account/host gate.

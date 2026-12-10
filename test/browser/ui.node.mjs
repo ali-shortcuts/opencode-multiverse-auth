@@ -1982,3 +1982,38 @@ test("attribute-identity picker without observable checked state refuses selecti
     assert.equal(submissions.length, 0)
   } finally { await context.close() }
 })
+
+for (const id of ["duckai", "t3-chat"]) {
+  test(`${id} screenshot cookie flow hides upload and refuses import without navigation or cookie mutation`, async () => {
+    const context = await browser.newContext()
+    const helperContext = await browser.newContext()
+    const sitePage = await context.newPage()
+    let visits = 0, imports = 0
+    await context.route("**/*", (route) => { visits++; return route.abort() })
+    context.addCookies = async () => { imports++; throw new Error("must-not-import") }
+    const runtime = new BrowserRuntime(id)
+    runtime.context = async () => context
+    try {
+      const flow = await runtime.authorize("cookies")
+      const helper = await helperContext.newPage()
+      await helper.goto(flow.url)
+      assert.equal(await helper.getByRole("heading", { name: "Cookie import unavailable", exact: true }).count(), 1)
+      assert.equal(await helper.locator('input[type="file"]').count(), 0)
+      assert.equal(await helper.getByRole("button", { name: "Confirm session and discover models", exact: true }).isDisabled(), true)
+      assert.match(flow.instructions, /Do not extract cookies/)
+      const form = new FormData()
+      form.set("cookies", new Blob([JSON.stringify([{ name: "session", value: "synthetic-unneeded", domain: new URL(siteById(id).url).hostname, path: "/" }])], { type: "application/json" }), "fixture.json")
+      const rejected = await fetch(`${flow.url}/cookies`, { method: "POST", headers: { origin: new URL(flow.url).origin }, body: form })
+      assert.equal(rejected.status, 409)
+      const message = await rejected.text()
+      assert.match(message, /BROWSER_MAPPING_REQUIRED/)
+      assert.equal(message.includes("synthetic-unneeded"), false)
+      assert.equal(imports, 0)
+      assert.equal(visits, 0)
+      assert.equal(sitePage.url(), "about:blank")
+      assert.equal(runtime.catalogues.size, 0)
+      await helper.getByRole("button", { name: "Cancel connection", exact: true }).click()
+      await assert.rejects(flow.callback(), /BROWSER_SIGN_IN_CANCELLED/)
+    } finally { await runtime.dispose(); await helperContext.close(); await context.close() }
+  })
+}

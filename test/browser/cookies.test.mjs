@@ -99,3 +99,28 @@ for (const failure of ["add", "goto"]) {
     } finally { helper.cancel() }
   })
 }
+
+test("unmapped cookie setup does not solicit a file or apply an upload before the map exists", async () => {
+  let imported = 0, validated = 0
+  const helper = await confirmationPage({ label: "Duck.ai", mappingRequired: true, guestOnly: true,
+    importCookies: async () => { imported++ }, validate: async () => { validated++ } })
+  const origin = new URL(helper.url).origin
+  try {
+    const html = await (await fetch(helper.url)).text()
+    expect(html).toContain("Cookie import is unavailable until the chat map is configured")
+    expect(html).not.toContain('type="file"')
+    expect(html).not.toContain('action="' + new URL(helper.url).pathname + '/cookies"')
+    expect((await upload(helper, JSON.stringify([cookie]), "https://evil.test")).status).toBe(403)
+    const response = await upload(helper, JSON.stringify([cookie]))
+    expect(response.status).toBe(409)
+    const denied = await response.text()
+    expect(denied).toContain("BROWSER_MAPPING_REQUIRED")
+    expect(denied).toContain("Back to connection")
+    expect(denied).not.toContain(cookie.value)
+    expect(imported).toBe(0)
+    expect((await fetch(helper.url, { method: "POST", headers: { origin } })).status).toBe(409)
+    expect(validated).toBe(0)
+    expect((await fetch(`${helper.url}/cancel`, { method: "POST", headers: { origin } })).status).toBe(200)
+    await expect(helper.completion).rejects.toThrow("BROWSER_SIGN_IN_CANCELLED")
+  } finally { helper.cancel() }
+})

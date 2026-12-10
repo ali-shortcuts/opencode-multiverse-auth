@@ -55,6 +55,16 @@ describe("closed browser-only policy", () => {
           const html = await (await fetch(flow.url)).text()
           expect(html).toContain("BROWSER_MAPPING_REQUIRED")
           expect(html).toContain("not a successful plugin connection")
+          if (mode === "cookies") {
+            expect(html).not.toContain('type="file"')
+            expect(flow.instructions).toContain("cookie import are unavailable")
+            const form = new FormData()
+            form.set("cookies", new Blob(["[]"], { type: "application/json" }), "synthetic.json")
+            const denied = await fetch(`${flow.url}/cookies`, { method: "POST", headers: { origin: new URL(flow.url).origin }, body: form })
+            expect(denied.status).toBe(409)
+            expect(await denied.text()).toContain("BROWSER_MAPPING_REQUIRED")
+            expect(navigations).toEqual([])
+          }
           const response = await fetch(flow.url, { method: "POST", headers: { origin: new URL(flow.url).origin } })
           expect(response.status).toBe(409)
           expect(await response.text()).toContain("BROWSER_MAPPING_REQUIRED")
