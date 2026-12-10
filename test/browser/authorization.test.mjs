@@ -135,6 +135,34 @@ for (const id of ["duckai", "infinall"]) {
   })
 }
 
+test("duckai manual Google names the site and its two real methods, before any launch", async () => {
+  await fixture(async (runtime, seen) => {
+    await expect(runtime.authorize("google")).rejects.toThrow("BROWSER_GOOGLE_NOT_AVAILABLE: Duck.ai does not offer Continue with Google; use guest access or paste own site cookies instead")
+    expect(seen.opened).toBe(0)
+    expect(seen.navigations).toEqual([])
+    expect(runtime.helpers.size).toBe(0)
+    expect(runtime.authorization).toBeUndefined()
+  }, "duckai")
+})
+
+test("duckai cookie entry states the map gate in its instructions and refuses import before launch", async () => {
+  await fixture(async (runtime, seen) => {
+    const flow = await runtime.authorize("cookie-paste")
+    expect(flow.instructions).toContain("Cookie entry only")
+    expect(flow.instructions).toContain("unavailable until a reviewed chat map is implemented")
+    expect(flow.instructions).toContain("cookies cannot repair the missing map")
+    expect(seen.opened).toBe(0)
+    const html = await (await fetch(flow.url)).text()
+    expect(html).toContain("BROWSER_MAPPING_REQUIRED")
+    expect(html).toContain("Cookie entry and confirmation are disabled")
+    const response = await fetch(`${flow.url}/cookies`, { method: "POST", headers: { origin: new URL(flow.url).origin }, body: new URLSearchParams({ cookies: JSON.stringify([{ name: "session", value: "fixture", domain: "duck.ai" }]) }) })
+    expect(response.status).toBe(409)
+    expect(await response.text()).toContain("BROWSER_MAPPING_REQUIRED")
+    expect(seen.opened).toBe(0)
+    await cancel(runtime, flow)
+  }, "duckai")
+})
+
 for (const id of ["duckai", "arena", "infinall"]) {
   test(`${id} cookie entry opens only an empty local field; missing maps block import before launch`, async () => {
     await fixture(async (runtime, seen) => {

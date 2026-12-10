@@ -12,21 +12,22 @@ import { publicControlMetadata } from "./review-public-ui.mjs"
 // selector is invented to satisfy runtime readiness. This is NOT a chat map.
 export const DUCKAI_UI = siteById("duckai").selectors
 
-// '[data-testid="user-message"]' is NOT a reviewed production selector.
-// It appears only in this research script, not in src/browser/sites.mjs
-// or docs/BROWSER-MAPPING.md. A count of 0 therefore does NOT prove an
-// empty history; it only proves no node with that testid was found.
-// A count > 0 is still a stop (non-empty / busy), never a map.
-// The Windows inspection must confirm the real user-message structure
-// independently (see duck/DUCK-COMPLETION.md section 7, item 1).
-const UNVERIFIED_USER_MESSAGE = '[data-testid="user-message"]'
+// '[data-testid="user-message"]' IS a reviewed user-turn locator.
+// Live DOM (Playwright, 2026-12-10, one completed guest chat): the user turn
+// is div[data-testid="user-message"][data-user-prompt="true"] (observed
+// class Bv5Wo4yecFnVB1ycIq5L — a hashed class, never pinned). A count of 0
+// therefore proves an empty user history; a count > 0 is still a stop
+// (non-empty / busy), never a map. This locator identifies USER turns only;
+// it says nothing about the assistant turn, which remains unmapped
+// (see src/browser/sites.mjs: assistant/done/error are still absent).
+export const VERIFIED_USER_MESSAGE = '[data-testid="user-message"]'
 
 export async function inspectDuckAIUI(page) {
   const site = siteById("duckai")
   if (!isSitePage(site, page.url())) throw new Error("BROWSER_LOGIN_REQUIRED")
   const result = { id: "duckai", liveChatVerified: false, dispatchAttempted: false, assistantMappingVerified: false, historyEmptyProven: false, stage: "catalogue" }
   const input = await uniqueVisible(page, DUCKAI_UI.composer)
-  if (!await input.isEditable() || await input.inputValue() || await page.locator(UNVERIFIED_USER_MESSAGE).count() || await hasActiveGeneration(page, DUCKAI_UI.busy)) throw new Error("BROWSER_RESEARCH_NOT_EMPTY_IDLE")
+  if (!await input.isEditable() || await input.inputValue() || await page.locator(VERIFIED_USER_MESSAGE).count() || await hasActiveGeneration(page, DUCKAI_UI.busy)) throw new Error("BROWSER_RESEARCH_NOT_EMPTY_IDLE")
   const first = await discoverUIModels(page, site, DUCKAI_UI)
   const second = await discoverUIModels(page, site, DUCKAI_UI)
   result.modelCount = first.size
@@ -55,8 +56,12 @@ export async function inspectDuckAIUI(page) {
   await newChat.click({ timeout: 5000 })
   if (!isSitePage(site, page.url())) throw new Error("BROWSER_LOGIN_REQUIRED")
   result.composerEmptyAfterNewChat = await (await uniqueVisible(page, DUCKAI_UI.composer)).inputValue() === ""
-  result.userMessageCountUnverified = await page.locator(UNVERIFIED_USER_MESSAGE).count()
+  result.userMessageCount = await page.locator(VERIFIED_USER_MESSAGE).count()
   result.activeGeneration = await hasActiveGeneration(page, DUCKAI_UI.busy)
+  // The user-message locator is verified live, so a zero count after New
+  // Chat, with an empty composer and no active generation, proves the
+  // visible user history is empty.
+  result.historyEmptyProven = result.userMessageCount === 0 && result.composerEmptyAfterNewChat && !result.activeGeneration
   result.controls = (await page.locator('button, textarea').evaluateAll(publicControlMetadata)).filter((row) => row.visible && (row.tag === "textarea" || /ask|stop|new chat|model/i.test(`${row.text || ""} ${row.attributes["aria-label"] || ""} ${row.attributes["data-testid"] || ""}`))).slice(0, 8)
   result.stage = "catalogue-current-choice-new-chat-no-dispatch"
   return result

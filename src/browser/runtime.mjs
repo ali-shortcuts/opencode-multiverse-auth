@@ -83,7 +83,15 @@ export class BrowserRuntime {
       if (this.authorization.mode !== mode) throw new Error("BROWSER_SIGN_IN_IN_PROGRESS: finish or cancel the existing browser connection before changing methods")
       return this.authorization.opening
     }
-    if (mode === "google" && manualGoogleStatus(this.site.id) !== "if-offered") throw new Error("BROWSER_GOOGLE_NOT_AVAILABLE: Google sign-in is not available in the reviewed website UI; no cookie or guest fallback was started")
+    if (mode === "google" && manualGoogleStatus(this.site.id) !== "if-offered") {
+      // Duck.ai offers no Continue with Google button at all: this is the
+      // correct fail-closed outcome, not a missing feature. Name the site and
+      // its two real methods so the caller never guesses a Google button.
+      const reason = this.site.id === "duckai"
+        ? "Duck.ai does not offer Continue with Google; use guest access or paste own site cookies instead"
+        : "Google sign-in is not available in the reviewed website UI"
+      throw new Error(`BROWSER_GOOGLE_NOT_AVAILABLE: ${reason}. No fallback was started.`)
+    }
     const opening = mode === "cookie-paste" ? this.#authorizeCookiePaste() : this.#authorizeFresh(mode)
     const pending = this.authorization = { mode, opening }
     const release = () => { if (this.authorization === pending) this.authorization = null }

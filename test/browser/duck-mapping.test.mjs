@@ -1,5 +1,6 @@
 import { describe, test, expect } from "bun:test"
 import { siteById, requireChatMapping, manualGoogleStatus } from "../../src/browser/sites.mjs"
+import { VERIFIED_USER_MESSAGE } from "../../scripts/review-duckai-ui.mjs"
 
 // Duck.ai fails closed until a reviewed assistant selector exists.
 // This test pins the exact missing keys. It is expected to PASS on
@@ -32,5 +33,15 @@ describe("duckai map is incomplete until assistant is reviewed", () => {
     expect(selectors.modelOptions).toBe('button[role="menuitemradio"]')
     expect(selectors.modelIdAttribute).toBe("data-testid")
     expect(selectors.modelSelect).toBeUndefined()
+  })
+  test("user-message locator is verified live; it marks user turns only, not the assistant", () => {
+    // Live DOM (Playwright, 2026-12-10): the user turn is
+    // div[data-testid="user-message"][data-user-prompt="true"]. The hashed
+    // class observed there is never pinned. This locator proves an empty
+    // user history when its count is 0; it does not supply the missing
+    // assistant/done/error selectors and is not part of the chat map.
+    expect(VERIFIED_USER_MESSAGE).toBe('[data-testid="user-message"]')
+    expect(siteById("duckai").selectors.assistant).toBeUndefined()
+    expect(() => requireChatMapping(siteById("duckai").selectors)).toThrow("assistant")
   })
 })

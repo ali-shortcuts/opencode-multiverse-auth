@@ -17,6 +17,15 @@ Custom radio selection now dismisses an already checked model without reactivati
 
 **Still not established:** a verified Duck.ai assistant-response selector/completion lifecycle, completed live runtime chat, two-turn continuation, Google login, imported-cookie acceptance or the user's installed Magpie flow. `liveChatVerified` remains false; do not describe the integration as ready.
 
+## Two auth sections (2026-12-10)
+
+- **Google — not offered, fails closed.** Duck.ai has no Continue with Google button. `authorize("google")` throws `BROWSER_GOOGLE_NOT_AVAILABLE` before any profile or browser launch, with a per-site message naming guest access and cookie paste as the real methods. It never falls back to guest or cookies, never clicks Google, and never captures Google cookies.
+- **Cookie paste — explicit, site-only, gated on the map.** The host offers `authorize("cookie-paste")`: the owner pastes their own `duck.ai` JSON export into an empty local field (max 64 KiB, max 100 cookies, no Google cookies — `COOKIE_IMPORT_GOOGLE_NOT_ALLOWED` — no expired/duplicate/partitioned cookies, fresh profile, one mutation only). While the chat map is missing its assistant selector, the field is disabled and import/confirmation return `BROWSER_MAPPING_REQUIRED` before any launch; cookies cannot repair the missing map. No automatic cookie capture from any browser is built.
+
+## Verified user-message locator (2026-12-10)
+
+Live DOM (Playwright, one completed guest chat): the user turn is `div[data-testid="user-message"][data-user-prompt="true"]`. The research scripts now use the verified `[data-testid="user-message"]` locator, and a zero count proves an empty user history. The observed hashed class is not pinned. This says nothing about the assistant turn: `assistant`/`done`/`error` remain unmapped.
+
 ## BLOCKED — exact live evidence required (2026-12-10, analysis only)
 
 No assistant / done / error selector is proposed here. The lane is

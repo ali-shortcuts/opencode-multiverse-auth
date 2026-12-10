@@ -15,8 +15,13 @@ export function parseSiteCookies(text, site, now = Date.now() / 1000) {
     if (!row || typeof row !== "object" || typeof row.name !== "string" || !/^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,256}$/.test(row.name)
       || typeof row.value !== "string" || Buffer.byteLength(row.value) > 8192 || /[\x00-\x20\x7f;]/.test(row.value)) throw new Error("COOKIE_IMPORT_INVALID")
     // Fixed selected-site cookie domains only. Infinall additionally permits
-    // its own parent domain. No sibling-service or Google cookie imports.
-    if (!(site.cookieDomains || [host]).some((domain) => row.domain === domain || row.domain === `.${domain}`)) throw new Error("COOKIE_IMPORT_WRONG_SITE")
+    // its own parent domain. Google session cookies are never importable:
+    // they belong to Google's domains, not the selected site, and harvesting
+    // them risks the account. Reject them with their own code so callers can
+    // tell a Google export apart from a merely wrong-site export.
+    const domain = row.domain
+    if (typeof domain === "string" && (domain === "google.com" || domain.endsWith(".google.com"))) throw new Error("COOKIE_IMPORT_GOOGLE_NOT_ALLOWED")
+    if (!(site.cookieDomains || [host]).some((candidate) => domain === candidate || domain === `.${candidate}`)) throw new Error("COOKIE_IMPORT_WRONG_SITE")
     const path = row.path ?? "/"
     if (typeof path !== "string" || !path.startsWith("/") || path.length > 1024 || /[\x00-\x20\x7f;]/.test(path)) throw new Error("COOKIE_IMPORT_INVALID")
     for (const key of ["secure", "httpOnly", "session"]) if (row[key] !== undefined && typeof row[key] !== "boolean") throw new Error("COOKIE_IMPORT_INVALID")
