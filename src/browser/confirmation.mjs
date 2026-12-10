@@ -108,16 +108,26 @@ export async function confirmationPage({ label, timeoutMs = 300_000, validate, i
         res.end(`<!doctype html><meta charset="utf-8"><p>Imported into the local browser. Check the website, finish any required consent, then confirm. Import alone does not verify login.</p><a href="${route}">Back to confirmation</a>`)
       } else {
         if (importCookies && !imported) { recovery(res, 409, "Import your site cookies first, or cancel this setup before choosing the browser/guest connection method."); return }
-        await validate()
-        res.end("Browser connected and models discovered. Return to Magpie / OpenCode.")
+        // validate() now returns the discovered model count (Gap G8).
+        // State the number so the user can check it against the menu
+        // they saw. A count of 0 cannot occur here: discoverModels()
+        // throws on an empty catalogue.
+        const modelCount = await validate()
+        res.end(`Browser connected. Discovered ${modelCount} enabled model${modelCount === 1 ? "" : "s"}. Return to Magpie / OpenCode.`)
         finish()
       }
     } catch (error) {
       // Never echo a parser, browser error, filename, cookie or imported value.
       const access = error?.message === "COOKIE_IMPORT_RESTART_REQUIRED" ? navigationFailureMessage(error.browserAccessCode) : null
+      // Row-level cookie detail only: row index + rule name, never a
+      // cookie name, domain value, or value (Gap G6). Set by
+      // parseSiteCookies() in cookies.mjs; absent for other errors.
+      const rowDetail = typeof error?.rowIndex === "number" && typeof error?.rule === "string"
+        ? ` Cookie row ${error.rowIndex + 1}: ${error.rule}. No cookie name or value is shown.`
+        : ""
       const message = error?.message === "COOKIE_IMPORT_RESTART_REQUIRED"
         ? `${access ? access + " " : ""}Cookie import could not finish safely. ${access ? "Cancel this setup. Only after normal website access is restored, explicitly start a new connection with a fresh profile" : "Cancel and start a new connection with a fresh profile"}; no second file can be applied to this profile. No raw error or credential is shown.`
-        : "Not ready. Check the selected site's cookie file, session, consent and selector mapping locally, then try confirmation again. No raw error or credential is shown."
+        : `Not ready.${rowDetail} Check the selected site's cookie file, session, consent and selector mapping locally, then try confirmation again. No raw error or credential is shown.`
       recovery(res, 409, message)
     } finally { checking = false }
   })

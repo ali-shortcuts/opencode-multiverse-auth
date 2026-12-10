@@ -11,7 +11,7 @@ export function parseSiteCookies(text, site, now = Date.now() / 1000) {
   if (!rows || !rows.length || rows.length > 100) throw new Error("COOKIE_IMPORT_INVALID")
   const host = new URL(site.url).hostname
   const seen = new Set()
-  return rows.map((row) => {
+  return rows.map((row, rowIndex) => {
     if (!row || typeof row !== "object" || typeof row.name !== "string" || !/^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,256}$/.test(row.name)
       || typeof row.value !== "string" || Buffer.byteLength(row.value) > 8192 || /[\x00-\x20\x7f;]/.test(row.value)) throw new Error("COOKIE_IMPORT_INVALID")
     // Fixed selected-site cookie domains only. Infinall additionally permits
@@ -20,15 +20,31 @@ export function parseSiteCookies(text, site, now = Date.now() / 1000) {
     // them risks the account. Reject them with their own code so callers can
     // tell a Google export apart from a merely wrong-site export.
     const domain = row.domain
-    if (typeof domain === "string" && (domain === "google.com" || domain.endsWith(".google.com"))) throw new Error("COOKIE_IMPORT_GOOGLE_NOT_ALLOWED")
-    if (!(site.cookieDomains || [host]).some((candidate) => domain === candidate || domain === `.${candidate}`)) throw new Error("COOKIE_IMPORT_WRONG_SITE")
+    // Google domains are rejected explicitly, with their own code, so a
+    // Google-cookie file is never mistaken for a wrong-site typo — and
+    // so "auto-capture the Google cookie" has no path through this
+    // importer at all. No cookie name or value is ever echoed.
+    if (typeof domain === "string" && (domain === "google.com" || domain.endsWith(".google.com"))) {
+      const googleError = new Error("COOKIE_IMPORT_GOOGLE_NOT_ALLOWED")
+      Object.defineProperties(googleError, { rowIndex: { value: rowIndex }, rule: { value: "google-domain" } })
+      throw googleError
+    }
+    if (!(site.cookieDomains || [host]).some((candidate) => domain === candidate || domain === `.${candidate}`)) {
+      const wrongSite = new Error("COOKIE_IMPORT_WRONG_SITE")
+      Object.defineProperties(wrongSite, { rowIndex: { value: rowIndex }, rule: { value: "wrong-site" } })
+      throw wrongSite
+    }
     const path = row.path ?? "/"
     if (typeof path !== "string" || !path.startsWith("/") || path.length > 1024 || /[\x00-\x20\x7f;]/.test(path)) throw new Error("COOKIE_IMPORT_INVALID")
     for (const key of ["secure", "httpOnly", "session"]) if (row[key] !== undefined && typeof row[key] !== "boolean") throw new Error("COOKIE_IMPORT_INVALID")
     const rawExpiry = row.expires ?? row.expirationDate
     let expires
     if (rawExpiry !== undefined && rawExpiry !== -1 && row.session !== true) {
-      if (typeof rawExpiry !== "number" || !Number.isFinite(rawExpiry) || rawExpiry <= now) throw new Error("COOKIE_IMPORT_EXPIRED")
+      if (typeof rawExpiry !== "number" || !Number.isFinite(rawExpiry) || rawExpiry <= now) {
+        const expired = new Error("COOKIE_IMPORT_EXPIRED")
+        Object.defineProperties(expired, { rowIndex: { value: rowIndex }, rule: { value: "expired" } })
+        throw expired
+      }
       expires = rawExpiry
     }
     const sameSites = { strict: "Strict", lax: "Lax", none: "None", no_restriction: "None", unspecified: "Lax" }

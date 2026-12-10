@@ -26,6 +26,9 @@ export async function runConnection(siteId, mode, {
     if (!["browser", "google", "cookies"].includes(mode)) throw new Error("INVALID_BROWSER_AUTH_MODE")
     runtime = runtimeFactory(siteId)
     const flow = await runtime.authorize(mode)
+    // Name the path that was actually chosen (Gap G9). The host and
+    // the CLI must use the same path names: Path 1, Path 2, Browser.
+    log(`Path: ${mode === "google" ? "Path 1 — Continue with Google (manual)" : mode === "cookies" ? "Path 2 — Paste own-site cookies" : "Browser / guest"}`)
     log(flow.instructions)
     log(`Open this short-lived local confirmation page: ${flow.url}`)
     const result = await flow.callback()

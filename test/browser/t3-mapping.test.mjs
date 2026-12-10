@@ -51,44 +51,39 @@ describe("t3-chat HTTP 429 is a bounded stop with no retry", () => {
 })
 
 describe("t3-chat two-path auth stays setup-only while the map is missing", () => {
-  test("google path: manual user click only, confirmation still blocked by the missing map", async () => {
+  test("google path: fails fast with BROWSER_MAPPING_REQUIRED before any launch", async () => {
+    // Two-path gap G2/G4: a Google path must never create a profile and
+    // launch a browser for a connection that cannot confirm. No helper is
+    // opened; the error names the missing map and the docs pointer.
     const runtime = new BrowserRuntime("t3-chat")
     const navigations = []
-    let opened = 0, closed = 0
+    let opened = 0
     const page = { goto: async (url) => { navigations.push(url); return { status: () => 200 } }, url: () => "https://t3.chat/" }
     runtime.context = async () => {
       opened++
-      return { pages: () => [page], close: async () => { closed++ }, once: () => {}, off: () => {} }
+      return { pages: () => [page], close: async () => {}, once: () => {}, off: () => {} }
     }
     try {
-      const flow = await runtime.authorize("google")
-      expect(opened).toBe(1)
-      expect(navigations).toEqual(["https://t3.chat/"])
-      // Plugin never clicks Google: sign-in is manual-only, and the
-      // helper says so. Confirmation checks chat/models, not identity.
-      expect(flow.instructions).toContain("Manual Google sign-in")
-      expect(flow.instructions).toContain("never clicks Google")
-      expect(flow.instructions).toContain("not configured")
-      const html = await (await fetch(flow.url)).text()
-      expect(html).toContain("BROWSER_MAPPING_REQUIRED")
-      expect(html).toContain("Manual Google sign-in")
-      expect(html).toContain("not a successful plugin connection")
-      const denied = await fetch(flow.url, { method: "POST", headers: { origin: new URL(flow.url).origin } })
-      expect(denied.status).toBe(409)
-      expect(await denied.text()).toContain("BROWSER_MAPPING_REQUIRED")
+      await expect(runtime.authorize("google")).rejects.toThrow("BROWSER_MAPPING_REQUIRED")
+      await expect(runtime.authorize("google")).rejects.toThrow("no browser was opened and no profile was created")
+      expect(opened).toBe(0)
+      expect(navigations).toEqual([])
+      expect(runtime.helpers.size).toBe(0)
+      expect(runtime.authorization).toBeUndefined()
       expect(runtime.catalogues.size).toBe(0)
-      await runtime.dispose()
-      await expect(flow.callback()).rejects.toThrow("BROWSER_SIGN_IN_CANCELLED")
-      expect(closed).toBe(1)
     } finally { await runtime.dispose() }
   })
-  test("google path: a 429 document stops authorization with BROWSER_RATE_LIMITED, no retry", async () => {
+  test("browser path: a 429 document stops authorization with BROWSER_RATE_LIMITED, no retry", async () => {
+    // The browser/guest path keeps its setup-only launch for inspection,
+    // so a live navigation failure still surfaces its real code instead
+    // of being masked by the map check (which only the google/cookies
+    // paths fail fast on).
     const runtime = new BrowserRuntime("t3-chat")
     let calls = 0
     const page = { goto: async () => { calls++; return { status: () => 429 } }, url: () => "https://t3.chat/" }
     runtime.context = async () => ({ pages: () => [page], close: async () => {}, once: () => {}, off: () => {} })
     try {
-      await expect(runtime.authorize("google")).rejects.toThrow("BROWSER_RATE_LIMITED")
+      await expect(runtime.authorize("browser")).rejects.toThrow("BROWSER_RATE_LIMITED")
       expect(calls).toBe(1)
     } finally { await runtime.dispose() }
   })

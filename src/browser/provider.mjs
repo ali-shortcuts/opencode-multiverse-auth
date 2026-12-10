@@ -91,7 +91,7 @@ export function defineBrowserProvider(siteId) {
         // that the website gives this plugin a Google OAuth client.
         methods: [{
           type: "oauth",
-          label: `${mappingRequired ? "Open website setup (chat map missing)" : "Connect website"} · ${site.id === "duckai" ? "Guest (no registration)" : "isolated browser"}`,
+          label: `${mappingRequired ? "Open website setup (chat map missing)" : "Connect website"} · ${(site.id === "duckai" || site.id === "gemma") ? "Guest (no registration)" : "isolated browser"}`,
           authorize: () => runtime.authorize("browser")
         }, {
           type: "oauth", label: `Paste own site cookies · empty local field${mappingRequired ? " · unavailable (chat map missing)" : ""}`,

@@ -198,9 +198,11 @@ test("browser authorization completes only after explicit user confirmation", as
     assert.equal(resolved, false)
     const response = await fetch(flow.url, { method: "POST", headers: { origin: new URL(flow.url).origin } })
     assert.equal(response.status, 200)
+    assert.match(await response.text(), /Discovered 2 enabled models/)
     const credential = await result
     assert.equal(runtime.catalogues.get(credential.access).size, 2)
     assert.equal(credential.type, "success")
+    assert.equal(credential.method, "browser")
     assert.equal(credential.refresh, "browser:duckai")
     assert.match(credential.access, /^[0-9a-f-]{36}$/)
     assert.ok(!JSON.stringify(credential).includes("cookie"))
@@ -393,10 +395,13 @@ test("cookie connection seeds only its isolated browser, discovers models and sa
     assert.equal(imported.status, 200)
     const sessionPage = context.pages()[0]
     assert.equal(await sessionPage.evaluate(() => document.cookie.includes("fixture_session=synthetic-import") && document.cookie.includes("__Host-fixture=synthetic-host")), true)
-    assert.equal((await fetch(flow.url, { method: "POST", headers: { origin } })).status, 200)
+    const confirmed = await fetch(flow.url, { method: "POST", headers: { origin } })
+    assert.equal(confirmed.status, 200)
+    assert.match(await confirmed.text(), /Discovered 2 enabled models/)
     const credential = await flow.callback()
     assert.equal(runtime.catalogues.get(credential.access).size, 2)
     assert.equal(JSON.stringify(credential).includes("synthetic-import"), false)
+    assert.equal(credential.method, "cookies")
     assert.equal(credential.refresh, "browser:duckai")
   } finally { await runtime.dispose(); await context.close() }
 })
@@ -2048,9 +2053,12 @@ test("attribute-identity picker without observable checked state refuses selecti
 })
 
 for (const id of ["t3-chat"]) {
-  test(`${id} screenshot cookie flow hides upload and refuses import without navigation or cookie mutation`, async () => {
+  test(`${id} screenshot cookie flow refuses import before any profile, launch or mutation`, async () => {
+    // Two-path gap G2/G4: a cookie-file path must never create a profile
+    // and launch a browser for a connection that cannot confirm. The
+    // refusal happens in authorize() itself now — no helper page, no
+    // navigation, no cookie mutation — instead of a setup-only helper.
     const context = await browser.newContext()
-    const helperContext = await browser.newContext()
     const sitePage = await context.newPage()
     let visits = 0, imports = 0
     await context.route("**/*", (route) => { visits++; return route.abort() })
@@ -2058,27 +2066,15 @@ for (const id of ["t3-chat"]) {
     const runtime = new BrowserRuntime(id)
     runtime.context = async () => context
     try {
-      const flow = await runtime.authorize("cookies")
-      const helper = await helperContext.newPage()
-      await helper.goto(flow.url)
-      assert.equal(await helper.getByRole("heading", { name: "Cookie import unavailable", exact: true }).count(), 1)
-      assert.equal(await helper.locator('input[type="file"]').count(), 0)
-      assert.equal(await helper.getByRole("button", { name: "Confirm session and discover models", exact: true }).isDisabled(), true)
-      assert.match(flow.instructions, /Do not extract cookies/)
-      const form = new FormData()
-      form.set("cookies", new Blob([JSON.stringify([{ name: "session", value: "synthetic-unneeded", domain: new URL(siteById(id).url).hostname, path: "/" }])], { type: "application/json" }), "fixture.json")
-      const rejected = await fetch(`${flow.url}/cookies`, { method: "POST", headers: { origin: new URL(flow.url).origin }, body: form })
-      assert.equal(rejected.status, 409)
-      const message = await rejected.text()
-      assert.match(message, /BROWSER_MAPPING_REQUIRED/)
-      assert.equal(message.includes("synthetic-unneeded"), false)
+      await assert.rejects(runtime.authorize("cookies"), /BROWSER_MAPPING_REQUIRED/)
+      await assert.rejects(runtime.authorize("cookies"), /no browser was opened and no profile was created/)
       assert.equal(imports, 0)
       assert.equal(visits, 0)
       assert.equal(sitePage.url(), "about:blank")
       assert.equal(runtime.catalogues.size, 0)
-      await helper.getByRole("button", { name: "Cancel connection", exact: true }).click()
-      await assert.rejects(flow.callback(), /BROWSER_SIGN_IN_CANCELLED/)
-    } finally { await runtime.dispose(); await helperContext.close(); await context.close() }
+      assert.equal(runtime.helpers.size, 0)
+      assert.equal(runtime.authorization, undefined)
+    } finally { await runtime.dispose(); await context.close() }
   })
 }
 

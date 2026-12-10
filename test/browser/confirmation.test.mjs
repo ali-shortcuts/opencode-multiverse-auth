@@ -1,5 +1,48 @@
 import { test, expect } from "bun:test"
 import { confirmationPage } from "../../src/browser/confirmation.mjs"
+import { parseSiteCookies } from "../../src/browser/cookies.mjs"
+import { siteById } from "../../src/browser/sites.mjs"
+
+test("confirmation success states the discovered model count", async () => {
+  for (const [count, text] of [[3, "Discovered 3 enabled models"], [1, "Discovered 1 enabled model"]]) {
+    const helper = await confirmationPage({ label: "Gemma AI", validate: async () => count })
+    const origin = new URL(helper.url).origin
+    try {
+      const response = await fetch(helper.url, { method: "POST", headers: { origin } })
+      expect(response.status).toBe(200)
+      expect(await response.text()).toContain(text)
+      await helper.completion
+    } finally { helper.cancel() }
+  }
+})
+
+test("cookie rows name their failing row and rule without echoing cookie names or values", async () => {
+  const helper = await confirmationPage({ label: "Gemma AI", pasteCookies: true, importCookies: async (text) => parseSiteCookies(text, siteById("gemma")), validate: async () => {} })
+  const origin = new URL(helper.url).origin
+  const send = (cookies) => fetch(`${helper.url}/cookies`, { method: "POST", headers: { origin }, body: new URLSearchParams({ cookies }) })
+  try {
+    const good = { name: "session", value: "synthetic-good", domain: "gemmaai.online", path: "/", secure: true, httpOnly: true, sameSite: "lax" }
+    const wrongSite = await send(JSON.stringify([good, { ...good, name: "other-session", value: "synthetic-wrong-site", domain: "example.com" }]))
+    expect(wrongSite.status).toBe(409)
+    const wrongSiteText = await wrongSite.text()
+    expect(wrongSiteText).toContain("Cookie row 2: wrong-site")
+    expect(wrongSiteText).not.toContain("other-session")
+    expect(wrongSiteText).not.toContain("synthetic-wrong-site")
+    expect(wrongSiteText).not.toContain("example.com")
+    const expired = await send(JSON.stringify([{ ...good, name: "old-session", value: "synthetic-expired", expires: 1 }]))
+    expect(expired.status).toBe(409)
+    const expiredText = await expired.text()
+    expect(expiredText).toContain("Cookie row 1: expired")
+    expect(expiredText).not.toContain("old-session")
+    expect(expiredText).not.toContain("synthetic-expired")
+    const google = await send(JSON.stringify([{ ...good, name: "google-session", value: "synthetic-google", domain: "google.com" }]))
+    expect(google.status).toBe(409)
+    const googleText = await google.text()
+    expect(googleText).toContain("Cookie row 1: google-domain")
+    expect(googleText).not.toContain("google-session")
+    expect(googleText).not.toContain("synthetic-google")
+  } finally { helper.cancel() }
+})
 
 test("confirmation is nonce-protected, loopback-only, no credential form", async () => {
   let validated = 0

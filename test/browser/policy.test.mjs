@@ -36,45 +36,55 @@ describe("closed browser-only policy", () => {
     expect(() => requireChatMapping({ composer: "textarea" })).toThrow("BROWSER_MAPPING_REQUIRED")
   })
   for (const site of SITES.filter((site) => { try { requireChatMapping(site.selectors); return false } catch { return true } })) {
-    for (const mode of ["browser", "cookies"]) {
-      test(`${site.id} ${mode}: opens setup without falsely connecting an unmapped site`, async () => {
-        const runtime = new BrowserRuntime(site.id)
-        const navigations = []
-        let opened = 0, closed = 0
-        const page = { goto: async (url) => { navigations.push(url); return { status: () => 200 } } }
-        runtime.context = async () => {
-          opened++
-          return { pages: () => [page], close: async () => { closed++ } }
-        }
-        try {
-          const flow = await runtime.authorize(mode)
-          expect(opened).toBe(1)
-          // Cookie mode deliberately navigates only after a scoped import.
-          expect(navigations).toEqual(mode === "browser" ? [site.url] : [])
-          expect(flow.instructions).toContain("not configured")
-          const html = await (await fetch(flow.url)).text()
-          expect(html).toContain("BROWSER_MAPPING_REQUIRED")
-          expect(html).toContain("not a successful plugin connection")
-          if (mode === "cookies") {
-            expect(html).not.toContain('type="file"')
-            expect(flow.instructions).toContain("cookie import are unavailable")
-            const form = new FormData()
-            form.set("cookies", new Blob(["[]"], { type: "application/json" }), "synthetic.json")
-            const denied = await fetch(`${flow.url}/cookies`, { method: "POST", headers: { origin: new URL(flow.url).origin }, body: form })
-            expect(denied.status).toBe(409)
-            expect(await denied.text()).toContain("BROWSER_MAPPING_REQUIRED")
-            expect(navigations).toEqual([])
-          }
-          const response = await fetch(flow.url, { method: "POST", headers: { origin: new URL(flow.url).origin } })
-          expect(response.status).toBe(409)
-          expect(await response.text()).toContain("BROWSER_MAPPING_REQUIRED")
-          expect(runtime.catalogues.size).toBe(0)
-          await runtime.dispose()
-          await expect(flow.callback()).rejects.toThrow("BROWSER_SIGN_IN_CANCELLED")
-          expect(closed).toBe(1)
-        } finally { await runtime.dispose() }
-      })
-    }
+    test(`${site.id} browser: opens setup without falsely connecting an unmapped site`, async () => {
+      const runtime = new BrowserRuntime(site.id)
+      const navigations = []
+      let opened = 0, closed = 0
+      const page = { goto: async (url) => { navigations.push(url); return { status: () => 200 } } }
+      runtime.context = async () => {
+        opened++
+        return { pages: () => [page], close: async () => { closed++ } }
+      }
+      try {
+        const flow = await runtime.authorize("browser")
+        expect(opened).toBe(1)
+        expect(navigations).toEqual([site.url])
+        expect(flow.instructions).toContain("not configured")
+        const html = await (await fetch(flow.url)).text()
+        expect(html).toContain("BROWSER_MAPPING_REQUIRED")
+        expect(html).toContain("not a successful plugin connection")
+        const response = await fetch(flow.url, { method: "POST", headers: { origin: new URL(flow.url).origin } })
+        expect(response.status).toBe(409)
+        expect(await response.text()).toContain("BROWSER_MAPPING_REQUIRED")
+        expect(runtime.catalogues.size).toBe(0)
+        await runtime.dispose()
+        await expect(flow.callback()).rejects.toThrow("BROWSER_SIGN_IN_CANCELLED")
+        expect(closed).toBe(1)
+      } finally { await runtime.dispose() }
+    })
+    test(`${site.id} cookies: fails fast with BROWSER_MAPPING_REQUIRED before any launch`, async () => {
+      // Two-path gap G2/G4: a cookie-file path must never create a profile
+      // and launch a browser for a connection that cannot confirm. The
+      // browser path keeps its setup-only launch for inspection; the
+      // cookies path refuses in authorize() itself, with no helper page.
+      const runtime = new BrowserRuntime(site.id)
+      const navigations = []
+      let opened = 0
+      const page = { goto: async (url) => { navigations.push(url); return { status: () => 200 } } }
+      runtime.context = async () => {
+        opened++
+        return { pages: () => [page], close: async () => {} }
+      }
+      try {
+        await expect(runtime.authorize("cookies")).rejects.toThrow("BROWSER_MAPPING_REQUIRED")
+        await expect(runtime.authorize("cookies")).rejects.toThrow("no browser was opened and no profile was created")
+        expect(opened).toBe(0)
+        expect(navigations).toEqual([])
+        expect(runtime.helpers.size).toBe(0)
+        expect(runtime.authorization).toBeUndefined()
+        expect(runtime.catalogues.size).toBe(0)
+      } finally { await runtime.dispose() }
+    })
   }
   test("credentials are local profile references, bound to a site", () => {
     const auth = { type: "oauth", access: uuid, refresh: "browser:duckai" }
@@ -144,7 +154,7 @@ test("every website exposes exactly two browser methods without promising unavai
       expect(plugin.auth.methods.every((method) => method.type === "oauth")).toBe(true)
       expect(plugin.auth.methods[1].label).toContain("Paste own site cookies")
       expect(plugin.auth.methods[1].label).not.toContain("Google")
-      if (site.id === "duckai") expect(plugin.auth.methods[0].label).toContain("Guest (no registration)")
+      if (site.id === "duckai" || site.id === "gemma") expect(plugin.auth.methods[0].label).toContain("Guest (no registration)")
       else expect(plugin.auth.methods[0].label).toContain("isolated browser")
       expect(plugin.auth.methods[0].label).not.toContain("Google")
       let missing = false

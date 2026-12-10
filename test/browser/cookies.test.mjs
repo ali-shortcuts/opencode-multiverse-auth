@@ -29,6 +29,22 @@ test("cookie import rejects expired, malformed, oversized and ambiguous data wit
   }
   expect(() => parseSiteCookies("x".repeat(MAX_COOKIE_BYTES + 1), siteById("duckai"))).toThrow("COOKIE_IMPORT_INVALID")
 })
+test("rejected rows carry their row index and rule without cookie names or values", () => {
+  const thrown = (rows) => { try { parse(rows) } catch (error) { return error } throw new Error("expected failure") }
+  const wrongSite = thrown([cookie, { ...cookie, name: "other", domain: "example.com" }])
+  expect(wrongSite.message).toBe("COOKIE_IMPORT_WRONG_SITE")
+  expect(wrongSite.rowIndex).toBe(1)
+  expect(wrongSite.rule).toBe("wrong-site")
+  expect(JSON.stringify(wrongSite)).not.toContain("other")
+  const expired = thrown([{ ...cookie, expires: 1 }])
+  expect(expired.message).toBe("COOKIE_IMPORT_EXPIRED")
+  expect(expired.rowIndex).toBe(0)
+  expect(expired.rule).toBe("expired")
+  const google = thrown([{ ...cookie, domain: "google.com" }])
+  expect(google.message).toBe("COOKIE_IMPORT_GOOGLE_NOT_ALLOWED")
+  expect(google.rowIndex).toBe(0)
+  expect(google.rule).toBe("google-domain")
+})
 test("__Host cookies cannot be broadened into domain cookies", () => {
   expect(() => parse([{ ...cookie, name: "__Host-session" }])).toThrow()
   expect(parse([{ ...cookie, name: "__Host-session", domain: "duck.ai" }])[0].secure).toBe(true)
