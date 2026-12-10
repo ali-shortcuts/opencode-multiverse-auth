@@ -90,7 +90,7 @@ export function defineBrowserProvider(siteId) {
           label: `${mappingRequired ? "Open website setup (chat map missing)" : "Connect website"} · ${site.id === "duckai" ? "Guest (no registration)" : "isolated browser"}`,
           authorize: () => runtime.authorize("browser")
         }, {
-          type: "oauth", label: `Import own site cookies → local browser${mappingRequired ? " · setup only (chat map missing)" : ""}`,
+          type: "oauth", label: `Import own site cookies → local browser${mappingRequired ? " · unavailable (chat map missing)" : ""}`,
           authorize: () => runtime.authorize("cookies")
         }],
         async loader(getAuth) {

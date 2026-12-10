@@ -112,3 +112,14 @@ test("direct unmapped confirmation and missing cookie import remain recoverable 
     } finally { helper.cancel() }
   }
 })
+
+test("browser connection explains browser-managed session without suggesting cookie extraction", async () => {
+  const helper = await confirmationPage({ label: "Gemma AI", validate: async () => {} })
+  try {
+    const html = await (await fetch(helper.url)).text()
+    expect(html).toContain("The isolated website browser manages its own session cookies")
+    expect(html).toContain("No cookie extraction or re-import is needed for browser sign-in")
+    expect(html).not.toContain('type="file"')
+    expect(html).not.toContain("document.cookie")
+  } finally { helper.cancel() }
+})
