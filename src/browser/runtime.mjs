@@ -2,7 +2,7 @@ import { chromium } from "playwright-core"
 import { siteById, selectorMap, requireChatMapping, manualGoogleStatus } from "./sites.mjs"
 import { navigateSite, navigationFailureCode } from "./navigation.mjs"
 import { newProfileId, profilePath, validProfileId, removeProfile } from "./profiles.mjs"
-import { assertReady, freshChat, discoverModels, selectModel, sendChat, transcriptOf, assertAnswerHistory } from "./ui.mjs"
+import { assertReady, freshChat, discoverModels, selectModel, sendChat, transcriptOf, assertAnswerHistory, observeAuthenticatedSession } from "./ui.mjs"
 import { confirmationPage } from "./confirmation.mjs"
 import { createSiteCookieImporter, parseSiteCookies } from "./cookies.mjs"
 import { ConversationPool, messageKeys, validConversationKey } from "./conversations.mjs"
@@ -129,7 +129,7 @@ export class BrowserRuntime {
       await removeProfile(this.site.id, profile).catch(() => {})
     }
     helper = await confirmationPage({
-      label: this.site.label, mappingRequired, pasteCookies: true,
+      label: this.site.label, mappingRequired, pasteCookies: true, cookieFirst: mappingRequired,
       importCookies: async (text) => {
         if (attempted) throw new Error("COOKIE_IMPORT_RESTART_REQUIRED")
         // Validate the entire bounded own-site export before starting Chrome.
@@ -153,6 +153,15 @@ export class BrowserRuntime {
         if (!context || finished || this.disposed) throw new Error("BROWSER_NOT_READY")
         for (const page of context.pages()) {
           if (new URL(page.url()).origin !== new URL(this.site.url).origin) continue
+          // Cookie-first (round 3): while the chat map is missing, a
+          // validated paste has established the authenticated session.
+          // Observe which generic controls the live page shows so the
+          // map CAN be built; this never claims chat works and never
+          // installs a selector. Chat still requires a reviewed map.
+          if (mappingRequired) {
+            try { return { observed: await observeAuthenticatedSession(page) } } catch {}
+            continue
+          }
           try {
             const models = await discoverModels(page, this.site, this.selectors)
             this.cataloguePages.set(profile, page)
@@ -183,7 +192,7 @@ export class BrowserRuntime {
     return {
       url: helper.url, method: "auto",
       instructions: mappingRequired
-        ? "Cookie entry only: the local helper contains an empty disabled field. No website browser or Google is opened. Cookie import and confirmation remain unavailable until a reviewed chat map is implemented; cookies cannot repair the missing map."
+        ? "Cookie entry is step 1 for this site: paste your own selected-site JSON cookie export into the empty local field, never into host credentials or chat. No website browser or Google is opened by selecting this method. Only a valid own-site export starts the isolated browser on the authenticated site so the map can be observed. Confirming reports what the live page shows; it does not connect chat. Chat stays unavailable until a reviewed map exists. This method never clicks Google or falls back to browser login."
         : "Paste your own selected-site JSON cookie export into the empty local field, never into host credentials or chat. No website browser or Google is opened by selecting this method. Only a valid own-site export starts the isolated browser; cookies are applied before visiting the fixed website. This method never clicks Google or falls back to browser login. Confirm only after usable chat/models are visible.",
       callback: () => completed
     }

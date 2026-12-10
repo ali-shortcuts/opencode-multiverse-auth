@@ -3,18 +3,25 @@ import { mkdtemp, realpath, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { BrowserRuntime } from "../../src/browser/runtime.mjs"
-import { manualGoogleStatus } from "../../src/browser/sites.mjs"
+import { manualGoogleStatus, siteById } from "../../src/browser/sites.mjs"
 
 async function fixture(check, siteId = "duckai") {
   const runtime = new BrowserRuntime(siteId)
   const previous = process.env.MULTIVERSE_BROWSER_DIR
   const root = await realpath(await mkdtemp(join(tmpdir(), "multiverse-auth-reuse-")))
   process.env.MULTIVERSE_BROWSER_DIR = root
-  const seen = { opened: 0, closed: 0, navigations: [], profiles: [] }
+  const seen = { opened: 0, closed: 0, navigations: [], profiles: [], added: [] }
   runtime.context = async (profile) => {
     seen.opened++
     seen.profiles.push(profile)
-    return { pages: () => [{ goto: async (url) => { seen.navigations.push(url); return { status: () => 200 } } }], close: async () => { seen.closed++ } }
+    const target = siteById(siteId)
+    const counts = { textarea: 1, 'button[type="submit"]': 1 }
+    const page = {
+      url: () => target.url,
+      goto: async (url) => { seen.navigations.push(url); return { status: () => 200 } },
+      locator: (selector) => ({ filter: () => ({ count: async () => counts[selector] ?? 0 }) })
+    }
+    return { pages: () => [page], addCookies: async (rows) => { seen.added.push(rows) }, close: async () => { seen.closed++ }, once: () => {}, off: () => {} }
   }
   try { await check(runtime, seen) }
   finally {
@@ -223,22 +230,38 @@ test("duckai cookie entry accepts own-site JSON now that the live map is complet
 })
 
 for (const id of ["arena", "infinall"]) {
-  test(`${id} cookie entry opens only an empty local field; missing maps block import before launch`, async () => {
+  test(`${id} cookie entry is step 1 for a missing map: valid paste opens the session, confirm reports the observation and never connects`, async () => {
     await fixture(async (runtime, seen) => {
       const flow = await runtime.authorize("cookie-paste")
       expect((await runtime.authorize("cookie-paste")).url).toBe(flow.url)
       await expect(runtime.authorize("browser")).rejects.toThrow("BROWSER_SIGN_IN_IN_PROGRESS")
       const html = await (await fetch(flow.url)).text()
       expect(html).toContain('<textarea id="site-cookies"')
-      expect(html).toContain(' disabled></textarea>')
+      expect(html).not.toContain(' disabled></textarea>')
       expect(html).not.toContain('type="file"')
+      expect(html).toContain("Cookie entry is step 1")
       expect(seen.opened).toBe(0)
-      const response = await fetch(`${flow.url}/cookies`, { method: "POST", headers: { origin: new URL(flow.url).origin }, body: new URLSearchParams({ cookies: "private-not-parsed" }) })
-      expect(response.status).toBe(409)
-      expect(await response.text()).not.toContain("private-not-parsed")
+      const send = (cookies) => fetch(`${flow.url}/cookies`, { method: "POST", headers: { origin: new URL(flow.url).origin }, body: new URLSearchParams({ cookies }) })
+      expect((await send("private-not-parsed")).status).toBe(409)
+      expect(await (await send("private-not-parsed")).text()).not.toContain("private-not-parsed")
       expect(seen.opened).toBe(0)
+      const domain = id === "arena" ? "arena.ai" : "app.infinall.ai"
+      const value = JSON.stringify([{ name: "session", value: "fixture-only", domain, path: "/", secure: true, httpOnly: true, sameSite: "lax" }])
+      expect((await send(value)).status).toBe(200)
+      expect(seen.opened).toBe(1)
+      expect(seen.added).toHaveLength(1)
+      expect(seen.navigations).toEqual([siteById(id).url])
+      expect((await send(value)).status).toBe(409)
+      expect(seen.added).toHaveLength(1)
+      const observed = await fetch(flow.url, { method: "POST", headers: { origin: new URL(flow.url).origin } })
+      expect(observed.status).toBe(409)
+      const text = await observed.text()
+      expect(text).toContain("BROWSER_MAPPING_REQUIRED")
+      expect(text).toContain("Observed in the authenticated page: composer yes, send yes, new chat no, model picker no")
+      expect(text).toContain("No chat was sent")
+      expect(runtime.catalogues.size).toBe(0)
       await cancel(runtime, flow)
-      expect(seen.closed).toBe(0)
+      expect(seen.closed).toBe(1)
     }, id)
   })
 }

@@ -78,10 +78,16 @@ async function withRuntime(check) {
   const previous = process.env.MULTIVERSE_BROWSER_DIR
   const root = await realpath(await mkdtemp(join(tmpdir(), "multiverse-askai-")))
   process.env.MULTIVERSE_BROWSER_DIR = root
-  const seen = { opened: 0, navigations: [] }
+  const seen = { opened: 0, closed: 0, navigations: [], added: [] }
+  const counts = { textarea: 1, 'button[type="submit"]': 1, 'button:has-text("New Chat"), a:has-text("New Chat")': 1, "select, button[aria-haspopup='menu'], button[aria-haspopup='listbox'], [role='combobox']": 1 }
+  const page = {
+    url: () => "https://askai.free/",
+    goto: async (url) => { seen.navigations.push(url); return { status: () => 200 } },
+    locator: (selector) => ({ filter: () => ({ count: async () => counts[selector] ?? 0 }) })
+  }
   runtime.context = async () => {
     seen.opened++
-    return { pages: () => [{ goto: async (url) => { seen.navigations.push(url); return { status: () => 200 } } }], close: async () => {} }
+    return { pages: () => [page], addCookies: async (rows) => { seen.added.push(rows) }, close: async () => { seen.closed++ }, once: () => {}, off: () => {} }
   }
   try { await check(runtime, seen) }
   finally {
@@ -97,21 +103,42 @@ async function cancel(runtime, flow) {
 }
 
 describe("askai two-path auth stays fail-closed without a map", () => {
-  test("cookie-paste opens only a disabled empty field; even a valid own-site export is refused before launch", async () => {
+  test("cookie-paste is step 1 for a missing map: valid paste opens the authenticated session, confirm reports the observation and never connects", async () => {
     await withRuntime(async (runtime, seen) => {
       const flow = await runtime.authorize("cookie-paste")
       expect((await runtime.authorize("cookie-paste")).url).toBe(flow.url)
-      expect(flow.instructions).toContain("unavailable until a reviewed chat map is implemented")
+      expect(flow.instructions).toContain("Cookie entry is step 1")
+      expect(flow.instructions).toContain("Chat stays unavailable until a reviewed map exists")
       const html = await (await fetch(flow.url)).text()
       expect(html).toContain('<textarea id="site-cookies"')
-      expect(html).toContain(' disabled></textarea>')
+      expect(html).not.toContain(' disabled></textarea>')
       expect(html).toContain("BROWSER_MAPPING_REQUIRED")
-      const value = JSON.stringify([{ name: "session", value: "fixture-only", domain: "askai.free", path: "/", secure: true, httpOnly: true, sameSite: "lax" }])
-      const response = await fetch(`${flow.url}/cookies`, { method: "POST", headers: { origin: new URL(flow.url).origin }, body: new URLSearchParams({ cookies: value }) })
-      expect(response.status).toBe(409)
-      expect(await response.text()).not.toContain("fixture-only")
+      expect(html).toContain("Cookie entry is step 1")
+      const send = (cookies) => fetch(`${flow.url}/cookies`, { method: "POST", headers: { origin: new URL(flow.url).origin }, body: new URLSearchParams({ cookies }) })
+      // Invalid and Google-domain pastes are still refused before launch.
+      expect((await send("invalid-json")).status).toBe(409)
+      expect((await send(JSON.stringify([{ name: "session", value: "fixture", domain: "google.com" }]))).status).toBe(409)
       expect(seen.opened).toBe(0)
+      const value = JSON.stringify([{ name: "session", value: "fixture-only", domain: "askai.free", path: "/", secure: true, httpOnly: true, sameSite: "lax" }])
+      expect((await send(value)).status).toBe(200)
+      expect(seen.opened).toBe(1)
+      expect(seen.added).toHaveLength(1)
+      expect(seen.navigations).toEqual(["https://askai.free/"])
+      expect((await send(value)).status).toBe(409)
+      expect(seen.added).toHaveLength(1)
+      expect(await (await fetch(flow.url)).text()).not.toContain("fixture-only")
+      // Confirming observes the authenticated page but never connects:
+      // 409 with the observation, no credential, no chat, no catalogue.
+      const observed = await fetch(flow.url, { method: "POST", headers: { origin: new URL(flow.url).origin } })
+      expect(observed.status).toBe(409)
+      const text = await observed.text()
+      expect(text).toContain("BROWSER_MAPPING_REQUIRED")
+      expect(text).toContain("Observed in the authenticated page: composer yes, send yes, new chat yes, model picker yes")
+      expect(text).toContain("need a completed chat")
+      expect(text).toContain("No chat was sent")
+      expect(runtime.catalogues.size).toBe(0)
       await cancel(runtime, flow)
+      expect(seen.closed).toBe(1)
     })
   })
   test("Google fails fast with BROWSER_MAPPING_REQUIRED before any launch; no Google error is invented", async () => {

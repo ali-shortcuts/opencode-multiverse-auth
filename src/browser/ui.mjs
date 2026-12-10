@@ -44,6 +44,30 @@ export async function clickUIControl(control, { timeoutMs = 10000, trial = false
     throw error
   }
 }
+// Cookie-first map discovery (round 3): for a site whose chat map is
+// missing, a validated own-site cookie paste establishes the
+// authenticated session so the map CAN be observed from the live page.
+// This only records which generic controls are observable — counts,
+// never page text, labels or values — and never derives or installs a
+// selector. Assistant/done/error cannot be observed without a completed
+// chat, so they are always reported unobserved here; chat still requires
+// a reviewed map.
+export async function observeAuthenticatedSession(page) {
+  const visibleCount = async (selector) => {
+    try { return await page.locator(selector).filter({ visible: true }).count() } catch { return 0 }
+  }
+  return {
+    composer: await visibleCount("textarea") > 0,
+    send: await visibleCount('button[type="submit"]') > 0,
+    newChat: await visibleCount('button:has-text("New Chat"), a:has-text("New Chat")') > 0,
+    picker: await visibleCount("select, button[aria-haspopup='menu'], button[aria-haspopup='listbox'], [role='combobox']") > 0,
+    assistant: false, done: false, error: false
+  }
+}
+export function describeSessionObservation(observed) {
+  const yesNo = (value) => value ? "yes" : "no"
+  return `Observed in the authenticated page: composer ${yesNo(observed.composer)}, send ${yesNo(observed.send)}, new chat ${yesNo(observed.newChat)}, model picker ${yesNo(observed.picker)}. Assistant, completion and error markers were not observed; they need a completed chat and a reviewed map.`
+}
 export async function assertReady(page, site, selectors) {
   assertNavigationAllowed(page)
   assertSite(page, site)

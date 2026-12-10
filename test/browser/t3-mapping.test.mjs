@@ -92,27 +92,47 @@ describe("t3-chat two-path auth stays setup-only while the map is missing", () =
       expect(calls).toBe(1)
     } finally { await runtime.dispose() }
   })
-  test("cookie-paste path: import refused while the map is missing, no browser opened", async () => {
+  test("cookie-paste path: valid paste opens the authenticated session, confirm reports the observation and never connects", async () => {
     const runtime = new BrowserRuntime("t3-chat")
-    let opened = 0
-    runtime.context = async () => { opened++; throw new Error("must not launch a browser while the map is missing") }
+    let opened = 0, closed = 0
+    const added = [], navigations = []
+    const counts = { textarea: 1, 'button[type="submit"]': 1, 'button:has-text("New Chat"), a:has-text("New Chat")': 1, "select, button[aria-haspopup='menu'], button[aria-haspopup='listbox'], [role='combobox']": 1 }
+    const page = {
+      url: () => "https://t3.chat/",
+      goto: async (url) => { navigations.push(url); return { status: () => 200 } },
+      locator: (selector) => ({ filter: () => ({ count: async () => counts[selector] ?? 0 }) })
+    }
+    runtime.context = async () => {
+      opened++
+      return { pages: () => [page], addCookies: async (rows) => { added.push(rows) }, close: async () => { closed++ }, once: () => {}, off: () => {} }
+    }
     try {
       const flow = await runtime.authorize("cookie-paste")
       expect(opened).toBe(0)
-      expect(flow.instructions).toContain("cookies cannot repair the missing map")
-      expect(flow.instructions).toContain("No website browser or Google is opened")
+      expect(flow.instructions).toContain("Cookie entry is step 1")
       const html = await (await fetch(flow.url)).text()
       expect(html).toContain("BROWSER_MAPPING_REQUIRED")
-      expect(html).toContain("Import is disabled because the chat map is missing")
-      // Even a well-formed own-site export is refused before parsing:
-      // the gate is the missing map, not the cookie content.
-      const form = new FormData()
-      form.set("cookies", JSON.stringify([{ name: "fixture", value: "fixture", domain: "t3.chat", path: "/", secure: true, httpOnly: false, sameSite: "Lax", session: false, expirationDate: 1893456000 }]))
-      const denied = await fetch(`${flow.url}/cookies`, { method: "POST", headers: { origin: new URL(flow.url).origin }, body: form })
-      expect(denied.status).toBe(409)
-      expect(await denied.text()).toContain("BROWSER_MAPPING_REQUIRED")
+      expect(html).toContain('<textarea id="site-cookies"')
+      expect(html).not.toContain("Import is disabled because the chat map is missing")
+      expect(html).not.toContain(' disabled></textarea>')
+      const send = (cookies) => fetch(`${flow.url}/cookies`, { method: "POST", headers: { origin: new URL(flow.url).origin }, body: new URLSearchParams({ cookies }) })
+      expect((await send("invalid-json")).status).toBe(409)
+      expect(opened).toBe(0)
+      const value = JSON.stringify([{ name: "fixture", value: "fixture", domain: "t3.chat", path: "/", secure: true, httpOnly: false, sameSite: "Lax", session: false, expirationDate: 1893456000 }])
+      expect((await send(value)).status).toBe(200)
+      expect(opened).toBe(1)
+      expect(added).toHaveLength(1)
+      expect(navigations).toEqual(["https://t3.chat/"])
+      const observed = await fetch(flow.url, { method: "POST", headers: { origin: new URL(flow.url).origin } })
+      expect(observed.status).toBe(409)
+      const text = await observed.text()
+      expect(text).toContain("BROWSER_MAPPING_REQUIRED")
+      expect(text).toContain("Observed in the authenticated page: composer yes, send yes, new chat yes, model picker yes")
+      expect(text).toContain("No chat was sent")
+      expect(runtime.catalogues.size).toBe(0)
       await runtime.dispose()
       await expect(flow.callback()).rejects.toThrow("BROWSER_SIGN_IN_CANCELLED")
+      expect(closed).toBe(1)
     } finally { await runtime.dispose() }
   })
 })

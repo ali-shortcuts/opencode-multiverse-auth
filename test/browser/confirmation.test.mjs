@@ -181,6 +181,50 @@ test("manual Google helper explains user-only sign-in and never accepts a cookie
   } finally { helper.cancel() }
 })
 
+test("cookie-first entry for a missing map accepts the paste, then reports the observation without connecting", async () => {
+  const helper = await confirmationPage({ label: "AskAI.free", mappingRequired: true, pasteCookies: true, cookieFirst: true,
+    importCookies: async () => {}, validate: async () => ({ observed: { composer: true, send: true, newChat: false, picker: false, assistant: false, done: false, error: false } }) })
+  const origin = new URL(helper.url).origin
+  try {
+    const html = await (await fetch(helper.url)).text()
+    expect(html).toContain('<textarea id="site-cookies"')
+    expect(html).not.toContain(' disabled></textarea>')
+    expect(html).toContain("Cookie entry is step 1")
+    expect(html).not.toContain("Import is disabled because the chat map is missing")
+    // Confirm before import is refused without running validation.
+    const early = await fetch(helper.url, { method: "POST", headers: { origin } })
+    expect(early.status).toBe(409)
+    expect(await early.text()).toContain("Import your site cookies first")
+    const imported = await fetch(`${helper.url}/cookies`, { method: "POST", headers: { origin }, body: new URLSearchParams({ cookies: "fixture-paste" }) })
+    expect(imported.status).toBe(200)
+    const observed = await fetch(helper.url, { method: "POST", headers: { origin } })
+    expect(observed.status).toBe(409)
+    const text = await observed.text()
+    expect(text).toContain("BROWSER_MAPPING_REQUIRED")
+    expect(text).toContain("Observed in the authenticated page: composer yes, send yes, new chat no, model picker no")
+    expect(text).toContain("need a completed chat")
+    expect(text).toContain("No chat was sent")
+    // The helper is still pending: no connection was finished.
+    let settled = false
+    helper.completion.then(() => { settled = true }, () => { settled = true })
+    await new Promise((resolve) => setTimeout(resolve, 25))
+    expect(settled).toBe(false)
+  } finally { helper.cancel() }
+})
+
+test("cookie-first confirmation never finishes as a connection, even if validation returns a count", async () => {
+  const helper = await confirmationPage({ label: "AskAI.free", mappingRequired: true, pasteCookies: true, cookieFirst: true,
+    importCookies: async () => {}, validate: async () => 3 })
+  const origin = new URL(helper.url).origin
+  try {
+    expect((await fetch(`${helper.url}/cookies`, { method: "POST", headers: { origin }, body: new URLSearchParams({ cookies: "fixture-paste" }) })).status).toBe(200)
+    const response = await fetch(helper.url, { method: "POST", headers: { origin } })
+    expect(response.status).toBe(409)
+    expect(await response.text()).toContain("BROWSER_MAPPING_REQUIRED")
+    await expect(Promise.race([helper.completion.then(() => "settled", () => "settled"), new Promise((resolve) => setTimeout(() => resolve("pending"), 25))])).resolves.toBe("pending")
+  } finally { helper.cancel() }
+})
+
 test("cookie paste is an empty same-origin field, accepts only one bounded value and never reflects secrets", async () => {
   const values = []
   const helper = await confirmationPage({ label: "Fixture site", pasteCookies: true, importCookies: async (text) => values.push(text), validate: async () => {} })
