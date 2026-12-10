@@ -31,6 +31,7 @@ Run links below use `https://github.com/ali-shortcuts/opencode-multiverse-auth/a
 | [48366464268](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48366464268) | 148526647787 | Independent Duck Mistral PING diagnostic cancelled at six minutes without a final report. **Dispatch unknown. Never resend.** |
 | [48368854688](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48368854688) | 148535179573 | Duck preparation only: checked Mistral Small 4 confirmed, zero sends, generation inactive, four completed same-origin fetches all 200. |
 | [48370063669](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48370063669) | 148539554055 | Same zero-dispatch preparation passed after shared model-selection confirmation changes. This does not establish completion or retrospectively determine an earlier dispatch. |
+| [48462454104](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48462454104) | 148865963401 | **Independent Gemma alternate-enabled-UI-model ORCHID scenario:** ten enabled options, tested UI identity different from initial selection, exact replies twice, same tab/ID, two conservative dispatch attempts and completed cache without a third. No uncertainty or automatic retry. No Google/cookie/installed-host test; full liveChatVerified remains false. |
 
 ## Research safeguards
 
@@ -42,4 +43,4 @@ Focused diagnostics persist atomic phase checkpoints, mark possible dispatch bef
 
 ## What still needs real evidence
 
-Completed response and exact follow-up for the five incomplete maps and G4F; additional Gemma model/authentication/host paths; real selectable session models and account gates; installed Magpie/OpenCode acceptance. Host fixtures, a public model label or a successful cookie parse cannot substitute for these checks.
+Completed response and exact follow-up for the five incomplete maps and G4F; Gemma authentication/host paths beyond the recorded alternate-enabled-UI-model guest check; real selectable session models and account gates; installed Magpie/OpenCode acceptance. Host fixtures, a public model label or a successful cookie parse cannot substitute for these checks.

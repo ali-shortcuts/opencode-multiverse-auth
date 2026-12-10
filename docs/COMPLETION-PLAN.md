@@ -23,11 +23,14 @@ These checks describe implemented mechanisms, not successful operation on every 
 
 ## Phase 2 — complete the seven website drivers
 
+**Owner-directed execution priority:** Gemma, Duck.ai, AskAI, T3 Chat, G4F, Infinall, Arena. The S-identifiers below remain stable for cross-references; they are not execution priority. Start with the existing Gemma production map/regressions, not a selector rewrite.
+
 Work only with reviewed visible UI. For each site: obtain an accessible allowed session, inspect the final-answer/completion/error DOM, add focused intercepted fixtures, implement the minimum verified driver, then run the acceptance matrix in Phase 3. Do not promote speculative selectors to defaults.
 
 ### S1 — Duck.ai
 
 - [x] Observe six enabled menu choices and preservation of the checked model without sending.
+- [x] Promote only the reviewed Duck.ai controls and complete radio picker to partial production defaults; share these with the no-dispatch inspector. Leave assistant/done/error absent and connection fail-closed.
 - [ ] Review final-assistant, busy/terminal and error selectors from an actual accessible session.
 - [ ] Complete and fixture-test the custom model picker and full chat map.
 - [ ] Verify one complete runtime reply and exact same-tab follow-up under a separately authorized, non-replayed scenario.
@@ -47,6 +50,7 @@ Work only with reviewed visible UI. For each site: obtain an accessible allowed 
 ### S3 — AskAI
 
 - [x] Observe the public form, later chat controls and trial/email offers.
+- [x] Retain only the three observed AskAI controls as partial defaults; keep final-answer/lifecycle/model selectors absent and trial/login untouched.
 - [ ] Establish a permitted usable chat session; do not activate a trial or create an account automatically.
 - [ ] Review editable composer, model picker, New Chat, final answer, completion and error controls.
 - [ ] Add the verified map, fixtures and all applicable Phase 3 evidence.
@@ -64,8 +68,9 @@ Work only with reviewed visible UI. For each site: obtain an accessible allowed 
 ### S5 — Gemma
 
 - [x] Review default final-answer/reasoning separation and the custom model picker.
+- [x] Add a production-selector Chromium regression with ten enabled fixture models, delayed Send, reasoning exclusion, two same-tab turns and exact cache with no third Send. This is synthetic, not another live acceptance result.
 - [x] Observe two exact guest runtime replies in the same tab/conversation, two sends and a cached repeat without a third send (`48361249310`).
-- [ ] Verify a second actually enabled model in a separate authorized scenario.
+- [x] Verify an alternate actually enabled UI model in a separate authorized guest scenario: run 48462454104 / job 148865963401, exact ORCHID twice, same tab/ID, two attempts and cache without a third. This does not independently verify backend identities.
 - [ ] Verify Google where offered and own-site cookie import independently.
 - [ ] Complete installed-host acceptance and remaining Phase 3 gates.
 
@@ -165,3 +170,13 @@ The plan/documentation follow-up passed typecheck/build, 413 unit tests (39 file
 Current environment can edit/test/package the implementation and use GitHub CI. Direct outbound access is restricted to the configured code/package hosts; there is no account-authorized graphical website session, installed Magpie session or authenticated Claude Code session here. An isolated installed Claude Code offline health check is now available and passed, as recorded in H4a; it cannot perform the blocked live gates. Existing CI public-review jobs provide narrow research only, not a substitute for account access. Repeating them without a new hypothesis does not complete a missing map.
 
 Continue automatically through safe local changes and regression/delivery gates. Stop a blocked live gate, preserve its exact reason and proceed to other independent tasks. Do not ask the owner to repeat previous downloads, diagnostics or reports. A new authorized graphical session/client environment (and the identity of the separately named DeepSeek harness) is a prerequisite, not a debugging task to silently mark complete. If no independent task remains, report partial completion rather than manufacturing evidence or an empty implementation commit.
+
+## Owner-plan implementation checkpoint
+
+The executable local portions of the owner-supplied plan are implemented: Gemma production-map regression; Duck.ai partial reviewed controls/picker; AskAI partial controls; and tests that partial maps are never counted as complete. T3/Infinall/Arena stay without guessed defaults; G4F stays unchanged pending normal access and obstruction resolution. No generic runtime or browser UI bypass was added.
+
+An independent Gemma second-enabled-model guest review is available with an explicit CI push opt-in, graphical browser and a new non-sensitive ORCHID scenario. It refuses reruns (`GITHUB_RUN_ATTEMPT` must be 1), uses only an alternate actually enabled UI choice, checkpoints possible dispatch before clicking, stops on failure/challenge, never falls back, follows up only on a confirmed exact reply, and reads completed cache without a third attempt. It is not a replay of OK/READY/DONE/PING or an authenticated-host test. Its live result must be recorded separately; implementing or fixture-testing the runner does not check the live gate.
+
+Local validation: 436 unit tests / 43 files / 2142 assertions and 94 intercepted Chromium tests pass. The full seven-site closure box remains unchecked.
+
+Independent live execution result: run **48462454104**, job **148865963401** passed the narrow alternate-enabled-UI-model guest gate: ten options, different initial/tested UI identities, two exact replies, same tab/ID and cache with two total attempts. No uncertainty/fallback/retry. Google/cookie/host gates and the other six site blockers remain open; liveChatVerified remains false. The live runner must not be rerun to repeat this completed scenario.

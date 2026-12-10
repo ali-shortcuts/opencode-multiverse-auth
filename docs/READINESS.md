@@ -2,7 +2,7 @@
 
 Date: 2026-12-09. **This is an experimental build, not a completed seven-site integration.** Browser launch, a model menu, synthetic tests and green CI do not establish a completed live conversation.
 
-**Latest local validation:** 430 unit tests and 89 Chromium synthetic tests pass after helper recovery and pending-browser-close cancellation. These do not change the live website evidence below.
+**Latest local validation:** 436 unit tests and 94 Chromium synthetic tests pass after partial control maps and production-Gemma regression coverage. These do not change the live website evidence below.
 
 Execution order, remaining TODOs and completion criteria are tracked in [COMPLETION-PLAN.md](COMPLETION-PLAN.md). That checklist does not promote unverified website or host paths to ready.
 
@@ -14,7 +14,7 @@ Execution order, remaining TODOs and completion criteria are tracked in [COMPLET
 | G4F | Live native-select catalogue, most recently 118 UI identities; source-reviewed default map. | An iframe/overlay intercepted controls despite their visibility. Stopped before dispatch, without removing the overlay or forcing clicks. Completed response and continuation remain unverified. |
 | AskAI | One form attempt reached chat controls including `#messageInput`, `#newChatButton` and `#sendButton`. | Trial/email sign-in offers appeared; no trial activated or login automated. Usable composer, final reply, session models and continuation remain unverified. |
 | T3 Chat | An earlier CI browser received HTTP 429. | Not retried or bypassed; no verified chat mapping behind access. |
-| Gemma | **Two runtime guest turns completed with exact DONE replies, the same tab/ID, exactly two dispatches, and cached repeat without a third dispatch.** Ten non-Upgrade UI choices. Reviewed default map excludes reasoning from final answers. | Only one guest model tested. Google login, imported cookies, a second model and installed-Magpie acceptance remain unverified. |
+| Gemma | **Recorded DONE guest flow plus an independent alternate-enabled-model ORCHID flow:** both completed two exact runtime replies in the same tab/ID and cache without a third Send. The new run discovered ten enabled UI choices and selected one different from the initial choice. Production final-answer map unchanged. | Google login, imported cookies and installed-Magpie/OpenCode acceptance remain unverified. UI identities do not independently establish backend model identity or entitlement. |
 | Infinall | Email field and Continue with email on the live sign-in UI. | Google was not observed there. No account created or credentials entered; authenticated chat/model mapping remains unavailable. |
 | Arena | Public composer and Send message observed. One Send attempt opened a Google/email sign-in dialog. | No login or completed reply; models behind authentication, response extraction and continuation remain unverified. |
 
@@ -22,7 +22,7 @@ UI model labels are not independent proof of underlying model identity, entitlem
 
 ## Default maps and full-acceptance boundary
 
-Exactly two default maps exist: G4F and Gemma. Five remain incomplete. All seven offline `liveChatVerified` flags deliberately remain false: that flag represents full site acceptance, not the narrower verified Gemma guest flow.
+Two complete-shaped default maps exist: G4F and Gemma. Duck.ai now has a partial control/radio-picker map without assistant; AskAI has only its three observed controls. T3, Infinall and Arena still have no selector defaults. Five chat maps therefore remain incomplete. All seven offline `liveChatVerified` flags deliberately remain false: that flag represents full site acceptance, not the narrower verified Gemma guest flow.
 
 A site is not fully accepted until its real assistant/completion mapping, a complete runtime response, same-conversation follow-up and installed-host flow are verified. Google, cookie import and additional model selections require separate real evidence. Guest access alone cannot establish those paths.
 
@@ -104,3 +104,19 @@ Validation: **426 unit tests / 42 files / 2068 assertions**, typecheck/build and
 Not-ready/mapping/cookie-import responses now preserve safe same-helper Back and Cancel controls instead of leaving a plain-text dead end. Returning uses a GET and does not repeat validation or create a profile. Closing the isolated browser during pending browser/cookie setup now cancels its helper and releases the pending slot after normal cleanup; the listener is removed on settlement. No replacement browser is opened automatically and the helper/personal browser is not closed.
 
 Four focused new regressions failed before these fixes. Final local validation: **430 unit tests / 42 files / 2098 assertions**, typecheck/build, **89 intercepted Chromium tests**, production dependency audit with zero known vulnerabilities. The two new Chromium fixtures verify actual recovery navigation and real context-close cancellation while leaving the helper browser open. This is local lifecycle/UI evidence, not completion of a missing website map, Google login or live chat acceptance.
+
+## Owner-plan mapping checkpoint
+
+Execution priority is now Gemma, Duck.ai, AskAI, T3, G4F, Infinall, Arena. Gemma defaults were not rewritten: a real Chromium fixture now uses those exact defaults (no selector overrides) to test ten enabled choices, delayed Send, reasoning/final separation, synthetic alternate model selection, same-tab two-turn history and cache without a third Send. This is not live second-model evidence.
+
+Duck.ai partial production defaults now retain only its observed composer/Ask/New Chat/Stop and complete radio picker. The zero-dispatch inspector uses that same frozen map. Assistant/done/error are deliberately absent. AskAI defaults retain only #messageInput, #newChatButton and #sendButton, not a guessed answer/lifecycle/picker. Runtime discovery/connection/chat still reject both partial maps. Policy tests identify incompleteness with requireChatMapping rather than testing whether the selector object is empty.
+
+The owner additionally supplied unlinked probe summaries reporting two T3 textareas, G4F backend/challenge failures, Infinall CloudFront 403, Arena Cloudflare 403 and Gemma JavaScript/account-list/FedCM warnings. These are owner-reported triage, not independently reproduced runs or established causes. No API endpoint was probed to reproduce them, and no challenge/quota/login/trial bypass was added. Earlier recorded access observations remain historical and are not erased.
+
+A separately opted-in independent Gemma alternate-enabled-model runner is implemented and fixture-tested. It persists conservative dispatch checkpoints, stops after an uncertain/failing turn, refuses CI reruns and never changes liveChatVerified. The completed live result is recorded below. Google/cookie and installed-host gates remain separate and incomplete.
+
+## Independent alternate-enabled-model Gemma live result
+
+Push run **48462454104**, job **148865963401**, commit `4ff0d2b`: the separately opted-in graphical CI browser completed the new ORCHID scenario on an enabled UI choice different from the initial choice. Ten enabled options were discovered. Both runtime turns completed with exact expected replies, the same tab and conversation ID; a repeat of the completed second request returned cache with **two total conservative dispatch attempts**, not a third. Final `turnUncertain` was false, `automaticRetry` false and `secondModelGuestFlowPassed` true. The original OK/READY/DONE and uncertain Duck PING scenarios were not replayed.
+
+UI identities were `ui-8d86759b2ede4bbb5290d80e0f7c3b9a` initially and `ui-c15a2612e3d8a6653ffb82db5e23a06d` for the tested alternate; these are local hashes of website UI options, not provider/backend IDs. No Google login, imported cookie or installed-host flow was exercised. **All liveChatVerified flags remain false.** This closes the narrow alternate-enabled-UI-model guest gate only, not full site or seven-site acceptance. See PUBLIC-UI-REVIEW for the linked record.

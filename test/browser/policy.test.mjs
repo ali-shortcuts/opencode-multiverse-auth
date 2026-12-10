@@ -35,7 +35,7 @@ describe("closed browser-only policy", () => {
     expect(() => selectorMap(siteById("duckai"), { modelIdAttribute: "onclick" })).toThrow()
     expect(() => requireChatMapping({ composer: "textarea" })).toThrow("BROWSER_MAPPING_REQUIRED")
   })
-  for (const site of SITES.filter((site) => !Object.keys(site.selectors).length)) {
+  for (const site of SITES.filter((site) => { try { requireChatMapping(site.selectors); return false } catch { return true } })) {
     for (const mode of ["browser", "cookies"]) {
       test(`${site.id} ${mode}: opens setup without falsely connecting an unmapped site`, async () => {
         const runtime = new BrowserRuntime(site.id)
@@ -136,7 +136,9 @@ test("every website exposes exactly two browser methods without promising unavai
       if (site.id === "duckai") expect(plugin.auth.methods[0].label).toContain("Guest (no registration)")
       else expect(plugin.auth.methods[0].label).toContain("isolated browser")
       expect(plugin.auth.methods[0].label).not.toContain("Google")
-      expect(plugin.auth.methods[0].label.includes("chat map missing")).toBe(!Object.keys(site.selectors).length)
+      let missing = false
+      try { requireChatMapping(site.selectors) } catch { missing = true }
+      expect(plugin.auth.methods[0].label.includes("chat map missing")).toBe(missing)
       expect(plugin.auth.methods[0].label).not.toContain("Continue with Google")
     } finally { await plugin.dispose() }
   }

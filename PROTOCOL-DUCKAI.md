@@ -11,7 +11,7 @@ The v5 HTTP/protocol adapter has been removed. No direct endpoint, key, cookie-p
 
 ## Implementation boundaries
 
-The shared read-only `discoverUIModels` helper can inspect the reviewed picker independently of a complete chat map. It does **not** relax full connection confirmation or `discoverModels`, which still require a reviewed assistant/completion map. The Duck.ai controls in `scripts/review-duckai-ui.mjs` are research-only, not an invented full production mapping.
+The shared read-only `discoverUIModels` helper can inspect the reviewed picker independently of a complete chat map. It does **not** relax full connection confirmation or `discoverModels`, which still require a reviewed assistant/completion map. The reviewed controls and radio picker are now partial production defaults, shared by `scripts/review-duckai-ui.mjs`. There is still no production assistant/done/error selector: this is not a complete executable chat map.
 
 Custom radio selection now dismisses an already checked model without reactivating it. On continuation, `preserveCurrent` refuses a changed or unprovable selection rather than silently switching the website model. Tests cover two turns in the same synthetic tab, sending only the new turn, zero model clicks, and rejection of external model drift before another dispatch.
 

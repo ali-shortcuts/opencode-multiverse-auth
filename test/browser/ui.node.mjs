@@ -1757,3 +1757,172 @@ test("closing the actual pending website context settles authorization and leave
     assert.equal(opened, 1) // closure must never open a replacement browser
   } finally { clearTimeout(timer); await runtime.dispose(); await helperContext.close(); await context.close() }
 })
+
+// Site-shaped, sanitized intercepted fixtures. Never evidence of live access.
+async function gemmaProductionFixture({ markerReplies = false } = {}) {
+  const target = siteById("gemma")
+  const context = await browser.newContext()
+  const submissions = []
+  await context.exposeBinding("recordGemmaTurn", (_source, entry) => submissions.push(entry))
+  const options = Array.from({ length: 10 }, (_, index) => `<button role="menuitem">Fixture model ${index + 1}</button>`).join("")
+  await context.route("**/*", (route) => route.request().url() === target.url ? route.fulfill({ contentType: "text/html", body: `<!doctype html>
+    <button aria-label="Start a new chat from the sidebar">New Chat</button><textarea></textarea>
+    <button aria-label="Send message" disabled>Send</button><button aria-label="Stop generating" hidden>Stop</button>
+    <button aria-haspopup="menu" aria-expanded="false">Fixture model 1</button><section id="choices" hidden>${options}
+      <button role="menuitem">Upgrade premium</button><button role="menuitem" aria-disabled="true">Unavailable</button></section><main></main>
+    <script>
+      const input=document.querySelector('textarea'), send=document.querySelector('[aria-label="Send message"]');
+      const stop=document.querySelector('[aria-label="Stop generating"]'), trigger=document.querySelector('[aria-haspopup="menu"]'), menu=document.getElementById('choices');
+      const dismiss=()=>{menu.hidden=true;trigger.setAttribute('aria-expanded','false')};
+      trigger.onclick=()=>{menu.hidden=!menu.hidden;trigger.setAttribute('aria-expanded',String(!menu.hidden))};
+      document.addEventListener('keydown',e=>{if(e.key==='Escape') dismiss()});
+      menu.querySelectorAll('button').forEach(option=>option.onclick=()=>{trigger.textContent=option.textContent;dismiss()});
+      input.oninput=()=>{send.disabled=true;setTimeout(()=>send.disabled=!input.value.trim(),150)};
+      document.querySelector('[aria-label="Start a new chat from the sidebar"]').onclick=()=>{document.querySelector('main').replaceChildren();input.value='';send.disabled=true};
+      send.onclick=()=>{
+        const finals=document.querySelectorAll('.chat-markdown.bg-transparent.text-foreground');
+        const answer=${markerReplies}?'ORCHID':finals.length===0?'Fixture answer 1':finals.length===1&&finals[0].textContent==='Fixture answer 1'?'Fixture answer 2':'Invalid fixture history';
+        window.recordGemmaTurn({prompt:input.value,model:trigger.textContent});stop.hidden=false;
+        const reasoning=document.createElement('div');reasoning.className='chat-markdown reasoning';reasoning.textContent='Reasoning must not be returned';document.querySelector('main').append(reasoning);
+        const final=document.createElement('div');final.className='chat-markdown bg-transparent text-foreground';final.textContent='Partial';document.querySelector('main').append(final);
+        setTimeout(()=>{final.textContent=answer;stop.hidden=true},350);
+      };
+    </script>` }) : route.abort())
+  const page = await context.newPage()
+  await page.goto(target.url)
+  return { context, page, submissions }
+}
+
+test("Gemma production map keeps ten enabled choices, delayed Send, final-only two turns and no third dispatch", async () => {
+  const { context, page, submissions } = await gemmaProductionFixture()
+  const runtime = new BrowserRuntime("gemma", { timeoutMs: 4000 }) // no selector overrides
+  runtime.context = async () => context
+  const profile = newProfileId()
+  try {
+    const map = siteById("gemma").selectors
+    assert.equal(await page.locator(map.send).isEnabled(), false)
+    const models = [...(await runtime.models(profile)).values()]
+    assert.equal(models.length, 10)
+    assert.ok(models.every(({ name }) => !/Upgrade|Unavailable/.test(name)))
+    assert.equal(submissions.length, 0)
+    const messages = [{ role: "user", content: "Gemma fixture first question" }]
+    const first = await runtime.chatTurn(profile, { model: models[1].id, messages }, undefined, { key: "gemma-production-fixture" })
+    assert.equal(first.text, "Fixture answer 1")
+    const entry = runtime.pool(profile).entries.get(first.conversationId)
+    assert.equal(await entry.page.locator(".chat-markdown").count(), 2)
+    assert.equal(await entry.page.locator(map.assistant).count(), 1)
+    messages.push({ role: "assistant", content: first.text }, { role: "user", content: "Gemma fixture follow-up" })
+    const request = { model: models[1].id, messages, conversation_id: first.conversationId }
+    const next = await runtime.chatTurn(profile, request)
+    assert.equal(next.text, "Fixture answer 2")
+    assert.equal(next.conversationId, first.conversationId)
+    assert.equal(runtime.pool(profile).entries.get(next.conversationId).page, entry.page)
+    const cached = await runtime.chatTurn(profile, request)
+    assert.equal(cached.cached, true)
+    assert.equal(cached.text, next.text)
+    assert.equal(submissions.length, 2)
+    assert.deepEqual(submissions.map(({ model }) => model), ["Fixture model 2", "Fixture model 2"])
+    assert.ok(!submissions[1].prompt.includes("Gemma fixture first question"))
+    assert.ok(!next.text.includes("Reasoning"))
+    assert.equal(context.pages().length, 2)
+    const { assertAnswerHistory } = await import("../../src/browser/ui.mjs")
+    await assertAnswerHistory(entry.page, map, entry.answerHashes)
+    await assert.rejects(assertAnswerHistory(entry.page, { ...map, assistant: ".chat-markdown" }, entry.answerHashes), /BROWSER_CONVERSATION_CONFLICT/)
+    assert.equal(submissions.length, 2)
+  } finally { await runtime.dispose(); await context.close() }
+})
+
+test("Duck.ai partial production map reads enabled checked models but still blocks connection and chat", async () => {
+  const { context, page, submissions } = await fixture()
+  const runtime = new BrowserRuntime("duckai")
+  runtime.context = async () => context
+  try {
+    await page.locator("body").evaluate((body) => {
+      body.innerHTML = `<textarea name="user-prompt"></textarea><textarea name="user-prompt" hidden></textarea>
+        <button type="submit" aria-label="Ask" disabled>Ask</button><button>New Chat</button>
+        <button aria-label="Stop generating" hidden disabled>Stop</button><button data-testid="model-picker-button">Models</button>
+        <section id="partial-choices" hidden><button role="menuitemradio" data-testid="a" aria-checked="true">Fixture A</button>
+        <button role="menuitemradio" data-testid="b" aria-checked="false">Fixture B</button>
+        <button role="menuitemradio" data-testid="locked" aria-disabled="true">Locked</button>
+        <button role="menuitemradio" data-testid="hidden" hidden>Hidden</button></section>`
+      window.choiceClicks=0
+      document.querySelector('[data-testid="model-picker-button"]').onclick=()=>document.getElementById('partial-choices').hidden=false
+      document.addEventListener('keydown',e=>{if(e.key==='Escape') document.getElementById('partial-choices').hidden=true})
+      document.querySelectorAll('[role="menuitemradio"]').forEach(option=>option.onclick=()=>window.choiceClicks++)
+    })
+    const map = siteById("duckai").selectors
+    const first = await discoverUIModels(page, site, map)
+    const repeated = await discoverUIModels(page, site, map)
+    assert.deepEqual([...first], [...repeated])
+    assert.equal(first.size, 2)
+    await selectModel(page, map, [...first.values()][0], { preserveCurrent: true })
+    assert.equal(await page.evaluate(() => window.choiceClicks), 0)
+    const profile = newProfileId()
+    await assert.rejects(runtime.models(profile), /BROWSER_MAPPING_REQUIRED/)
+    await assert.rejects(runtime.chatTurn(profile, { model: [...first.keys()][0], messages: [{ role: "user", content: "must not send" }] }), /BROWSER_MAPPING_REQUIRED/)
+    assert.equal(submissions.length, 0)
+    assert.equal(context.pages().length, 1)
+  } finally { await runtime.dispose(); await context.close() }
+})
+
+test("AskAI partial production controls do not bypass trial, noneditable composer or absent lifecycle", async () => {
+  const target = siteById("askai"), context = await browser.newContext()
+  const runtime = new BrowserRuntime("askai")
+  runtime.context = async () => context
+  try {
+    await context.route("**/*", (route) => route.request().url() === target.url ? route.fulfill({ contentType: "text/html", body: `<!doctype html>
+      <div id="messageInput" contenteditable="false"></div><button id="newChatButton">New Chat</button><button id="sendButton">Send</button>
+      <button id="trial">Start free trial</button><button>Login</button><script>window.actions=0;document.querySelectorAll('button').forEach(button=>button.onclick=()=>window.actions++)</script>` }) : route.abort())
+    const page = await context.newPage()
+    await page.goto(target.url)
+    assert.equal(await page.locator(target.selectors.composer).evaluate((input) => input.isContentEditable), false)
+    const profile = newProfileId()
+    await assert.rejects(runtime.models(profile), /BROWSER_MAPPING_REQUIRED/)
+    await assert.rejects(runtime.chatTurn(profile, { model: "current", messages: [{ role: "user", content: "must not send" }] }), /BROWSER_MAPPING_REQUIRED/)
+    await page.locator("#messageInput").evaluate((input) => input.setAttribute("contenteditable", "true"))
+    await assert.rejects(runtime.models(profile), /BROWSER_MAPPING_REQUIRED/)
+    assert.equal(await page.evaluate(() => window.actions), 0)
+    assert.equal(context.pages().length, 1)
+  } finally { await runtime.dispose(); await context.close() }
+})
+
+
+test("independent Gemma second-model review uses enabled alternate selection, exact context and two attempts only", async () => {
+  const { runGemmaSecondModel } = await import("../../scripts/review-gemma-second-model.mjs")
+  const { context, submissions } = await gemmaProductionFixture({ markerReplies: true })
+  const report = { liveChatVerified: false, dispatchAttempts: 0, turnUncertain: false }
+  const checkpoints = []
+  try {
+    await runGemmaSecondModel(context, report, (value) => checkpoints.push({ ...value }))
+    assert.equal(report.enabledUiModelCount, 10)
+    assert.equal(report.differentFromInitialSelection, true)
+    assert.notEqual(report.initialUiModelId, report.secondUiModelId)
+    assert.equal(report.firstExactExpected, true)
+    assert.equal(report.followUpExactExpected, true)
+    assert.equal(report.sameConversationId, true)
+    assert.equal(report.sameTab, true)
+    assert.equal(report.cachedWithoutThirdAttempt, true)
+    assert.equal(report.secondModelGuestFlowPassed, true)
+    assert.equal(report.liveChatVerified, false)
+    assert.equal(report.dispatchAttempts, 2)
+    assert.equal(report.turnUncertain, false)
+    assert.equal(submissions.length, 2)
+    assert.deepEqual(submissions.map(({ model }) => model), ["Fixture model 2", "Fixture model 2"])
+    assert.ok(checkpoints.some((row) => row.dispatchAttempts === 1 && row.turnUncertain === true))
+    assert.ok(checkpoints.some((row) => row.dispatchAttempts === 2 && row.turnUncertain === true))
+  } finally { await context.close() }
+})
+
+test("Gemma second-model review stops at an access gate without model switching or dispatch", async () => {
+  const { runGemmaSecondModel } = await import("../../scripts/review-gemma-second-model.mjs")
+  const context = await browser.newContext()
+  const report = { liveChatVerified: false, dispatchAttempts: 0, turnUncertain: false }
+  try {
+    await context.route("**/*", (route) => route.request().url() === siteById("gemma").url ? route.fulfill({ status: 403, contentType: "text/html", body: "<h1>Security verification</h1>" }) : route.abort())
+    await assert.rejects(runGemmaSecondModel(context, report), /BROWSER_PUBLIC_ACCESS_STOP/)
+    assert.equal(report.dispatchAttempts, 0)
+    assert.equal(report.turnUncertain, false)
+    assert.equal(report.liveChatVerified, false)
+    assert.equal(context.pages().length, 1)
+  } finally { await context.close() }
+})

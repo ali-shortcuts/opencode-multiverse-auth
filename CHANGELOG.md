@@ -1,5 +1,8 @@
 # Unreleased — observed Gemma guest flow and browser stability
 
+- Implement owner-directed Gemma-first mapping work: preserve Gemma production defaults with exact-selector two-turn/reasoning/cache fixtures; retain only reviewed Duck.ai controls/radio picker and AskAI controls as partial defaults. Keep both incomplete/fail-closed and retain ten setup guards. Do not invent defaults for inaccessible T3/Infinall/Arena or bypass G4F obstruction.
+- Add a separately opted-in, first-attempt-only graphical Gemma alternate-enabled-model guest review with a new independent scenario, atomic pre-Send checkpoints, no fallback/retry and same-tab follow-up/completed cache checks. Fixture success is not live or authenticated-host acceptance.
+
 - Preserve same-helper Back/Cancel controls on not-ready, missing-map and cookie-import recovery responses without automatic validation retries or new profiles. Cancel a pending authorization when its isolated website browser closes; remove the listener when the flow settles and keep personal/helper browser contexts untouched. Missing live maps remain unchanged.
 
 - Reuse repeated same-method authorization calls in one runtime until the pending flow settles, avoiding duplicate fresh Chrome setups. Refuse method changes while pending and new authorization after disposal; release the slot after failure/cancellation/completion.
