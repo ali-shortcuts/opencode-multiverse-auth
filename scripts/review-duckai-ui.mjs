@@ -8,8 +8,10 @@ import { siteById, isSitePage } from "../src/browser/sites.mjs"
 import { discoverUIModels, selectModel, uniqueVisible, hasActiveGeneration } from "../src/browser/ui.mjs"
 import { publicControlMetadata } from "./review-public-ui.mjs"
 
-// Only controls already observed in clean public/guest reviews. No assistant
-// selector is invented to satisfy runtime readiness. This is NOT a chat map.
+// Only controls already observed in clean public/guest reviews. The
+// assistant selector in src/browser/sites.mjs comes from live DOM evidence
+// (owner DevTools, 2026-12-10); it is not invented here, and this script
+// does not verify it. This is NOT a chat map on its own.
 export const DUCKAI_UI = siteById("duckai").selectors
 
 // '[data-testid="user-message"]' IS a reviewed user-turn locator.
@@ -18,8 +20,9 @@ export const DUCKAI_UI = siteById("duckai").selectors
 // class Bv5Wo4yecFnVB1ycIq5L — a hashed class, never pinned). A count of 0
 // therefore proves an empty user history; a count > 0 is still a stop
 // (non-empty / busy), never a map. This locator identifies USER turns only;
-// it says nothing about the assistant turn, which remains unmapped
-// (see src/browser/sites.mjs: assistant/done/error are still absent).
+// it says nothing about the assistant turn. The assistant selector lives in
+// src/browser/sites.mjs (attribute-anchored, from owner DevTools evidence
+// 2026-12-10); done is intentionally absent and error is p[role="alert"].
 export const VERIFIED_USER_MESSAGE = '[data-testid="user-message"]'
 
 export async function inspectDuckAIUI(page) {

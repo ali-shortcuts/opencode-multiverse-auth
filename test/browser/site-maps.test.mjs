@@ -5,15 +5,15 @@ import { BrowserRuntime } from "../../src/browser/runtime.mjs"
 const duck = {
   composer: 'textarea[name="user-prompt"]', send: 'button[type="submit"][aria-label="Ask"]',
   newChat: 'button:has-text("New Chat")', busy: 'button[aria-label="Stop generating"]',
+  assistant: 'h3[data-response-heading="active"] ~ div div.space-y-4.whitespace-normal',
+  error: 'p[role="alert"]',
   modelTrigger: 'button[data-testid="model-picker-button"]', modelOptions: 'button[role="menuitemradio"]', modelIdAttribute: "data-testid"
 }
-test("Duck.ai exposes the reviewed controls/picker but no invented final-answer mapping", () => {
+test("Duck.ai exposes the reviewed controls/picker and the live assistant/error mapping", () => {
   const map = selectorMap(siteById("duckai"))
   expect(map).toEqual(duck)
-  expect(map.assistant).toBeUndefined()
   expect(map.done).toBeUndefined()
-  expect(map.error).toBeUndefined()
-  expect(() => requireChatMapping(map)).toThrow("BROWSER_MAPPING_REQUIRED: configure assistant;")
+  expect(() => requireChatMapping(map)).not.toThrow()
 })
 
 test("AskAI has no live map: stale IDs removed, requireChatMapping names every missing key", () => {
@@ -27,8 +27,8 @@ test("partial maps remain setup-only and are not counted as completed maps", () 
   const ready = SITES.filter((site) => {
     try { requireChatMapping(selectorMap(site)); return true } catch { return false }
   })
-  expect(ready.map(({ id }) => id)).toEqual(["g4f", "gemma"])
-  for (const id of ["duckai", "askai", "t3-chat", "infinall", "arena"]) {
+  expect(ready.map(({ id }) => id)).toEqual(["duckai", "g4f", "gemma"])
+  for (const id of ["askai", "t3-chat", "infinall", "arena"]) {
     const runtime = new BrowserRuntime(id)
     try { expect(() => requireChatMapping(runtime.selectors)).toThrow("BROWSER_MAPPING_REQUIRED") }
     finally { void runtime.dispose() }

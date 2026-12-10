@@ -167,25 +167,34 @@ test("gemma manual Google stays if-offered: Continue with Google lives in the Lo
   expect(manualGoogleStatus("g4f")).toBe("not-offered")
 })
 
-test("duckai cookie entry states the map gate in its instructions and refuses import before launch", async () => {
+test("duckai cookie entry accepts own-site JSON now that the live map is complete", async () => {
+  // Live assistant evidence 2026-12-10 (owner DevTools): requireChatMapping
+  // passes for Duck.ai, so the map gate no longer disables cookie entry.
+  // Validation is unchanged: site-only duck.ai JSON, one mutation only.
   await fixture(async (runtime, seen) => {
+    const added = []
+    const old = runtime.context
+    runtime.context = async (...args) => { const context = await old(...args); context.addCookies = async (rows) => { added.push(rows) }; return context }
     const flow = await runtime.authorize("cookie-paste")
-    expect(flow.instructions).toContain("Cookie entry only")
-    expect(flow.instructions).toContain("unavailable until a reviewed chat map is implemented")
-    expect(flow.instructions).toContain("cookies cannot repair the missing map")
+    const send = (cookies) => fetch(`${flow.url}/cookies`, { method: "POST", headers: { origin: new URL(flow.url).origin }, body: new URLSearchParams({ cookies }) })
     expect(seen.opened).toBe(0)
-    const html = await (await fetch(flow.url)).text()
-    expect(html).toContain("BROWSER_MAPPING_REQUIRED")
-    expect(html).toContain("Cookie entry and confirmation are disabled")
-    const response = await fetch(`${flow.url}/cookies`, { method: "POST", headers: { origin: new URL(flow.url).origin }, body: new URLSearchParams({ cookies: JSON.stringify([{ name: "session", value: "fixture", domain: "duck.ai" }]) }) })
-    expect(response.status).toBe(409)
-    expect(await response.text()).toContain("BROWSER_MAPPING_REQUIRED")
+    expect((await send("invalid-json")).status).toBe(409)
+    expect((await send(JSON.stringify([{ name: "session", value: "fixture", domain: "accounts.google.com" }]))).status).toBe(409)
     expect(seen.opened).toBe(0)
+    const value = JSON.stringify([{ name: "session", value: "fixture-only", domain: "duck.ai" }])
+    expect((await send(value)).status).toBe(200)
+    expect(seen.opened).toBe(1)
+    expect(added).toHaveLength(1)
+    expect(seen.navigations).toEqual(["https://duck.ai/"])
+    expect((await send(value)).status).toBe(409)
+    expect(added).toHaveLength(1)
+    expect(await (await fetch(flow.url)).text()).not.toContain("fixture-only")
     await cancel(runtime, flow)
+    expect(seen.closed).toBe(1)
   }, "duckai")
 })
 
-for (const id of ["duckai", "arena", "infinall"]) {
+for (const id of ["arena", "infinall"]) {
   test(`${id} cookie entry opens only an empty local field; missing maps block import before launch`, async () => {
     await fixture(async (runtime, seen) => {
       const flow = await runtime.authorize("cookie-paste")

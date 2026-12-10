@@ -53,8 +53,10 @@ export async function runLiveFlow(context, id, { preparationOnly = false } = {})
     const site = siteById(id)
     const page = await openPublic(context, site)
     if (id === "duckai") {
-      // No assistant selector has been verified. Observe structural evidence,
-      // never claim this direct DOM probe is a successful runtime integration.
+      // The assistant selector is mapped in src/browser/sites.mjs from live
+      // DOM evidence (owner DevTools, 2026-12-10). Observe structural
+      // evidence, never claim this direct DOM probe is a successful runtime
+      // integration.
       report.stage = "single-new-scenario"
       const baseline = await page.locator(CANDIDATES).evaluateAll(messageStructure, LIVE_FLOW_EXPECTED)
       if (baseline.some((row) => row.exactExpected) || await page.locator(VERIFIED_USER_MESSAGE).count() || await hasActiveGeneration(page, DUCKAI_UI.busy)) throw new Error("BROWSER_FLOW_NOT_EMPTY_IDLE")

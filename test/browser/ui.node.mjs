@@ -206,14 +206,15 @@ test("browser authorization completes only after explicit user confirmation", as
     assert.ok(!JSON.stringify(credential).includes("cookie"))
   } finally { await runtime.dispose(); await context.close() }
 })
-test("unmapped browser opens the site but cannot confirm credentials or submit a message", async () => {
-  const { context, page, submissions } = await fixture()
-  const runtime = new BrowserRuntime("duckai")
+test("unmapped browser (AskAI) opens the site but cannot confirm credentials or submit a message", async () => {
+  const target = siteById("askai")
+  const { context, page, submissions } = await fixture({}, target)
+  const runtime = new BrowserRuntime("askai")
   runtime.context = async () => context
   try {
     await page.goto("about:blank")
     const flow = await runtime.authorize()
-    assert.equal(page.url(), site.url)
+    assert.equal(page.url(), target.url)
     assert.equal(await page.locator("#prompt").count(), 1)
     const helperPage = await (await fetch(flow.url)).text()
     assert.ok(helperPage.includes("BROWSER_MAPPING_REQUIRED"))
@@ -1730,9 +1731,9 @@ test("repeated Connect opens one fixture setup and the real helper confirms gues
   } finally { await runtime.dispose(); await helperContext.close(); await context.close() }
 })
 
-test("unmapped helper visibly disables impossible confirmation and Cancel closes only its setup", async () => {
-  const { context, submissions } = await fixture()
-  const runtime = new BrowserRuntime("duckai")
+test("unmapped helper (AskAI) visibly disables impossible confirmation and Cancel closes only its setup", async () => {
+  const { context, submissions } = await fixture({}, siteById("askai"))
+  const runtime = new BrowserRuntime("askai")
   runtime.context = async () => context
   const helperContext = await browser.newContext()
   try {
@@ -1741,7 +1742,7 @@ test("unmapped helper visibly disables impossible confirmation and Cancel closes
     await helperContext.route("**/*", (route) => new URL(route.request().url()).origin === helperOrigin ? route.continue() : route.abort())
     const page = await helperContext.newPage()
     await page.goto(flow.url)
-    assert.equal(await page.getByRole("heading", { name: "Duck.ai: browser setup only", exact: true }).count(), 1)
+    assert.equal(await page.getByRole("heading", { name: "AskAI.free: browser setup only", exact: true }).count(), 1)
     assert.equal(await page.getByRole("button", { name: "Confirm session and discover models", exact: true }).isEnabled(), false)
     await page.getByRole("button", { name: "Cancel connection", exact: true }).click()
     await assert.rejects(flow.callback(), /BROWSER_SIGN_IN_CANCELLED/)
@@ -1879,7 +1880,7 @@ test("Gemma production map keeps ten enabled choices, delayed Send, final-only t
   } finally { await runtime.dispose(); await context.close() }
 })
 
-test("Duck.ai partial production map reads enabled checked models but still blocks connection and chat", async () => {
+test("Duck.ai complete production map reads enabled checked models and no longer blocks connection on the map gate", async () => {
   const { context, page, submissions } = await fixture()
   const runtime = new BrowserRuntime("duckai")
   runtime.context = async () => context
@@ -1905,9 +1906,17 @@ test("Duck.ai partial production map reads enabled checked models but still bloc
     await selectModel(page, map, [...first.values()][0], { preserveCurrent: true })
     assert.equal(await page.evaluate(() => window.choiceClicks), 0)
     const profile = newProfileId()
-    await assert.rejects(runtime.models(profile), /BROWSER_MAPPING_REQUIRED/)
-    await assert.rejects(runtime.chatTurn(profile, { model: [...first.keys()][0], messages: [{ role: "user", content: "must not send" }] }), /BROWSER_MAPPING_REQUIRED/)
+    // The live assistant map is complete, so the map gate no longer refuses
+    // model discovery. The fixture page cannot complete a turn (no assistant
+    // element, disabled Ask), so chat still fails closed without dispatch.
+    const models = await runtime.models(profile)
+    assert.equal(models.size, 2)
+    await assert.rejects(
+      runtime.chatTurn(profile, { model: [...first.keys()][0], messages: [{ role: "user", content: "must not send" }] }),
+      (error) => error instanceof Error && !/BROWSER_MAPPING_REQUIRED/.test(error.message)
+    )
     assert.equal(submissions.length, 0)
+    // chatTurn closes the fresh page it opened when the turn fails.
     assert.equal(context.pages().length, 1)
   } finally { await runtime.dispose(); await context.close() }
 })
@@ -2038,7 +2047,7 @@ test("attribute-identity picker without observable checked state refuses selecti
   } finally { await context.close() }
 })
 
-for (const id of ["duckai", "t3-chat"]) {
+for (const id of ["t3-chat"]) {
   test(`${id} screenshot cookie flow hides upload and refuses import without navigation or cookie mutation`, async () => {
     const context = await browser.newContext()
     const helperContext = await browser.newContext()
@@ -2219,7 +2228,7 @@ for (const [status, code] of [[403, "BROWSER_ACCESS_DENIED"], [429, "BROWSER_RAT
   })
 }
 
-test("Duck host cookie option shows an empty disabled field without launching website or Google on missing map", async () => {
+test("Duck host cookie option shows an empty enabled field without launching website or Google before import", async () => {
   const { defineBrowserProvider } = await import("../../src/browser/provider.mjs")
   const helperContext = await browser.newContext()
   const original = BrowserRuntime.prototype.context
@@ -2232,7 +2241,9 @@ test("Duck host cookie option shows an empty disabled field without launching we
     await page.goto(flow.url)
     assert.equal(await page.locator("textarea").count(), 1)
     assert.equal(await page.locator("textarea").inputValue(), "")
-    assert.equal(await page.locator("textarea").isDisabled(), true)
+    // The live chat map is complete, so the cookie field is now enabled for
+    // an explicit site-only paste. Nothing launches until a valid import.
+    assert.equal(await page.locator("textarea").isDisabled(), false)
     assert.equal(await page.locator('input[type="file"], input[type="password"]').count(), 0)
     assert.equal(launches, 0)
     const origin = new URL(flow.url).origin

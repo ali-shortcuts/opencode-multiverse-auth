@@ -3,22 +3,44 @@
 const definitions = [
   {
     id: "duckai", label: "Duck.ai", url: "https://duck.ai/", anonymous: true,
-    // Partial reviewed controls only. No final-assistant/lifecycle acceptance:
-    // requireChatMapping still refuses connection/chat until assistant is known.
-    // BLOCKED (see duck/DUCK-COMPLETION.md, items B1-B3): the following keys
-    // are ABSENT and must NOT be guessed from the model menu or from a
-    // generic DOM container. Supply them only from live DOM evidence of
-    // an ALREADY completed response, inspected on Windows:
-    //   assistant — final-answer elements only (B1)
-    //   done      — terminal marker INSIDE the new assistant element (B2),
-    //               or an explicit "no done marker observed" record
-    //   error     — reviewed visible site-error marker (B3), or an explicit
-    //               "no error marker observed" record
+    // Assistant selector from LIVE DOM evidence (owner DevTools, 2026-12-10,
+    // completed guest chat, one turn, model GPT-6 Luna; Elements find
+    // "Hello! What would you like to work on?", 1 of 1):
+    //   h3[data-response-heading="active"] ("Duck.ai said", visually hidden)
+    //   ~ div div.space-y-4.whitespace-normal > p (final-answer text)
+    //   then div[data-message-actions="true"] (action row), then
+    //   form[data-chat-footer="true"] (composer).
+    // The selector anchors on the stable per-turn heading attribute plus
+    // stable Tailwind utilities (space-y-4, whitespace-normal). NO
+    // build-hashed class is pinned anywhere: the observed classes
+    // (lowRs8AJr4CRGAgaWAlx, NqEKrz_7_m5WAEP0iQsi, IBx5GIRzX4uCP2RiGcHQ,
+    // Ev3dKFMTWJVQqppdyOo3, P_VbgfSc1lfUKVx4fL38, FiWIqx2iP14IVKqQ2gf8,
+    // oAlVHwqPROPOzHV0Ivi2, mdf7OSVQjJReJd0mRUCv, euqpt1GULXCjy40V7MUd,
+    // MQia3ACWPen6rnvdhnil) look build-hashed and may change on redeploy.
+    // The container (not the <p>) is the assistant element so a
+    // multi-paragraph answer renders as one element; selecting the <p>
+    // would trip BROWSER_AMBIGUOUS_RESPONSE. Residual risks: whether
+    // older turns keep data-response-heading="active" is UNVERIFIED
+    // (one turn only), so multi-turn counting is not proven; the
+    // collapsed lowRs8AJr4CRGAgaWAlx sibling and the collapsed
+    // MQia3ACWPen6rnvdhnil div are UNSEEN (contents unknown); the
+    // data-dark-theme wrapper div's class was cut off in the evidence
+    // (unknown). A markup change fails closed, never silently misreads.
+    // done stays undefined: no terminal marker was observed INSIDE the
+    // answer container, and sendChat only checks done as an answer
+    // descendant. div[data-message-actions="true"] and "Jump to latest
+    // response" are siblings/page-level corroborating markers, recorded
+    // here but not wired as done. Completion is Stop detach plus 300 ms
+    // text stability (the Gemma pattern). error is role-based:
+    // p[role="alert"] was seen in both stalled VM runs; its hashed class
+    // is NOT pinned, and no alert was present in the completed chat.
     // Guest-only for this integration: manualGoogleStatus("duckai") is
     // "not-offered". Never invent Google support for Duck.ai.
     selectors: {
       composer: 'textarea[name="user-prompt"]', send: 'button[type="submit"][aria-label="Ask"]',
       newChat: 'button:has-text("New Chat")', busy: 'button[aria-label="Stop generating"]',
+      assistant: 'h3[data-response-heading="active"] ~ div div.space-y-4.whitespace-normal',
+      error: 'p[role="alert"]',
       modelTrigger: 'button[data-testid="model-picker-button"]',
       modelOptions: 'button[role="menuitemradio"]', modelIdAttribute: "data-testid"
     }
