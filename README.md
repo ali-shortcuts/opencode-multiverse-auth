@@ -88,7 +88,9 @@ Since 6.0.1 an unmapped site no longer fails before browser launch: browser/gues
 
 ## Connect and use
 
-1. Select one of the seven providers. Choose **Connect browser** (Google where offered / guest where permitted) or **Import own site cookies → local browser**. Duck.ai's browser choice explicitly says Guest; no registration is forced.
+The local helper and isolated website browser are **two windows for one connection**, not a request to set up Chrome sync. Repeated Connect clicks reuse the same pending setup in one plugin instance. An unmapped site is labelled setup-only and its confirmation is disabled; signing in again cannot fix the missing map. See [why two windows appear](docs/SESSIONS.md#why-two-browser-windows-appear).
+
+1. Select one of the seven providers. Choose **Connect website** (isolated browser / guest where permitted) or **Import own site cookies → local browser**. Unmapped sites instead say **Open website setup (chat map missing)** and cannot complete connection. Duck.ai's browser choice explicitly says Guest; no registration is forced.
 2. Use the separate browser window opened by the plugin. If signing in, choose the website's Google button and complete it yourself; if supported, you can stay a guest. Finish consent dialogs yourself. Do not use email/password alternatives.
 3. For cookie mode only, choose your own selected-site JSON cookie export on the local helper page; never upload Google cookies, another person's session, or a multi-site browser export. Import is loopback-only, limited to 64 KiB/100 cookies, and writes only to the isolated browser. For either mode, open a text chat, then click **Confirm session and discover models**. Confirmation reads the picker; it does not send a chat or verify subscription/identity. A cookie file alone does not establish successful login.
 4. The model picker is populated by reading enabled options from that same account's browser UI. Reopen/refresh the host model list after connection. No model names or account entitlements are hardcoded. If a picker has not been mapped, only **Current website model (catalogue not mapped)** is returned, not a purported full list.

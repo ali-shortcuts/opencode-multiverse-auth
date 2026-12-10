@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto"
 import { BrowserRuntime, profileOf } from "./runtime.mjs"
-import { siteById } from "./sites.mjs"
+import { siteById, requireChatMapping } from "./sites.mjs"
 import { readBridgeBody } from "./request-body.mjs"
 import { optionsForSite } from "./config.mjs"
 import { conversationScope, CONVERSATION_HEADER, AGENT_HEADER, validConversationKey, digest } from "./conversations.mjs"
 
 const DUMMY_BASE = "https://multiverse-browser.invalid/v1"
 const CODES = new Set([
-  "BROWSER_RUNTIME_CLOSED", "BROWSER_PROFILE_UNAVAILABLE", "BROWSER_MAPPING_REQUIRED", "BROWSER_LAYOUT_CHANGED", "BROWSER_UI_TIMEOUT", "BROWSER_CONTROL_OBSTRUCTED", "BROWSER_LOGIN_REQUIRED", "BROWSER_TEXT_ONLY",
+  "BROWSER_RUNTIME_CLOSED", "BROWSER_SIGN_IN_IN_PROGRESS", "BROWSER_PROFILE_UNAVAILABLE", "BROWSER_MAPPING_REQUIRED", "BROWSER_LAYOUT_CHANGED", "BROWSER_UI_TIMEOUT", "BROWSER_CONTROL_OBSTRUCTED", "BROWSER_LOGIN_REQUIRED", "BROWSER_TEXT_ONLY",
   "BROWSER_SEND_DISABLED", "BROWSER_CHAT_NOT_EMPTY", "BROWSER_SITE_ERROR", "BROWSER_AMBIGUOUS_RESPONSE",
   "BROWSER_RESPONSE_TIMEOUT", "BROWSER_MODEL_UNAVAILABLE", "BROWSER_CATALOGUE_UNAVAILABLE",
   "BROWSER_CATALOGUE_AMBIGUOUS", "BROWSER_TRANSCRIPT_TOO_LARGE", "BROWSER_USER_TURN_REQUIRED",
@@ -44,6 +44,8 @@ export function defineBrowserProvider(siteId) {
   const site = siteById(siteId)
   return async function plugin(_input, options = {}) {
     const runtime = new BrowserRuntime(siteId, optionsForSite(siteId, options))
+    let mappingRequired = false
+    try { requireChatMapping(runtime.selectors) } catch { mappingRequired = true }
     const refreshActions = [
       { id: "refresh-models", label: "Refresh models from connected session" },
       { id: "list-conversations", label: "List managed conversation IDs" },
@@ -85,10 +87,10 @@ export function defineBrowserProvider(siteId) {
         // that the website gives this plugin a Google OAuth client.
         methods: [{
           type: "oauth",
-          label: site.id === "duckai" ? "Connect browser · Guest (no registration)" : site.anonymous ? "Connect browser · Google if available / guest" : "Connect browser · Google where offered (site access required)",
+          label: `${mappingRequired ? "Open website setup (chat map missing)" : "Connect website"} · ${site.id === "duckai" ? "Guest (no registration)" : "isolated browser"}`,
           authorize: () => runtime.authorize("browser")
         }, {
-          type: "oauth", label: "Import own site cookies → local browser",
+          type: "oauth", label: `Import own site cookies → local browser${mappingRequired ? " · setup only (chat map missing)" : ""}`,
           authorize: () => runtime.authorize("cookies")
         }],
         async loader(getAuth) {

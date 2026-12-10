@@ -41,3 +41,36 @@ test("expiry and cancellation settle the pending host flow", async () => {
   cancelled.cancel()
   await expect(cancelled.completion).rejects.toThrow("BROWSER_SIGN_IN_CANCELLED")
 })
+
+test("unmapped setup explains isolated profiles, disables confirmation and does not suggest another Google attempt", async () => {
+  let validated = 0
+  const helper = await confirmationPage({ label: "Duck.ai", mappingRequired: true, guestOnly: true, validate: async () => { validated++ } })
+  try {
+    const html = await (await fetch(helper.url)).text()
+    expect(html).toContain("not a Google sign-in error")
+    expect(html).toContain("personal Chrome profile")
+    expect(html).toContain("Do not sign in to Chrome")
+    expect(html).toContain("Guest access")
+    expect(html).not.toContain("Choose Google")
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>Confirm session and discover models<\/button>/)
+    const response = await fetch(helper.url, { method: "POST", headers: { origin: new URL(helper.url).origin } })
+    expect(response.status).toBe(409)
+    expect(validated).toBe(0)
+  } finally { helper.cancel() }
+})
+
+test("a local cancel button settles authorization but rejects cross-origin and nonempty cancellation", async () => {
+  const helper = await confirmationPage({ label: "Gemma AI", validate: async () => {} })
+  const origin = new URL(helper.url).origin
+  try {
+    const html = await (await fetch(helper.url)).text()
+    expect(html).toContain(`action="${new URL(helper.url).pathname}/cancel"`)
+    expect(html).toContain("Cancel connection")
+    expect((await fetch(`${helper.url}/cancel`)).status).toBe(403)
+    expect((await fetch(`${helper.url}/cancel`, { method: "POST", headers: { origin: "https://evil.test" } })).status).toBe(403)
+    expect((await fetch(`${helper.url}/cancel`, { method: "POST" })).status).toBe(403)
+    expect((await fetch(`${helper.url}/cancel`, { method: "POST", headers: { origin }, body: "not-empty" })).status).toBe(403)
+    expect((await fetch(`${helper.url}/cancel`, { method: "POST", headers: { origin } })).status).toBe(200)
+    await expect(helper.completion).rejects.toThrow("BROWSER_SIGN_IN_CANCELLED")
+  } finally { helper.cancel() }
+})

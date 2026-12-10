@@ -1654,3 +1654,53 @@ test("runtime refuses post-input native model drift on a continuation without a 
     assert.equal(runtime.pool(profile).uncertain.size, 0)
   } finally { await runtime.dispose(); await context.close() }
 })
+
+test("repeated Connect opens one fixture setup and the real helper confirms guest models without Send", async () => {
+  const { context, submissions } = await fixture()
+  const runtime = new BrowserRuntime("duckai", { selectors })
+  let opened = 0
+  runtime.context = async () => { opened++; return context }
+  const helperContext = await browser.newContext()
+  try {
+    const [first, repeated] = await Promise.all([runtime.authorize(), runtime.authorize()])
+    assert.equal(first, repeated)
+    assert.equal(opened, 1)
+    const helperOrigin = new URL(first.url).origin
+    await helperContext.route("**/*", (route) => new URL(route.request().url()).origin === helperOrigin ? route.continue() : route.abort())
+    const page = await helperContext.newPage()
+    await page.goto(first.url)
+    assert.equal(await page.getByRole("heading", { name: "Two windows, one connection" }).count(), 1)
+    assert.ok((await page.locator("body").innerText()).includes("Do not sign in to Chrome"))
+    assert.ok((await page.locator("body").innerText()).includes("Guest access"))
+    const confirm = page.getByRole("button", { name: "Confirm session and discover models", exact: true })
+    assert.equal(await confirm.isEnabled(), true)
+    await confirm.click()
+    assert.equal((await first.callback()).type, "success")
+    assert.equal(await repeated.callback(), await first.callback())
+    assert.equal(runtime.authorization, null)
+    assert.equal(submissions.length, 0)
+    assert.equal(opened, 1)
+  } finally { await runtime.dispose(); await helperContext.close(); await context.close() }
+})
+
+test("unmapped helper visibly disables impossible confirmation and Cancel closes only its setup", async () => {
+  const { context, submissions } = await fixture()
+  const runtime = new BrowserRuntime("duckai")
+  runtime.context = async () => context
+  const helperContext = await browser.newContext()
+  try {
+    const flow = await runtime.authorize()
+    const helperOrigin = new URL(flow.url).origin
+    await helperContext.route("**/*", (route) => new URL(route.request().url()).origin === helperOrigin ? route.continue() : route.abort())
+    const page = await helperContext.newPage()
+    await page.goto(flow.url)
+    assert.equal(await page.getByRole("heading", { name: "Duck.ai: browser setup only", exact: true }).count(), 1)
+    assert.equal(await page.getByRole("button", { name: "Confirm session and discover models", exact: true }).isEnabled(), false)
+    await page.getByRole("button", { name: "Cancel connection", exact: true }).click()
+    await assert.rejects(flow.callback(), /BROWSER_SIGN_IN_CANCELLED/)
+    assert.equal(context.pages().length, 0)
+    assert.equal(page.isClosed(), false) // helper/personal browser is not the plugin website context
+    assert.equal(runtime.authorization, null)
+    assert.equal(submissions.length, 0)
+  } finally { await runtime.dispose(); await helperContext.close(); await context.close() }
+})

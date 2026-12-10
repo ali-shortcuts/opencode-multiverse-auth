@@ -1,0 +1,82 @@
+import { test, expect } from "bun:test"
+import { mkdtemp, realpath, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { BrowserRuntime } from "../../src/browser/runtime.mjs"
+
+async function fixture(check) {
+  const runtime = new BrowserRuntime("duckai")
+  const previous = process.env.MULTIVERSE_BROWSER_DIR
+  const root = await realpath(await mkdtemp(join(tmpdir(), "multiverse-auth-reuse-")))
+  process.env.MULTIVERSE_BROWSER_DIR = root
+  const seen = { opened: 0, closed: 0, navigations: [], profiles: [] }
+  runtime.context = async (profile) => {
+    seen.opened++
+    seen.profiles.push(profile)
+    return { pages: () => [{ goto: async (url) => { seen.navigations.push(url) } }], close: async () => { seen.closed++ } }
+  }
+  try { await check(runtime, seen) }
+  finally {
+    await runtime.dispose()
+    if (previous === undefined) delete process.env.MULTIVERSE_BROWSER_DIR
+    else process.env.MULTIVERSE_BROWSER_DIR = previous
+    await rm(root, { recursive: true, force: true })
+  }
+}
+async function cancel(runtime, flow) {
+  for (const helper of runtime.helpers) helper.cancel()
+  await expect(flow.callback()).rejects.toThrow("BROWSER_SIGN_IN_CANCELLED")
+}
+
+test("repeated simultaneous browser authorization reuses one pending profile and helper", async () => {
+  await fixture(async (runtime, seen) => {
+    const flows = await Promise.all(Array.from({ length: 8 }, () => runtime.authorize("browser")))
+    expect(seen.opened).toBe(1)
+    expect(new Set(seen.profiles).size).toBe(1)
+    expect(new Set(flows.map((flow) => flow.url)).size).toBe(1)
+    expect(flows.every((flow) => flow === flows[0])).toBe(true)
+    expect(seen.navigations).toEqual(["https://duck.ai/"])
+    expect(runtime.helpers.size).toBe(1)
+    await cancel(runtime, flows[0])
+    expect(seen.closed).toBe(1)
+    const next = await runtime.authorize("browser")
+    expect(next.url).not.toBe(flows[0].url)
+    expect(seen.opened).toBe(2)
+    await cancel(runtime, next)
+  })
+})
+
+test("switching connection methods cannot open another profile while a flow is pending", async () => {
+  await fixture(async (runtime, seen) => {
+    const flow = await runtime.authorize("browser")
+    await expect(runtime.authorize("cookies")).rejects.toThrow("BROWSER_SIGN_IN_IN_PROGRESS")
+    expect(seen.opened).toBe(1)
+    expect((await runtime.authorize("browser")).url).toBe(flow.url)
+    await cancel(runtime, flow)
+    const cookies = await runtime.authorize("cookies")
+    expect(seen.opened).toBe(2)
+    expect(seen.navigations).toEqual(["https://duck.ai/"])
+    await cancel(runtime, cookies)
+  })
+})
+
+test("failed browser startup releases authorization without caching a failed launch", async () => {
+  await fixture(async (runtime, seen) => {
+    const context = runtime.context
+    runtime.context = async () => { throw new Error("BROWSER_LAUNCH_FAILED") }
+    await expect(runtime.authorize()).rejects.toThrow("BROWSER_LAUNCH_FAILED")
+    runtime.context = context
+    const flow = await runtime.authorize()
+    expect(seen.opened).toBe(1)
+    await cancel(runtime, flow)
+  })
+})
+
+test("a disposed runtime cannot open a new Chrome setup from a stale Connect action", async () => {
+  await fixture(async (runtime, seen) => {
+    await runtime.dispose()
+    await expect(runtime.authorize()).rejects.toThrow("BROWSER_RUNTIME_CLOSED")
+    expect(seen.opened).toBe(0)
+    expect(runtime.helpers.size).toBe(0)
+  })
+})
