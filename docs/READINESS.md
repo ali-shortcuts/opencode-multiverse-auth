@@ -2,7 +2,7 @@
 
 Date: 2026-12-09. **This is an experimental build, not a completed seven-site integration.** Browser launch, a model menu, synthetic tests and green CI do not establish a completed live conversation.
 
-**Latest local validation:** 436 unit tests and 94 Chromium synthetic tests pass after partial control maps and production-Gemma regression coverage. These do not change the live website evidence below.
+**Latest local validation:** 436 unit tests / 43 files / 2143 assertions and **99 intercepted Chromium tests** pass after missing-picker and custom-model fail-closed corrections. These do not change the live website evidence below. The [completion audit](SEVEN-SITE-COMPLETION-AUDIT.md) records each site's root cause, evidence limits, unavailable tests and next permitted action.
 
 Execution order, remaining TODOs and completion criteria are tracked in [COMPLETION-PLAN.md](COMPLETION-PLAN.md). That checklist does not promote unverified website or host paths to ready.
 
@@ -120,3 +120,7 @@ A separately opted-in independent Gemma alternate-enabled-model runner is implem
 Push run **48462454104**, job **148865963401**, commit `4ff0d2b`: the separately opted-in graphical CI browser completed the new ORCHID scenario on an enabled UI choice different from the initial choice. Ten enabled options were discovered. Both runtime turns completed with exact expected replies, the same tab and conversation ID; a repeat of the completed second request returned cache with **two total conservative dispatch attempts**, not a third. Final `turnUncertain` was false, `automaticRetry` false and `secondModelGuestFlowPassed` true. The original OK/READY/DONE and uncertain Duck PING scenarios were not replayed.
 
 UI identities were `ui-8d86759b2ede4bbb5290d80e0f7c3b9a` initially and `ui-c15a2612e3d8a6653ffb82db5e23a06d` for the tested alternate; these are local hashes of website UI options, not provider/backend IDs. No Google login, imported cookie or installed-host flow was exercised. **All liveChatVerified flags remain false.** This closes the narrow alternate-enabled-UI-model guest gate only, not full site or seven-site acceptance. See PUBLIC-UI-REVIEW for the linked record.
+
+## Final owner-criteria audit follow-up
+
+Removed the picker-free `current` placeholder: no observed picker means `BROWSER_CATALOGUE_UNAVAILABLE`, not model discovery or session confirmation. Both text and radio custom-picker states are now rechecked after input and before Send; an unverifiable attribute-only selection is refused before an option click. Six regressions were reproduced failing before these fixes; all pass with zero attempts/model clicks in the rejection paths. Production selectors, Infinall access/cookie policy and all seven false liveChatVerified flags are unchanged. No new live research scenario or uncertain replay occurred; unavailable account/client tests remain open in the audit.

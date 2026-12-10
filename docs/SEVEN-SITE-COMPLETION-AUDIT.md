@@ -1,0 +1,150 @@
+# Seven-site completion audit
+
+This audit records the owner-directed completion pass on the existing 6.0.1 build. **No site is promoted to full live acceptance.** Implementation fixes and local tests are distinguished from earlier live browser evidence. See [READINESS](READINESS.md), [the live evidence ledger](PUBLIC-UI-REVIEW.md), [the execution checklist](COMPLETION-PLAN.md) and [installation](INSTALL-MAGPIE.md).
+
+## Scope and evidence limits
+
+- Exactly seven fixed origins; graphical browser UI is the sole upstream transport. Two connection methods remain: manual website browser/guest access where offered, and own-site cookie import into a fresh isolated browser profile.
+- This environment has no account-authorized graphical website session or installed Magpie/OpenCode client. Outbound access is restricted to code/package hosts. No new live website requests or CI research dispatches were made in this pass. This is not a new seven-site live probe.
+- `/home/ubuntu/site-probe-results/` and `/home/ubuntu/site-specific-reports/final-seven-site-plan.md` are not present here. The owner's observations attributed to those paths are recorded as owner-reported, not independently reproduced. The linked CI evidence remains the independent record.
+- No uncertain Duck/Gemma scenario was replayed; T3's 429 was not retried. No account/trial creation, automatic login, hidden retry, overlay removal, forced click, HTTP fallback, proxy, stealth or access-gate bypass was added.
+- The existing production selectors in `src/browser/sites.mjs` are unchanged. No fixture selector is a new live-verified selector.
+
+## Execution TODOs
+
+- [x] Compare all seven maps, runtime, browser policy and prior live evidence against the owner criteria.
+- [x] Reproduce the missing-picker placeholder and text/radio post-input model-drift defects (five failing intercepted Chromium cases before the fix).
+- [x] Reproduce attribute-identity selection succeeding without any observable checked state (one additional failing case).
+- [x] Replace the placeholder with `BROWSER_CATALOGUE_UNAVAILABLE`; check custom as well as native selection after input; refuse unverifiable attribute selection before an option click.
+- [x] Pass the focused Chromium regressions without changing live selectors, network transport or access policy.
+- [x] Finish build/unit/Chromium, doctor, packed-consumer and audit checks; exact results are recorded below.
+- [ ] Live Google/cookie and installed-host acceptance: unavailable in this environment; remains open, not delegated as another diagnostic request.
+- [ ] Complete missing maps only after the permitted graphical DOM and actual response lifecycle are accessible.
+
+## Implementation changes in this pass
+
+| File | Summary of diff |
+|---|---|
+| `src/browser/ui.mjs` | Stop advertising a synthetic `current` model when no picker is mapped. Recheck either picker type after composer input with `preserveCurrent`, before `onSubmit`. Reject attribute-identity options with no observable checked state before attempting selection. |
+| `test/browser/ui.node.mjs` | Replace the placeholder-success test with catalogue refusal; add four text/radio first/follow-up post-input drift cases with zero attempts/model clicks; add unprovable attribute-selection refusal; update the successful attribute fixture to expose and verify checked state. |
+| `docs/BROWSER-MAPPING.md` | Document missing-picker refusal and pre-Send custom selection checks, not a placeholder catalogue. |
+| `docs/SESSIONS.md` | Align session discovery and model-change contract with fail-closed implementation. |
+| `docs/INSTALL-MAGPIE.md` | Give tarball installation, targeted old-registration removal and restart instructions; distinguish tested package installation from unavailable actual Magpie acceptance; record alternate-model Gemma evidence accurately. |
+| `docs/READINESS.md` | Update latest local validation and link this bounded audit; retain all false acceptance flags. |
+| `docs/TESTING.md` | Record reproduced regressions and final validation without new live claims. |
+| `docs/COMPLETION-PLAN.md` | Add completed local TODOs and preserve blocked live/account/host tasks. |
+| `docs/SEVEN-SITE-COMPLETION-AUDIT.md` | This per-site root-cause, changed-file, selector, blocker, test and next-action audit. |
+| `DIAGNOSIS.md` | Correct stale six-missing-map/Persian-guide wording; explain no placeholder, custom drift, obstruction, uncertainty and external access versus installation failures. |
+| `CHANGELOG.md` | Summarize the catalogue/selection fail-closed corrections. |
+
+No dependency, version, origin, cookie-domain, anonymous-mode, API adapter or website selector changes are included. Shared DOM fixes apply to all sites that reach the reviewed runtime.
+
+## Final status and offline doctor
+
+Doctor is an **offline configuration check**, not a browser access, installed-Chrome or live-chat test. The local run returned exit **1**, `ok:false`, version **6.0.1**, transport **browser-ui-only**; site options were valid and no explicit executable path was configured (`executableFound:null`). Null does not prove a browser is installed.
+
+| Site | Doctor mappingReady | liveChatVerified | Final classification | Reason |
+|---|---|---|---|---|
+| Duck.ai | false | false | mapping incomplete | Reviewed controls/picker exist; no verified assistant/final lifecycle. |
+| G4F | true | false | site blocked | Complete-shaped map exists, but independently observed pointer interception prevented acceptance. Current access has not been retested. |
+| AskAI.free | false | false | mapping incomplete | Only three controls observed; usable authorized chat, response lifecycle and picker are unverified. |
+| T3 Chat | false | false | site blocked | Recorded HTTP 429; no retry and no verified map behind it. |
+| Gemma AI | true | false | host unverified | Initial and alternate-UI-model guest flows observed; account/cookie and actual installed-host gates remain open. |
+| Infinall | false | false | site blocked | Independent email-login gate; owner separately reported CloudFront 403. No authorized chat DOM. |
+| Arena | false | false | site blocked | Independent Google/email-login gate after one Send; owner separately reported Cloudflare 403. No accepted chat/model DOM. |
+
+No row is `ready`. A site's external gate is not a plugin installation failure. `mappingReady:true` is structural only, not a claim that selectors still match an accessible live page.
+
+## Duck.ai
+
+- **Root cause:** incomplete response/lifecycle mapping, plus earlier uncertain live turns. A model catalogue does not establish a completed response.
+- **Files changed:** shared `src/browser/ui.mjs` and its regression fixture; no Duck production selector edits in this pass.
+- **Selectors verified previously:** `textarea[name="user-prompt"]`, `button[type="submit"][aria-label="Ask"]`, `button:has-text("New Chat")`, `button[aria-label="Stop generating"]`, `button[data-testid="model-picker-button"]`, `button[role="menuitemradio"]`, identity `data-testid`. These are partial controls, not a full response map. No assistant/done/error selector is invented.
+- **External blocker/evidence:** six selectable UI choices, repeated discovery, checked-model preservation and empty New Chat observed in run 48354418109. Preparation runs 48368854688 and 48370063669 confirmed checked Mistral Small 4 with zero sends. Earlier OK/READY responses were not confirmed; PING run 48366464268 ended with unknown dispatch. None is eligible for replay.
+- **Tests passed:** production partial-map rejection, radio discovery/preservation, synthetic two-turn/cache and external/post-input drift rejection. No secret/raw transcript is artifacted.
+- **Tests not possible:** fresh authorized final-assistant/lifecycle observation, completed live follow-up/cache, second model, authenticated/cookie and installed-host acceptance.
+- **Exact next action:** in a separately authorized, normally accessible graphical session, inspect the visible DOM of an already completed response and terminal state without resending any uncertain scenario. Add only a repeatably unique final-answer/lifecycle map with reviewed fixtures. Only then perform a distinct authorized two-turn/cache acceptance scenario.
+
+## G4F Chat
+
+- **Root cause:** independently observed iframe/overlay pointer interception, not demonstrated to be a selector-only defect.
+- **Files changed:** shared DOM fail-closed checks/tests only; no G4F map/frame driver change.
+- **Selectors already mapped:** `#userInput`, `#sendButton`, `button[aria-label="Start a new conversation"]`, `.message:has(> .assistant) .content_inner`, `.stop_generating:not(.stop_generating-hidden)`, `#model`. Catalogue/sidebar evidence is not live verification of the assistant/completion map.
+- **External blocker/evidence:** run 48358565260 stopped at interception with zero sends and no bypass. The owner's backend 404/403, challenge JavaScript error and No available adapters report is additional triage, not an independently repeated network diagnosis. No endpoint was called or replayed here.
+- **Tests passed:** native catalogue/selection/disabled options, obstruction classification, unknown-overlay cleanup safeguards, timeout/site-error/no-replay fixtures.
+- **Tests not possible:** observing normal challenge resolution in an authorized desktop, live final answer/terminal/error markers, continuation/cache and installed-host acceptance.
+- **Exact next action:** observe normal website setup/challenge resolution in a permitted Chrome session. If obstruction persists, stop with `BROWSER_CONTROL_OBSTRUCTED`; do not change the map. Implement a specific frame driver only if the real chat controls—not an obstruction—are confirmed inside a supported frame, with dedicated fixtures.
+
+## AskAI.free
+
+- **Root cause:** three chat-shaped controls are insufficient evidence of an editable authorized composer, actual answer, completion lifecycle or selectable session models.
+- **Files changed:** shared catalogue/selection safeguards/tests only; no AskAI selector changes.
+- **Selectors observed previously:** `#messageInput`, `#newChatButton`, `#sendButton`; no generic textarea, assistant/error/lifecycle/picker guesses.
+- **External blocker/evidence:** run 48359168225 reached the controls and trial/email offers. No trial, sign-up or login was activated; no completed reply was observed.
+- **Tests passed:** editable and noneditable partial-control fixtures remain mapping-blocked without trial/login/Send; duplicate/missing control and missing-picker rejection covered by shared fixtures.
+- **Tests not possible:** permitted usable chat and complete response/model DOM; Google/cookie/second-model and host acceptance.
+- **Exact next action:** inspect an already permitted non-trial session's real message composer, final answer, lifecycle, errors and model picker. Confirm uniqueness among all composers and preserve refusal until the complete map is observed.
+
+## T3 Chat
+
+- **Root cause:** recorded access rate limit and absence of a verified full map.
+- **Files changed:** no site-specific source changes; shared fail-closed safeguards only.
+- **Selectors verified:** none promoted to production. The owner-reported `textarea#chat-input[aria-label="Message input"]` among two textareas is a candidate, not independent evidence of a complete usable map.
+- **External blocker/evidence:** independently recorded HTTP 429. No retry, reload, rotation or bypass was attempted in this pass. Terms/Privacy acceptance is not automated.
+- **Tests passed:** no-map setup-only/confirmation refusal and exact-origin policy; no generic textarea production default added.
+- **Tests not possible:** permitted full DOM/model/lifecycle response observation and all live conversation/host gates.
+- **Exact next action:** wait until the site's rate limit is resolved through its normal access policy. In an authorized graphical session review Terms/Privacy and all required controls; add a specific map only with visible/unique response and continuation evidence.
+
+## Gemma AI
+
+- **Root cause:** no currently demonstrated local mapping failure; incomplete authenticated/cookie and actual-host acceptance. Shared post-input custom-model drift was an implementation gap and is now refused before dispatch.
+- **Files changed:** shared DOM safeguards and fixtures only; narrow production final selector unchanged.
+- **Selectors preserved:** final `.chat-markdown.bg-transparent.text-foreground`; `button[aria-haspopup="menu"]`; `[role="menuitem"]:not(:has-text("Upgrade"))`; text UI identity. Never broaden to `.chat-markdown`. Empty-composer disabled Send is valid; the driver observes re-enablement after input.
+- **Live evidence:** run 48361249310/job 148508086405 completed the initial guest DONE two-turn/same-tab/ID/cache flow. Independent run 48462454104/job 148865963401 discovered ten enabled choices and selected a UI identity different from the initial selection; exact ORCHID twice, same tab/ID, two total conservative attempts, cache without a third, no final uncertainty or automatic retry. Neither test independently establishes backend model identity, Google/cookie validity or host behavior.
+- **External blocker:** no authorized Google/cookie profile or installed Magpie/OpenCode session here. Owner-reported ReferenceError/accounts-list errors were not bypassed with account creation or API fallback.
+- **Tests passed:** unchanged production-selector fixture with reasoning separation, enabled-choice filtering, delayed Send, alternate fixture model, two turns/cache; new custom text/radio post-input drift refusal, including follow-up.
+- **Tests not possible:** manual Google login, own-site cookie session acceptance and actual installed Magpie/OpenCode full lifecycle. No new live test of the modified pre-Send checks is claimed.
+- **Exact next action:** use an authorized desktop host session to complete Google and fresh-profile own-site cookie gates separately, then actual host model refresh/chat/follow-up/cache/cancel/close. Do not repeat the completed ORCHID scenario as a diagnostic.
+
+## Infinall
+
+- **Root cause:** no authorized chat UI behind the observed email-login gate; owner separately reports pre-UI CloudFront denial.
+- **Files changed:** no site-specific source changes. `anonymous:false` and allowed cookie domains `app.infinall.ai`/`infinall.ai` unchanged.
+- **Selectors verified:** no production chat/model selectors. Google was not observed in the independent login UI and is not assumed supported.
+- **External blocker/evidence:** run 48359168225 observed email/Continue with email, not a usable chat. CloudFront HTTP 403/request-could-not-be-satisfied is owner-reported and not relabelled as independently reproduced.
+- **Tests passed:** setup-only browser/cookie paths, scoped-cookie domain/parser/mutation-isolation regressions; no automatic credentials, API or stealth path.
+- **Tests not possible:** permitted chat DOM/model extraction; valid fresh-profile imported session, reply, continuation/cache and actual host acceptance.
+- **Exact next action:** only after normal access succeeds in an authorized Chrome profile, inspect chat DOM. Exercise an owner's explicitly selected own-domain cookie file in a fresh profile without logging values. Do not automate email/password or invent Google support.
+
+## Arena
+
+- **Root cause:** no accepted response/model session behind independently observed login; owner separately reports Cloudflare 403/challenge before chat UI.
+- **Files changed:** no Arena selectors or access policy changes; shared fail-closed safeguards only.
+- **Selectors verified:** no full production map. Historical public composer/Send observation is not a model/response map and hidden challenge inputs are never composers.
+- **External blocker/evidence:** run 48359692357 had one Send attempt opening Google/email sign-in, no login or reply. Owner's Just a moment/security-verification report is separate triage. No challenge or login attempt was added here.
+- **Tests passed:** exact-origin, no-map setup/confirmation refusal, generic sensitive-error redaction and no-replay fixtures.
+- **Tests not possible:** normal post-challenge authorized chat/model DOM, complete response/continuation/cache, Google/cookie and actual host acceptance.
+- **Exact next action:** obtain access through normal website behavior, review current conversation-sharing/public-research terms before any non-sensitive prompt, and then inspect each required visible control and response lifecycle. Stop if a challenge/login gate persists; never bypass it.
+
+## Validation record
+
+| Check | Result |
+|---|---|
+| `npm ci` | Pass; dependency audit reported zero vulnerabilities. |
+| `npm run build` | Pass. |
+| `npm run typecheck` | Pass. |
+| `npm test` | **436 passed, 0 failed, 43 files, 2143 assertions.** |
+| `npm run test:browser` | **99 passed, 0 failed, 0 skipped.** Real Chromium against intercepted local fixtures; no provider traffic. |
+| Focused pre-fix reproduction | Six regressions failed as expected before fixes; all now pass. No failing test remains. Names are listed in TESTING.md. |
+| `doctor --json` | Expected exit 1/setup-required, seven sites, five incomplete maps, all liveChatVerified false. |
+| `npm pack` | Pass; 6.0.1 compiled archive produced. Package inventory excludes cookie/session/test-result/log artifacts. |
+| Fresh consumer install | Pass with `--omit=dev --ignore-scripts --no-audit --no-fund` in a new mktemp directory, without reusing/deleting an existing consumer. |
+| `scripts/package-smoke.mjs` against installed archive | Six public imports, seven providers/two methods, actual installed stdio MCP handshake/four tools/offline sites, and strict TypeScript declarations all pass. |
+| `npm audit --omit=dev` | Zero vulnerabilities. |
+| `git diff --check` | Pass. |
+
+The sandbox browser command was `LD_LIBRARY_PATH=/tmp/al2023/lib MULTIVERSE_TEST_CHROMIUM=/tmp/chromium npm run test:browser`. These executable/library overrides are test-environment paths, not installation defaults or a supported headless/remote production login mode. No failed acceptance gate is converted to a passing test, and no unavailable live test is counted as a test failure or success.
+
+## Delivery boundary
+
+The package remains 6.0.1 and unpublished. A packed consumer can verify import paths, seven two-method providers, stdio MCP and declarations, but is not an installed Magpie acceptance test. Use INSTALL-MAGPIE.md for build-specific installation and targeted replacement instructions. No invented `magpie restart` command or broad process/profile deletion is required.

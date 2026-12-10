@@ -79,12 +79,11 @@ test("real DOM model discovery lists only enabled options and selects exact ID",
     assert.equal(await page.locator("#models").inputValue(), "b")
   } finally { await context.close() }
 })
-test("current-model placeholder is explicitly labelled, never a fake catalogue", async () => {
-  const { context, page } = await fixture()
+test("missing model picker fails closed instead of advertising an invented current model", async () => {
+  const { context, page, submissions } = await fixture()
   try {
-    const models = await discoverModels(page, site, { ...selectors, modelSelect: undefined })
-    assert.equal(models.size, 1)
-    assert.match(models.get("current").name, /catalogue not mapped/)
+    await assert.rejects(discoverModels(page, site, { ...selectors, modelSelect: undefined }), /BROWSER_CATALOGUE_UNAVAILABLE/)
+    assert.equal(submissions.length, 0)
   } finally { await context.close() }
 })
 test("one submit, full response, no partial success before generation finishes", async () => {
@@ -232,11 +231,12 @@ test("custom model picker uses stable attributes, filters locked/hidden options"
   const custom = { ...selectors, modelSelect: undefined, modelTrigger: "#picker", modelOptions: '[role="option"]', modelIdAttribute: "data-model-id" }
   try {
     await page.locator("body").evaluate((node) => {
-      node.insertAdjacentHTML("beforeend", '<button id="picker">Models</button><section id="options" hidden><button role="option" data-model-id="hidden" hidden>Hidden</button><button role="option" data-model-id="one">Same label</button><button role="option" data-model-id="two">Same label</button><button role="option" data-model-id="locked" aria-disabled="true">Locked</button></section>')
+      node.insertAdjacentHTML("beforeend", '<button id="picker">Models</button><section id="options" hidden><button role="option" data-model-id="hidden" hidden>Hidden</button><button role="option" data-model-id="one" aria-checked="true">Same label</button><button role="option" data-model-id="two" aria-checked="false">Same label</button><button role="option" data-model-id="locked" aria-disabled="true">Locked</button></section>')
       document.getElementById("picker").onclick = () => document.getElementById("options").hidden = false
       document.addEventListener("keydown", (event) => { if (event.key === "Escape") document.getElementById("options").hidden = true })
       document.querySelectorAll('[role="option"]').forEach((button) => button.onclick = () => {
         document.getElementById("picker").dataset.selected = button.dataset.modelId
+        document.querySelectorAll('#options [role="option"]').forEach((node) => node.setAttribute("aria-checked", String(node === button)))
         document.getElementById("options").hidden = true
       })
     })
@@ -1924,5 +1924,61 @@ test("Gemma second-model review stops at an access gate without model switching 
     assert.equal(report.turnUncertain, false)
     assert.equal(report.liveChatVerified, false)
     assert.equal(context.pages().length, 1)
+  } finally { await context.close() }
+})
+
+for (const pickerKind of ["text", "radio"]) {
+  for (const priorTurns of [0, 1]) {
+    test(`custom ${pickerKind} model drift on composer input refuses ${priorTurns ? "follow-up" : "first turn"} before dispatch`, async () => {
+      const { context, page, submissions } = await fixture()
+      const custom = { ...selectors, modelSelect: undefined, modelTrigger: "#drift-picker",
+        modelOptions: pickerKind === "text" ? '[role="menuitem"]' : '[role="menuitemradio"]',
+        modelIdAttribute: pickerKind === "text" ? "text" : "data-model-id" }
+      try {
+        await page.evaluate(({ pickerKind, priorTurns }) => {
+          const role = pickerKind === "text" ? "menuitem" : "menuitemradio"
+          document.body.insertAdjacentHTML("beforeend", `<button id="drift-picker">Model A</button><section id="drift-options" hidden>
+            <button role="${role}" data-model-id="a" aria-checked="true">Model A</button>
+            <button role="${role}" data-model-id="b" aria-checked="false">Model B</button></section>`)
+          window.driftModelClicks = 0
+          document.getElementById("drift-picker").onclick = () => { document.getElementById("drift-options").hidden = false }
+          document.querySelectorAll(`#drift-options [role]`).forEach((node) => node.onclick = () => { window.driftModelClicks++ })
+          document.addEventListener("keydown", (event) => { if (event.key === "Escape") document.getElementById("drift-options").hidden = true })
+          if (priorTurns) document.getElementById("answers").innerHTML = '<div class="answer">Earlier final answer</div>'
+          document.getElementById("prompt").addEventListener("input", () => {
+            document.getElementById("drift-picker").textContent = "Model B"
+            document.querySelectorAll('#drift-options [role]').forEach((node) => node.setAttribute("aria-checked", String(node.dataset.modelId === "b")))
+          })
+        }, { pickerKind, priorTurns })
+        const model = [...(await discoverModels(page, site, custom)).values()][0]
+        await selectModel(page, custom, model, { preserveCurrent: true })
+        let attempted = 0
+        await assert.rejects(sendChat(page, site, custom, { prompt: "must not send", timeoutMs: 2000,
+          expectedAnswers: priorTurns, expectedModel: model, onSubmit: () => { attempted++ } }), /BROWSER_CONVERSATION_CONFLICT/)
+        assert.equal(attempted, 0)
+        assert.equal(submissions.length, 0)
+        assert.equal(await page.evaluate(() => window.driftModelClicks), 0)
+        assert.equal(await page.locator("#drift-picker").innerText(), "Model B")
+      } finally { await context.close() }
+    })
+  }
+}
+
+test("attribute-identity picker without observable checked state refuses selection before clicking", async () => {
+  const { context, page, submissions } = await fixture()
+  const custom = { ...selectors, modelSelect: undefined, modelTrigger: "#unproved-picker",
+    modelOptions: '[role="option"]', modelIdAttribute: "data-model-id" }
+  try {
+    await page.evaluate(() => {
+      document.body.insertAdjacentHTML("beforeend", '<button id="unproved-picker">Models</button><section id="unproved-options" hidden><button role="option" data-model-id="a">Model A</button><button role="option" data-model-id="b">Model B</button></section>')
+      window.unprovedClicks = 0
+      document.getElementById("unproved-picker").onclick = () => { document.getElementById("unproved-options").hidden = false }
+      document.querySelectorAll('#unproved-options [role]').forEach((node) => node.onclick = () => { window.unprovedClicks++; document.getElementById("unproved-options").hidden = true })
+      document.addEventListener("keydown", (event) => { if (event.key === "Escape") document.getElementById("unproved-options").hidden = true })
+    })
+    const model = [...(await discoverModels(page, site, custom)).values()][1]
+    await assert.rejects(selectModel(page, custom, model), /BROWSER_MODEL_UNAVAILABLE/)
+    assert.equal(await page.evaluate(() => window.unprovedClicks), 0)
+    assert.equal(submissions.length, 0)
   } finally { await context.close() }
 })

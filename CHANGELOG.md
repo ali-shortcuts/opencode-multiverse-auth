@@ -1,5 +1,7 @@
 # Unreleased — observed Gemma guest flow and browser stability
 
+- Fail closed when no model picker is mapped instead of advertising a synthetic current model. Recheck custom text/radio model identity after composer input, refuse drift before Send, and refuse attribute selection with no observable checked state before a click. Add six reproduced Chromium rejection regressions; retain all production selectors and false live-acceptance flags. Record a seven-site completion audit and build-specific installation/replacement/restart instructions without claiming actual Magpie acceptance.
+
 - Implement owner-directed Gemma-first mapping work: preserve Gemma production defaults with exact-selector two-turn/reasoning/cache fixtures; retain only reviewed Duck.ai controls/radio picker and AskAI controls as partial defaults. Keep both incomplete/fail-closed and retain ten setup guards. Do not invent defaults for inaccessible T3/Infinall/Arena or bypass G4F obstruction.
 - Add a separately opted-in, first-attempt-only graphical Gemma alternate-enabled-model guest review with a new independent scenario, atomic pre-Send checkpoints, no fallback/retry and same-tab follow-up/completed cache checks. Fixture success is not live or authenticated-host acceptance.
 
