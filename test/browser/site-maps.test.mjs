@@ -55,3 +55,15 @@ test("Gemma keeps final-answer separation and the reviewed production picker", (
   expect(map.modelIdAttribute).toBe("text")
   expect(() => requireChatMapping(map)).not.toThrow()
 })
+
+test("Gemma completes without a done or error selector: Stop detach plus text stability only", () => {
+  // Live 2026-12-10: no dedicated done element exists on gemmaai.online/chat
+  // and no error element was observed. Completion is therefore defined by the
+  // busy control detaching plus stable final-answer text (see sendChat in
+  // src/browser/ui.mjs). Inventing a done/error selector here would be a fake.
+  const map = selectorMap(siteById("gemma"))
+  expect(map.busy).toBe('button[aria-label^="Stop"]')
+  expect(map.done).toBeUndefined()
+  expect(map.error).toBeUndefined()
+  expect(() => requireChatMapping(map)).not.toThrow()
+})

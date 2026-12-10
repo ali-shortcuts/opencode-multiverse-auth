@@ -3,6 +3,7 @@ import { mkdtemp, realpath, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { BrowserRuntime } from "../../src/browser/runtime.mjs"
+import { manualGoogleStatus } from "../../src/browser/sites.mjs"
 
 async function fixture(check, siteId = "duckai") {
   const runtime = new BrowserRuntime(siteId)
@@ -153,6 +154,17 @@ test("g4f manual Google names the site and its two real methods, before any laun
     expect(runtime.helpers.size).toBe(0)
     expect(runtime.authorization).toBeUndefined()
   }, "g4f")
+})
+
+test("gemma manual Google stays if-offered: Continue with Google lives in the Login dialog", () => {
+  // Live 2026-12-10, guest-only Playwright: no Google button/link on the
+  // guest page itself, but the visible "Login" button opens a "Sign in to
+  // Gemma AI" dialog containing a visible "Continue with Google" button
+  // (never clicked). So Google is offered — behind Login — and the plugin
+  // must keep the manual-click path, never auto-click either button.
+  expect(manualGoogleStatus("gemma")).toBe("if-offered")
+  expect(manualGoogleStatus("duckai")).toBe("not-offered")
+  expect(manualGoogleStatus("g4f")).toBe("not-offered")
 })
 
 test("duckai cookie entry states the map gate in its instructions and refuses import before launch", async () => {

@@ -97,6 +97,28 @@ const definitions = [
     id: "gemma", label: "Gemma AI", url: "https://gemmaai.online/chat", anonymous: true,
     // Guest runtime two-turn/same-tab flow observed in CI 48361249310.
     // Not Google/cookie/Magpie acceptance or independent model verification.
+    // Google: LIVE 2026-12-10, guest-only Playwright, 0 sends at check time:
+    // no Google button/link anywhere on the guest page itself, but the
+    // visible "Login" button opens a "Sign in to Gemma AI" dialog that DOES
+    // contain a visible button "Continue with Google" (never clicked).
+    // manualGoogleStatus("gemma") therefore stays "if-offered": the user
+    // clicks Login, then Continue with Google, manually in the isolated
+    // browser. The plugin never clicks either button.
+    // No done/error selector: completion is Stop detaching plus stable text.
+    // LIVE 2026-12-10, guest-only Playwright, 2 sends total: turn 1 on the
+    // default model completed with the exact reply "OK" (~2 s after Send;
+    // POST /api/chat/guest observed as the site's own UI endpoint, never
+    // replayed by the plugin). The FIRST click did NOT submit (no chat was
+    // created, "No chats yet" on reload) — submit is flaky until the app
+    // hydrates, so type only after a ~10 s settle and never resend blindly.
+    // Multi-turn and model-switch were NOT re-verified in this run (send
+    // budget exhausted by the failed first click); they rest on CI runs
+    // 48361249310 (two-turn + cache) and 48462454104 (alternate model).
+    // The model menu did not open in the VM headless probes (0 menuitems),
+    // so picker state could not be re-read here; never hardcode the 23/10/13
+    // catalogue from the earlier cloud run. Every load throws one uncaught
+    // ReferenceError ("e is not defined", inline chat:2:2254) yet the app
+    // still works after hydration; no failed requests, no error element seen.
     selectors: {
       composer: "textarea", send: 'button[aria-label="Send message"]',
       newChat: 'button[aria-label="Start a new chat from the sidebar"]',
