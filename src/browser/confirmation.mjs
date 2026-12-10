@@ -4,9 +4,9 @@ import { MAX_COOKIE_BYTES } from "./cookies.mjs"
 import { navigationFailureMessage } from "./navigation.mjs"
 
 // Browser sign-in receives an empty confirmation only. The explicitly chosen
-// cookie-import flow additionally accepts one bounded file on loopback only.
-export async function confirmationPage({ label, timeoutMs = 300_000, validate, importCookies, mappingRequired = false, guestOnly = false, manualGoogle = false }) {
-  if (manualGoogle && importCookies) throw new Error("INVALID_BROWSER_AUTH_MODE")
+// cookie-import flows accept bounded own-site text or a legacy file on loopback.
+export async function confirmationPage({ label, timeoutMs = 300_000, validate, importCookies, mappingRequired = false, guestOnly = false, manualGoogle = false, pasteCookies = false }) {
+  if (manualGoogle && importCookies || pasteCookies && typeof importCookies !== "function") throw new Error("INVALID_BROWSER_AUTH_MODE")
   const nonce = randomBytes(32).toString("hex")
   const route = `/${nonce}`
   const recovery = (res, status, message) => {
@@ -37,19 +37,25 @@ export async function confirmationPage({ label, timeoutMs = 300_000, validate, i
     }
     if (req.method === "GET" && !isImport && !isCancel) {
       res.setHeader("Content-Type", "text/html; charset=utf-8")
-      const mappingNotice = mappingRequired ? `<h2>Chat integration not configured</h2><p>BROWSER_MAPPING_REQUIRED: This is not a Google sign-in error. The website browser is open for sign-in and inspection only. This is not a successful plugin connection. Configure a selector map using docs/BROWSER-MAPPING.md, then cancel and restart the connection. Repeated sign-in or cookie import will not fix the missing map.</p>` : ""
-      const cookieForm = importCookies ? mappingRequired
+      const mappingNotice = mappingRequired ? `<h2>Chat integration not configured</h2><p>BROWSER_MAPPING_REQUIRED: This is not a Google sign-in error. ${pasteCookies ? "No website browser has been started by this cookie-entry method." : "The website browser is open for sign-in and inspection only."} This is not a successful plugin connection. Configure a selector map using docs/BROWSER-MAPPING.md, then cancel and restart the connection. Repeated sign-in or cookie import will not fix the missing map.</p>` : ""
+      const cookieForm = pasteCookies
+        ? `<h2>Paste own site cookies</h2><p>Only your own selected-site JSON cookie export, up to 64 KiB. Never paste Google cookies or another person's session. No website browser is started until a valid export is accepted. Cookies stay in the isolated local browser, not host credentials or an HTTP client.${mappingRequired ? " Import is disabled because the chat map is missing; cookies cannot repair it." : ""}</p><form method="post" action="${route}/cookies" autocomplete="off"><label for="site-cookies">Site cookies (JSON)</label><textarea id="site-cookies" name="cookies" rows="8" cols="60" autocomplete="off" spellcheck="false" required${mappingRequired ? " disabled" : ""}></textarea><button type="submit"${mappingRequired ? " disabled" : ""}>Apply cookies and open website</button></form>`
+        : importCookies ? mappingRequired
         ? `<h2>Cookie import unavailable</h2><p>Cookie import is unavailable until the chat map is configured. No cookie file is needed or accepted in this setup-only state. Do not extract cookies or repeat Google sign-in to fix BROWSER_MAPPING_REQUIRED. Cancel this setup; a reviewed chat map must be implemented before either connection method can succeed.</p>`
         : `<h2>Import your own site-session cookies</h2><p>Choose a JSON cookie export for this site only. Never upload Google cookies or another person's session. The file is imported only into the local isolated browser, not saved in host credentials or sent to a remote API. Prefer browser sign-in if unsure.</p><form method="post" action="${route}/cookies" enctype="multipart/form-data"><input type="file" name="cookies" accept=".json,application/json" required><button>Import into local browser</button></form>` : ""
+      if (pasteCookies) {
+        res.end(`<!doctype html><meta charset="utf-8"><title>Site cookie entry</title><h1>${label}: site cookie entry</h1>${mappingRequired ? '<p role="status">BROWSER_MAPPING_REQUIRED: Chat integration is incomplete. Cookie entry and confirmation are disabled; cookies cannot repair a missing map. No website browser was opened.</p>' : ""}${cookieForm}<form method="post" action="${route}"><button type="submit"${mappingRequired ? " disabled" : ""}>Confirm session and discover models</button></form><form method="post" action="${route}/cancel"><button type="submit">Cancel connection</button></form><p>Confirmation reads usable chat/models without sending a chat. Import alone does not prove a valid session. This local page expires after five minutes; no cookie value is echoed or saved in host credentials.</p>`)
+        return
+      }
       const googleNotice = manualGoogle ? `<h2>Manual Google sign-in</h2><p>Click the website's Google option yourself, only if the website offers it. Complete sign-in manually in the isolated website browser, not on this helper page. The plugin does not click Google, collect Google passwords, intercept tokens or import cookies for this method. If Google is not offered, cancel; no guest or cookie fallback is started. Confirmation checks usable chat and models, not Google identity. ${mappingRequired ? "The chat map is still missing; Google sign-in cannot repair it or enable confirmation." : "After manual sign-in, open the site's text chat and return here to confirm."}</p>` : ""
       const sessionNotice = `<p>The isolated website browser manages its own session cookies. No cookie extraction or re-import is needed for browser sign-in. This does not import your personal Chrome session, bypass website login, or supply a missing chat map.</p>`
-      const access = mappingRequired
+      const access = pasteCookies ? "Paste your selected-site JSON cookies in the empty field. The isolated website browser starts only after a valid import; Google is not opened or clicked by this method." : mappingRequired
         ? `Do not sign in or import cookies to repair this missing map. ${guestOnly ? "Guest access does not require Google, but cannot supply the missing chat map." : "Website login is separate from plugin mapping."}`
         : importCookies
           ? "Import your own site file below first. The separate fresh browser can remain blank until import; then check the website and complete any required consent manually. Import may still reach a website login gate; it does not guarantee a valid session."
           : manualGoogle ? "Complete Google sign-in manually inside the website only if offered. If unavailable, cancel this setup. Do not enter a password or cookie into this helper."
           : guestOnly ? "Guest access: no Google sign-in is required for this connection. Complete the website's language, welcome and consent screens yourself, then open its text chat." : "Sign in on the website if required. Use its Google option only if offered, or guest access where allowed. Complete the website's language, welcome and consent screens yourself, then open its text chat."
-      res.end(`<!doctype html><meta charset="utf-8"><title>Browser connection</title><h1>${label}: ${mappingRequired ? "browser setup only" : "connect browser"}</h1>${mappingNotice}${googleNotice}${sessionNotice}<h2>Two windows, one connection</h2><ol><li>Keep this local helper page open. It is not Google sign-in and does not accept passwords.</li><li>Switch to the separate website browser window opened by the plugin. It uses an isolated profile, not your personal Chrome profile; an empty browser profile is expected.</li><li>Do not sign in to Chrome or enable Chrome sync. ${access}</li><li>Return here to confirm the session and discover models${mappingRequired ? " after a verified chat map is available; confirmation is currently disabled" : ""}.</li></ol>${cookieForm}<form method="post" action="${route}"><button type="submit"${mappingRequired ? ' disabled aria-disabled="true"' : ""}>Confirm session and discover models</button></form><form method="post" action="${route}/cancel"><button type="submit">Cancel connection</button></form><p>Repeated Connect clicks reuse the same pending setup in this plugin instance. Cancel closes only its temporary browser profile; it does not touch your personal Chrome profile. Confirmation reads the model picker but sends no chat message. A verified selector map is required. This page expires after five minutes.</p>`)
+      res.end(`<!doctype html><meta charset="utf-8"><title>Browser connection</title><h1>${label}: ${mappingRequired ? "browser setup only" : "connect browser"}</h1>${mappingNotice}${googleNotice}${pasteCookies ? "" : sessionNotice}<h2>${pasteCookies ? "Local cookie entry" : "Two windows, one connection"}</h2><ol><li>Keep this local helper page open. It is not Google sign-in and does not accept passwords.</li><li>${pasteCookies ? "After a valid cookie import, switch to the website browser." : "Switch to the separate website browser window opened by the plugin."} It uses an isolated profile, not your personal Chrome profile; an empty browser profile is expected.</li><li>Do not sign in to Chrome or enable Chrome sync. ${access}</li><li>Return here to confirm the session and discover models${mappingRequired ? " after a verified chat map is available; confirmation is currently disabled" : ""}.</li></ol>${cookieForm}<form method="post" action="${route}"><button type="submit"${mappingRequired ? ' disabled aria-disabled="true"' : ""}>Confirm session and discover models</button></form><form method="post" action="${route}/cancel"><button type="submit">Cancel connection</button></form><p>Repeated Connect clicks reuse the same pending setup in this plugin instance. Cancel closes only its temporary browser profile; it does not touch your personal Chrome profile. Confirmation reads the model picker but sends no chat message. A verified selector map is required. This page expires after five minutes.</p>`)
       return
     }
     if (req.method !== "POST" || req.headers.origin !== origin || !isImport && (Number(req.headers["content-length"] || 0) > 0 || req.headers["transfer-encoding"])) {
@@ -67,14 +73,14 @@ export async function confirmationPage({ label, timeoutMs = 300_000, validate, i
       // A missing map is already known before looking at any uploaded file.
       // Reject both methods before parsing or mutating a browser session.
       if (mappingRequired) {
-        recovery(res, 409, "BROWSER_MAPPING_REQUIRED: No cookie file can repair a missing chat map. Cookie import and confirmation are unavailable until the site's reviewed chat map is configured. No cookie import or session validation was performed. Cancel and restart only after the map is implemented.")
+        recovery(res, 409, "BROWSER_MAPPING_REQUIRED: No cookie input can repair a missing chat map. Cookie import and confirmation are unavailable until the site's reviewed chat map is configured. No cookie import or session validation was performed. Cancel and restart only after the map is implemented.")
         return
       }
       if (isImport) {
         if (imported) { recovery(res, 409, "Already imported. Return to the connection page to confirm the existing session, or explicitly cancel this setup."); return }
-        const limit = MAX_COOKIE_BYTES + 4096
-        if (!/^multipart\/form-data;\s*boundary=/i.test(req.headers["content-type"] || "") || Number(req.headers["content-length"] || 0) > limit) {
-          recovery(res, 413, "Use one small JSON cookie file"); return
+        const limit = pasteCookies ? MAX_COOKIE_BYTES * 3 + 1024 : MAX_COOKIE_BYTES + 4096
+        if (!(pasteCookies ? /^application\/x-www-form-urlencoded(?:;|$)/i.test(req.headers["content-type"] || "") : /^multipart\/form-data;\s*boundary=/i.test(req.headers["content-type"] || "")) || Number(req.headers["content-length"] || 0) > limit) {
+          recovery(res, 413, pasteCookies ? "Use one small own-site JSON cookie value" : "Use one small JSON cookie file"); return
         }
         const chunks = []
         let bytes = 0
@@ -85,16 +91,23 @@ export async function confirmationPage({ label, timeoutMs = 300_000, validate, i
         }
         const buffer = Buffer.concat(chunks)
         try {
-          const form = await new Request(`${origin}${route}`, { method: "POST", headers: { "content-type": req.headers["content-type"] }, body: buffer }).formData()
-          const files = form.getAll("cookies")
-          if ([...form.keys()].length !== 1 || files.length !== 1 || typeof files[0]?.text !== "function" || files[0].size > MAX_COOKIE_BYTES) throw new Error("COOKIE_IMPORT_INVALID")
-          await importCookies(await files[0].text())
+          if (pasteCookies) {
+            const form = new URLSearchParams(buffer.toString("utf8"))
+            const values = form.getAll("cookies")
+            if ([...form.keys()].length !== 1 || values.length !== 1 || Buffer.byteLength(values[0]) > MAX_COOKIE_BYTES) throw new Error("COOKIE_IMPORT_INVALID")
+            await importCookies(values[0])
+          } else {
+            const form = await new Request(`${origin}${route}`, { method: "POST", headers: { "content-type": req.headers["content-type"] }, body: buffer }).formData()
+            const files = form.getAll("cookies")
+            if ([...form.keys()].length !== 1 || files.length !== 1 || typeof files[0]?.text !== "function" || files[0].size > MAX_COOKIE_BYTES) throw new Error("COOKIE_IMPORT_INVALID")
+            await importCookies(await files[0].text())
+          }
           imported = true
         } finally { buffer.fill(0); for (const chunk of chunks) chunk.fill(0) }
         res.setHeader("Content-Type", "text/html; charset=utf-8")
         res.end(`<!doctype html><meta charset="utf-8"><p>Imported into the local browser. Check the website, finish any required consent, then confirm. Import alone does not verify login.</p><a href="${route}">Back to confirmation</a>`)
       } else {
-        if (importCookies && !imported) { recovery(res, 409, "Import your site cookie file first, or cancel this setup before choosing the browser/guest connection method."); return }
+        if (importCookies && !imported) { recovery(res, 409, "Import your site cookies first, or cancel this setup before choosing the browser/guest connection method."); return }
         await validate()
         res.end("Browser connected and models discovered. Return to Magpie / OpenCode.")
         finish()

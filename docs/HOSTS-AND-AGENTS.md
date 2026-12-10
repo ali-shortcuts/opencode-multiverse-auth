@@ -6,7 +6,7 @@ All website operations stay browser-only. Host protocols below are **local compa
 
 | Host / use | Implemented surface | Tested here | Not claimed |
 |---|---|---|---|
-| Magpie / OpenCode 1.x | Seven named plugin exports; browser/guest and manual website Google confirmation; model discovery; local fetch bridge; session/agent headers; host actions where available | Hook contracts, installed-package imports and synthetic browser flows | Installed Magpie end-to-end acceptance, every site's authentication/chat |
+| Magpie / OpenCode 1.x | Seven named plugin exports; browser/guest and local cookie-entry confirmation; model discovery; local fetch bridge; session/agent headers; host actions where available | Hook contracts, installed-package imports and synthetic browser flows | Installed Magpie end-to-end acceptance, every site's authentication/chat |
 | OpenCode 2.x | Package-root `setup`; integration methods; live-account local fetch; model refresh; cleanup | Synthetic setup, streamed requests, two turns, account switching, cache and disconnect | Features absent from the 2.x host contract, native website tool calls |
 | Claude Code | **Stdio MCP tool server** exposing browser text advice, model discovery and scoped conversations | Standard MCP SDK handshake/tools/cancellation, installed stdio process, synthetic browser agent flow; installed Claude Code 2.1.337 stdio health check | Replacement of Claude Code's primary Anthropic model, an Anthropic HTTP endpoint, or an actual installed Claude Code session |
 | Other MCP-capable agents | Same local stdio tools | Standard SDK client/server protocol | Every third-party MCP client's behavior/version |
@@ -22,6 +22,10 @@ An agent may use its **host's own** filesystem, shell or other tools, and ask th
 Every chat call requires a stable `agent` label and `conversationId`. Keep the same site, model, agent and exact full host history for continuations. Different agent labels are hashed into separate runtime scopes; only the new user turn is submitted. Exact explicit-ID retries use cache. Uncertain turns are not retried or moved to another model/site/account. Work sharing one profile serializes; this is not a quota-scaling mechanism.
 
 Agent scopes are **logical isolation**, not authentication principals or a security sandbox. The local orchestrator/MCP client is trusted and can choose scope labels. Do not expose this server to untrusted users or let untrusted website output choose another agent's identity.
+
+## Host option two versus explicit CLI authorization
+
+The latest host option two is an empty own-site JSON cookie textarea, not manual Google. It starts no website browser before valid import and stays disabled for missing maps. Explicit CLI --google/--cookies below are separate compatibility paths, not the current second host entry.
 
 ## Local authorization for harness/MCP use
 

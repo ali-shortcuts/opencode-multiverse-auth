@@ -1,6 +1,6 @@
 # Contributing
 
-Read [AGENTS.md](AGENTS.md) first. All upstream interactions must remain browser-UI-only for the seven fixed sites. No official API integration, automatic credential extraction, private-protocol replay, CAPTCHA bypass or invisible provider fallback. The user-authorized cookie-file path only imports scoped own-site JSON into a fresh local browser; it must never become direct Cookie-header HTTP. Conversation continuations must stay scoped, bounded and fail closed on conflict. See docs/SESSIONS.md.
+Read [AGENTS.md](AGENTS.md) first. All upstream interactions must remain browser-UI-only for the seven fixed sites. No official API integration, automatic credential extraction, private-protocol replay, CAPTCHA bypass or invisible provider fallback. The user-authorized second host option is an empty local own-site JSON cookie field; validate before lazy browser launch and never route it to Google. The separate legacy CLI file path also only imports scoped own-site JSON into a fresh local browser; it must never become direct Cookie-header HTTP. Conversation continuations must stay scoped, bounded and fail closed on conflict. See docs/SESSIONS.md.
 
 ## Development
 

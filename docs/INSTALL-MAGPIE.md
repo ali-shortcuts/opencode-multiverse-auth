@@ -78,7 +78,7 @@ node "$INSTALL_ROOT/node_modules/opencode-multiverse-auth/bin/opencode-multivers
 ```
 
 - Exactly seven providers: `duckai`, `g4f`, `askai`, `t3-chat`, `gemma`, `infinall`, `arena`.
-- Two host entries each: browser/permitted guest and manual Google sign-in inside the website, only where actually offered. Option two no longer imports cookies. Duck.ai/Infinall explicitly report unavailable rather than inventing Google support; missing maps still block confirmation.
+- Two host entries each: browser/permitted guest and **Paste own site cookies**. Option two displays an empty local JSON textarea and launches no website browser until valid import. No Google flow or file picker. Missing maps display the empty field disabled and still block import/confirmation.
 - Five default maps are incomplete. G4F has a source-reviewed map but no completed live chat acceptance; Gemma has recorded initial and independent alternate-enabled-UI-model two-turn/cache guest evidence, not Google/cookie/installed-Magpie acceptance.
 - Unmapped browser mode opens setup for inspection, but confirmation fails with `BROWSER_MAPPING_REQUIRED` until a reviewed chat map is configured and the connection restarted. The separate legacy CLI cookie compatibility mode navigates after import. Repeating login/import cannot supply a missing map.
 - A chat map without a reviewed model picker cannot discover models or confirm a session. Discovery fails with `BROWSER_CATALOGUE_UNAVAILABLE`; there is no synthetic `current` model.

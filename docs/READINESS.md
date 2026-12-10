@@ -2,7 +2,7 @@
 
 Date: 2026-12-09. **This is an experimental build, not a completed seven-site integration.** Browser launch, a model menu, synthetic tests and green CI do not establish a completed live conversation.
 
-**Latest local validation:** 475 unit tests / 46 files / 2406 assertions and **117 intercepted Chromium tests** pass, including manual website Google sign-in in the second host method and explicit local CLI/agent authorization. Browser-document, final-render, missing-map and model-selection guards remain covered. These do not change the live website evidence below. The [completion audit](SEVEN-SITE-COMPLETION-AUDIT.md) records each site's root cause, evidence limits, unavailable tests and next permitted action.
+**Latest local validation:** 483 unit tests / 46 files / 2483 assertions and **118 intercepted Chromium tests** pass, including the owner-revised empty cookie field for host option two with lazy website-browser launch. Browser-document, final-render, missing-map and model-selection guards remain covered. These do not change the live website evidence below. The [completion audit](SEVEN-SITE-COMPLETION-AUDIT.md) records each site's root cause, evidence limits, unavailable tests and next permitted action.
 
 Execution order, remaining TODOs and completion criteria are tracked in [COMPLETION-PLAN.md](COMPLETION-PLAN.md). That checklist does not promote unverified website or host paths to ready.
 
@@ -137,7 +137,7 @@ The runtime no longer accepts a stale final-answer candidate when the website re
 
 Programmatic browser navigations no longer treat HTTP error documents as usable pages merely because they contain chat-shaped controls. Document 403/429 are preserved as BROWSER_ACCESS_DENIED/BROWSER_RATE_LIMITED; 401, other HTTP errors, network errors and timeouts have bounded failure paths. Setup cannot falsely connect, catalogue reads cannot turn the same denied DOM into models, and new-chat Send is not reached after access failure. Cookie navigation failures keep the one-mutation/fresh-profile boundary and show a sanitized access reason. No new live probe or access retry was made; these are implementation fixtures, not current website availability evidence. HTTP 200 is not chat acceptance, and later manual/SPA access changes still rely on the reviewed origin/DOM gates. All seven liveChatVerified flags remain false.
 
-## Owner-revised second host method
+## Historical second host method (superseded by cookie entry below)
 
 Host option two is now manual Google sign-in on the website, conditional on real website availability, not cookie import. The plugin opens the fixed site root and does not click Google or receive Google passwords/tokens/cookie files. Duck.ai (guest-only integration) and Infinall (Google not observed in reviewed UI) report BROWSER_GOOGLE_NOT_AVAILABLE before opening a fallback. The existing CLI-only explicit cookie compatibility mode remains separate. Neither manual Google selection nor DOM confirmation proves Google identity or completes a missing chat map; all liveChatVerified flags remain false. Earlier descriptions of a second host cookie method are historical.
 
@@ -148,3 +148,7 @@ The local CLI now accepts `connect <site> --google` without rerouting to cookie 
 ## Connection registry commit/cleanup boundary
 
 A successful atomic rename is now kept distinct from registry cleanup. If lock release fails after the rename, the save returns cleanupPending, the CLI reports bounded BROWSER_CONNECTIONS_CLEANUP_PENDING and preserves the referenced profile. An uncertain close retains the lock rather than permitting concurrent writers. Rename/validation failures still preserve the prior registry and primary error without retry. This fixes a local persistence hazard; it adds no site selectors, login automation, live Google evidence or installed-host acceptance.
+
+## Latest screenshot-directed correction: empty cookie field
+
+The owner replaced host option two again: it is now **Paste own site cookies**, not manual Google. It opens only a nonce-protected local helper containing an empty JSON textarea (no file picker). It validates the complete own-site export before creating a website browser; cookies are then applied before fixed-site navigation. No Google/unrelated cookies, password collection, automatic login or fallback is added. Mapped-site import is one launch/mutation attempt; invalid pre-launch text can be corrected. Missing maps show the empty field disabled and refuse input/confirmation before parsing or launch. Thus Duck.ai's screenshot blocker remains an incomplete chat map, not something cookie entry can fix. The separate explicit CLI Google/file modes remain compatibility paths, not host option two. All live readiness flags remain false.

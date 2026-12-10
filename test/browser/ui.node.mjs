@@ -2164,42 +2164,32 @@ for (const [status, code] of [[403, "BROWSER_ACCESS_DENIED"], [429, "BROWSER_RAT
   })
 }
 
-test("manual Google host method opens the exact website without clicking Google or exposing cookie import", async () => {
+test("Duck host cookie option shows an empty disabled field without launching website or Google on missing map", async () => {
   const { defineBrowserProvider } = await import("../../src/browser/provider.mjs")
-  const context = await browser.newContext()
   const helperContext = await browser.newContext()
-  const target = siteById("arena")
-  let visits = 0, googleClicks = 0
-  await context.exposeBinding("recordGoogleClick", () => { googleClicks++ })
-  await context.route("**/*", (route) => {
-    if (route.request().url() !== target.url) return route.abort()
-    visits++
-    return route.fulfill({ contentType: "text/html", body: '<button onclick="window.recordGoogleClick()">Continue with Google</button><p>Fixture only</p>' })
-  })
   const original = BrowserRuntime.prototype.context
-  BrowserRuntime.prototype.context = async () => context
-  const plugin = await defineBrowserProvider("arena")({})
+  let launches = 0
+  BrowserRuntime.prototype.context = async () => { launches++; throw new Error("must-not-launch") }
+  const plugin = await defineBrowserProvider("duckai")({})
   try {
     const flow = await plugin.auth.methods[1].authorize()
     const page = await helperContext.newPage()
     await page.goto(flow.url)
-    assert.equal(await page.getByRole("heading", { name: "Manual Google sign-in", exact: true }).count(), 1)
+    assert.equal(await page.locator("textarea").count(), 1)
+    assert.equal(await page.locator("textarea").inputValue(), "")
+    assert.equal(await page.locator("textarea").isDisabled(), true)
     assert.equal(await page.locator('input[type="file"], input[type="password"]').count(), 0)
-    assert.equal(await page.getByRole("button", { name: "Confirm session and discover models", exact: true }).isDisabled(), true)
-    assert.equal(context.pages()[0].url(), target.url)
-    assert.equal(visits, 1)
-    assert.equal(googleClicks, 0)
+    assert.equal(launches, 0)
     const origin = new URL(flow.url).origin
-    assert.equal((await fetch(`${flow.url}/cookies`, { method: "POST", headers: { origin } })).status, 403)
+    assert.equal((await fetch(`${flow.url}/cookies`, { method: "POST", headers: { origin }, body: new URLSearchParams({ cookies: "not accepted" }) })).status, 409)
     assert.equal((await fetch(flow.url, { method: "POST", headers: { origin } })).status, 409)
+    assert.equal(launches, 0)
     await page.getByRole("button", { name: "Cancel connection", exact: true }).click()
     await assert.rejects(flow.callback(), /BROWSER_SIGN_IN_CANCELLED/)
-    assert.equal(googleClicks, 0)
   } finally {
     BrowserRuntime.prototype.context = original
     await plugin.dispose()
     await helperContext.close()
-    await context.close()
   }
 })
 
@@ -2247,3 +2237,51 @@ for (const accept of [false, true]) {
     }
   })
 }
+
+test("cookie entry starts no site browser until valid paste, applies before navigation and confirms without chat sends", async () => {
+  const target = siteById("gemma")
+  const context = await browser.newContext()
+  const helperContext = await browser.newContext()
+  let launches = 0, visits = 0, unexpectedVisits = 0
+  await context.route("**/*", async (route) => {
+    const url = route.request().url()
+    if (url !== target.url) { unexpectedVisits++; return route.abort() }
+    visits++
+    assert.equal((await context.cookies(target.url)).some((row) => row.name === "session" && row.value === "fixture-only"), true)
+    return route.fulfill({ contentType: "text/html", body: html() })
+  })
+  const runtime = new BrowserRuntime("gemma", { selectors })
+  runtime.context = async () => { launches++; return context }
+  try {
+    const flow = await runtime.authorize("cookie-paste")
+    const page = await helperContext.newPage()
+    await page.goto(flow.url)
+    assert.equal(launches, 0)
+    assert.equal(context.pages().length, 0)
+    assert.equal(await page.locator("textarea").inputValue(), "")
+    await page.locator("textarea").fill("bad-json")
+    await page.getByRole("button", { name: "Apply cookies and open website", exact: true }).click()
+    await page.getByRole("link", { name: "Back to connection", exact: true }).waitFor()
+    assert.equal(launches, 0)
+    await page.getByRole("link", { name: "Back to connection", exact: true }).click()
+    assert.equal(await page.locator("textarea").inputValue(), "")
+    await page.locator("textarea").fill(JSON.stringify([{ name: "session", value: "fixture-only", domain: "gemmaai.online" }]))
+    await page.getByRole("button", { name: "Apply cookies and open website", exact: true }).click()
+    await page.getByRole("link", { name: "Back to confirmation", exact: true }).waitFor()
+    assert.equal(launches, 1)
+    assert.equal(visits, 1)
+    assert.equal(unexpectedVisits, 0)
+    assert.equal(await page.locator("textarea").count(), 0)
+    await page.getByRole("link", { name: "Back to confirmation", exact: true }).click()
+    assert.equal(await page.locator("textarea").inputValue(), "")
+    await page.getByRole("button", { name: "Confirm session and discover models", exact: true }).click()
+    const result = await flow.callback()
+    assert.equal(result.type, "success")
+    assert.equal(visits, 1)
+    assert.equal(await context.pages()[0].locator(".answer").count(), 0)
+  } finally {
+    await runtime.dispose()
+    await context.close()
+    await helperContext.close()
+  }
+})

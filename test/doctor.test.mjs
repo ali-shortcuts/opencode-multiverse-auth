@@ -14,7 +14,7 @@ test("offline doctor reports unmapped sites honestly and never claims live succe
     expect(report.ok).toBe(false)
     expect(report.sites).toHaveLength(7)
     expect(report.sites.every((site) => site.liveChatVerified === false)).toBe(true)
-    expect(report.sites.every((site) => JSON.stringify(site.authModes) === JSON.stringify(["browser-or-guest", "manual-google-on-website"]))).toBe(true)
+    expect(report.sites.every((site) => JSON.stringify(site.authModes) === JSON.stringify(["browser-or-guest", "paste-own-site-cookies"]))).toBe(true)
     expect(report.sites.find((site) => site.id === "duckai").manualGoogleStatus).toBe("not-offered")
     expect(report.sites.find((site) => site.id === "infinall").manualGoogleStatus).toBe("not-observed")
     expect(report.sites.find((site) => site.id === "g4f").mappingReady).toBe(true)

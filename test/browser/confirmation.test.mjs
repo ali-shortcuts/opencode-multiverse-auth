@@ -137,3 +137,30 @@ test("manual Google helper explains user-only sign-in and never accepts a cookie
     expect((await fetch(helper.url, { method: "POST", headers: { origin: new URL(helper.url).origin } })).status).toBe(409)
   } finally { helper.cancel() }
 })
+
+test("cookie paste is an empty same-origin field, accepts only one bounded value and never reflects secrets", async () => {
+  const values = []
+  const helper = await confirmationPage({ label: "Fixture site", pasteCookies: true, importCookies: async (text) => values.push(text), validate: async () => {} })
+  const origin = new URL(helper.url).origin
+  const send = (body, headers = {}) => fetch(`${helper.url}/cookies`, { method: "POST", headers: { origin, ...headers }, body })
+  try {
+    const html = await (await fetch(helper.url)).text()
+    expect(html).toContain('<textarea id="site-cookies"')
+    expect(html).toContain('required></textarea>')
+    expect(html).not.toContain('type="file"')
+    expect((await send(new URLSearchParams({ cookies: "private-value" }), { origin: "https://unrelated.test" })).status).toBe(403)
+    expect((await send(new URLSearchParams([["cookies", "a"], ["cookies", "b"]]))).status).toBe(409)
+    expect((await send(new URLSearchParams({ cookies: "a", extra: "b" }))).status).toBe(409)
+    expect((await send(new URLSearchParams({ cookies: "x".repeat(65537) }))).status).toBe(409)
+    expect((await send("arbitrary", { "content-type": "text/plain" })).status).toBe(413)
+    expect(values).toEqual([])
+    const result = await send(new URLSearchParams({ cookies: "fixture-secret-not-reflected" }))
+    expect(result.status).toBe(200)
+    expect(await result.text()).not.toContain("fixture-secret-not-reflected")
+    expect(values).toEqual(["fixture-secret-not-reflected"])
+    expect((await send(new URLSearchParams({ cookies: "second" }))).status).toBe(409)
+    expect(await (await fetch(helper.url)).text()).not.toContain("fixture-secret-not-reflected")
+    expect((await fetch(helper.url, { method: "POST", headers: { origin } })).status).toBe(200)
+    await helper.completion
+  } finally { helper.cancel() }
+})

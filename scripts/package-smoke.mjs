@@ -23,8 +23,8 @@ for (const plugin of Object.values(plugins)) {
   const hook = await plugin({})
   try {
     assert.equal(hook.auth.methods.length, 2)
-    assert.match(hook.auth.methods[1].label, /Manual Google sign-in/)
-    assert.doesNotMatch(hook.auth.methods[1].label, /cookie|import/i)
+    assert.match(hook.auth.methods[1].label, /Paste own site cookies/)
+    assert.doesNotMatch(hook.auth.methods[1].label, /Google/)
     assert.ok(hook.auth.methods.every((method) => method.type === "oauth" && typeof method.authorize === "function"))
   }
   finally { await hook.dispose() }
