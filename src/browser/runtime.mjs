@@ -77,6 +77,20 @@ export class BrowserRuntime {
   }
   async authorize(mode = "browser") {
     if (!["browser", "cookies"].includes(mode)) throw new Error("INVALID_BROWSER_AUTH_MODE")
+    if (this.disposed) throw new Error("BROWSER_RUNTIME_CLOSED")
+    if (this.authorization) {
+      if (this.authorization.mode !== mode) throw new Error("BROWSER_SIGN_IN_IN_PROGRESS: finish or cancel the existing browser connection before changing methods")
+      return this.authorization.opening
+    }
+    const opening = this.#authorizeFresh(mode)
+    const pending = this.authorization = { mode, opening }
+    const release = () => { if (this.authorization === pending) this.authorization = null }
+    // Retain the same flow until its callback settles, including startup and
+    // failure cleanup. Repeated host clicks must not create more Chrome setups.
+    opening.then((flow) => flow.callback().then(release, release), release).catch(release)
+    return opening
+  }
+  async #authorizeFresh(mode) {
     // A missing chat map must not prevent the owner from opening the site.
     // It still blocks confirmation: browser access is not a working chat bridge.
     let mappingRequired = false
@@ -91,12 +105,14 @@ export class BrowserRuntime {
       throw error
     }
     try {
+      if (this.disposed) throw new Error("BROWSER_RUNTIME_CLOSED")
       const page = context.pages()[0] || await context.newPage()
       // Cookie mode imports before navigating the provider; no pre-import
       // anonymous session is silently combined with the supplied session.
       if (mode === "browser") await page.goto(this.site.url, { waitUntil: "domcontentloaded", timeout: 45_000 })
+      if (this.disposed) throw new Error("BROWSER_RUNTIME_CLOSED")
       const helper = await confirmationPage({
-        label: this.site.label, mappingRequired,
+        label: this.site.label, mappingRequired, guestOnly: this.site.id === "duckai",
         ...(mode === "cookies" ? { importCookies: createSiteCookieImporter(context, page, this.site) } : {}),
         validate: async () => {
           for (const candidate of context.pages()) {
@@ -111,6 +127,7 @@ export class BrowserRuntime {
           throw new Error("BROWSER_NOT_READY")
         }
       })
+      if (this.disposed) { helper.cancel(); throw new Error("BROWSER_RUNTIME_CLOSED") }
       this.helpers.add(helper)
       const completed = helper.completion.then(() => ({
         type: "success", access: profile, refresh: `browser:${this.site.id}`, expires: 0
@@ -126,7 +143,7 @@ export class BrowserRuntime {
         url: helper.url, method: "auto",
         instructions: (mappingRequired ? "Chat integration is not configured for this site. The browser can be used for sign-in/inspection, but confirmation cannot connect models until a selector map is configured and the connection restarted. See docs/BROWSER-MAPPING.md. " : "") + (mode === "cookies"
           ? "Select your own site's JSON cookie file on the local helper page. It is imported only into the separate browser, never into host credentials or an API client. Check the website, then confirm to discover models. Never provide Google cookies or share this file in chat."
-          : "Use the separate browser. Choose Google on the website where offered, or guest mode where permitted. Confirm on the local helper page to discover the session's models. No registration is forced on guest sites."),
+          : (this.site.id === "duckai" ? "Guest access: no Google sign-in is required. " : "Sign in on the website where required; use its Google option only if offered, or guest access where allowed. ") + "The plugin uses a separate isolated browser profile, not your personal Chrome profile. Do not sign in to Chrome or enable browser sync. Keep the helper page open and finish website welcome/language/consent screens in the separate window before confirming. Repeated connection clicks reuse this pending setup; use Cancel connection on the helper to abandon it."),
         callback: () => completed
       }
     } catch {

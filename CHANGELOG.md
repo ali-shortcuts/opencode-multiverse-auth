@@ -1,5 +1,8 @@
 # Unreleased — observed Gemma guest flow and browser stability
 
+- Reuse repeated same-method authorization calls in one runtime until the pending flow settles, avoiding duplicate fresh Chrome setups. Refuse method changes while pending and new authorization after disposal; release the slot after failure/cancellation/completion.
+- Clarify the two-window isolated-profile workflow and website login versus Chrome setup. Label unmapped sites setup-only, disable impossible confirmation while retaining server rejection, and describe Duck.ai guest access without implying required Google login. Add a nonce/same-origin empty-POST Cancel connection action that triggers pending-profile cleanup without touching the personal browser. This does not complete missing site mappings.
+
 - Add an opt-in isolated installed-Claude-Code stdio health smoke. Actual Linux client 2.1.337 recognizes the installed MCP server as Connected; this is not an authenticated live-tool session and adds no client/official provider dependency to the package.
 
 - Apply reviewed picker-type replacement consistently across saved configuration, caller overrides and site defaults. Validate both configuration layers before merging so overrides cannot hide malformed fields. Add all-seven-site regressions and actual runtime/two-turn/cache coverage for both replacement directions.

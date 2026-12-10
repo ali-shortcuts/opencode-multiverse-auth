@@ -2,7 +2,7 @@
 
 Date: 2026-12-09. **This is an experimental build, not a completed seven-site integration.** Browser launch, a model menu, synthetic tests and green CI do not establish a completed live conversation.
 
-**Latest local validation:** 420 unit tests and 85 Chromium synthetic tests pass after layered picker-configuration and native-selection fixes. These do not change the live website evidence below.
+**Latest local validation:** 426 unit tests and 87 Chromium synthetic tests pass after pending-authorization reuse and connection-helper clarification. These do not change the live website evidence below.
 
 Execution order, remaining TODOs and completion criteria are tracked in [COMPLETION-PLAN.md](COMPLETION-PLAN.md). That checklist does not promote unverified website or host paths to ready.
 
@@ -90,3 +90,11 @@ Native selection now confirms the actual selected option and refuses a website r
 A separately installed Linux Claude Code **2.1.337** successfully recognized this build's installed MCP stdio executable as **Connected** via its actual `mcp add` / `mcp list` commands. The reproducible opt-in `scripts/claude-code-smoke.mjs` passed with a disposable empty project, isolated HOME/client configuration, no inherited credentials and an empty Multiverse configuration. No model prompt, login or browser action was invoked; no production dependency was added. This advances installed-client configuration/health evidence only. An authenticated four-tool/live-website client session remains unverified, as do the other host/site acceptance gates. The earlier English/harness checkpoint above describes the historical state before this client smoke.
 
 Final installed-client smoke guards also pass: missing/invalid paths produce bounded redacted failures; a non-Claude executable is rejected and the disposable project/configuration is removed. Latest unit total: **420 tests / 41 files / 2014 assertions**. The 85-test Chromium result above is unchanged; subsequent edits affect the optional client smoke/tests and documentation only.
+
+## Connection-window and setup-only checkpoint
+
+User-reported local helper screens distinguished missing-map warnings from the separate website browser's first-visit setup. A new regression reproduced eight simultaneous authorization calls opening eight profiles; the runtime now retains one pending same-method flow/profile/helper and rejects method switching until it settles. Failure/cancellation/completion releases the slot; a disposed runtime refuses a fresh setup. The scope is one runtime instance, not a global browser/session lock.
+
+Helper instructions now distinguish local confirmation, isolated website login and personal Chrome setup. Duck.ai describes guest access. Unmapped methods explicitly advertise setup-only before launching and disable the impossible confirmation button; server-side mapping rejection remains. A protected Cancel connection POST settles only that pending flow and triggers its existing cleanup. No personal Chrome profile is attached or copied. G4F language/welcome/consent handling remains manual, not an overlay bypass.
+
+Validation: **426 unit tests / 42 files / 2068 assertions**, typecheck/build and **87 intercepted Chromium tests** pass. Browser fixtures cover repeated Connect sharing one helper, successful model confirmation without Send, disabled unmapped confirmation, and cancellation closing only the isolated website context while leaving the helper browser open. No Google login or real website acceptance was tested; all missing-map and live-site limitations above remain.

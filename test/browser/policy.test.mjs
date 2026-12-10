@@ -134,7 +134,9 @@ test("every website exposes exactly two browser methods without promising unavai
       expect(plugin.auth.methods.every((method) => method.type === "oauth")).toBe(true)
       expect(plugin.auth.methods[1].label).toContain("Import own site cookies")
       if (site.id === "duckai") expect(plugin.auth.methods[0].label).toContain("Guest (no registration)")
-      else expect(plugin.auth.methods[0].label).toMatch(/Google (?:if available|where offered)/)
+      else expect(plugin.auth.methods[0].label).toContain("isolated browser")
+      expect(plugin.auth.methods[0].label).not.toContain("Google")
+      expect(plugin.auth.methods[0].label.includes("chat map missing")).toBe(!Object.keys(site.selectors).length)
       expect(plugin.auth.methods[0].label).not.toContain("Continue with Google")
     } finally { await plugin.dispose() }
   }

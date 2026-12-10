@@ -4,7 +4,7 @@ import { MAX_COOKIE_BYTES } from "./cookies.mjs"
 
 // Browser sign-in receives an empty confirmation only. The explicitly chosen
 // cookie-import flow additionally accepts one bounded file on loopback only.
-export async function confirmationPage({ label, timeoutMs = 300_000, validate, importCookies, mappingRequired = false }) {
+export async function confirmationPage({ label, timeoutMs = 300_000, validate, importCookies, mappingRequired = false, guestOnly = false }) {
   const nonce = randomBytes(32).toString("hex")
   const route = `/${nonce}`
   let settle, fail, settled = false, checking = false, imported = false, timer, origin
@@ -23,14 +23,16 @@ export async function confirmationPage({ label, timeoutMs = 300_000, validate, i
     res.setHeader("Content-Security-Policy", "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
     res.setHeader("X-Content-Type-Options", "nosniff")
     const isImport = req.url === `${route}/cookies` && typeof importCookies === "function"
-    if (req.headers.host !== new URL(origin).host || req.url !== route && !isImport || req.headers.origin && req.headers.origin !== origin) {
+    const isCancel = req.url === `${route}/cancel`
+    if (req.headers.host !== new URL(origin).host || req.url !== route && !isImport && !isCancel || req.headers.origin && req.headers.origin !== origin) {
       res.writeHead(403).end("Forbidden"); return
     }
-    if (req.method === "GET" && !isImport) {
+    if (req.method === "GET" && !isImport && !isCancel) {
       res.setHeader("Content-Type", "text/html; charset=utf-8")
-      const mappingNotice = mappingRequired ? `<h2>Chat integration not configured</h2><p>BROWSER_MAPPING_REQUIRED: The website browser is open for sign-in and inspection only. This is not a successful plugin connection. Configure a selector map using docs/BROWSER-MAPPING.md, then cancel and restart the connection. Repeated sign-in or cookie import will not fix the missing map.</p>` : ""
+      const mappingNotice = mappingRequired ? `<h2>Chat integration not configured</h2><p>BROWSER_MAPPING_REQUIRED: This is not a Google sign-in error. The website browser is open for sign-in and inspection only. This is not a successful plugin connection. Configure a selector map using docs/BROWSER-MAPPING.md, then cancel and restart the connection. Repeated sign-in or cookie import will not fix the missing map.</p>` : ""
       const cookieForm = importCookies ? `<h2>Import your own site-session cookies</h2><p>Choose a JSON cookie export for this site only. Never upload Google cookies or another person's session. The file is imported only into the local isolated browser, not saved in host credentials or sent to a remote API. Prefer browser sign-in if unsure.</p><form method="post" action="${route}/cookies" enctype="multipart/form-data"><input type="file" name="cookies" accept=".json,application/json" required><button>Import into local browser</button></form>` : ""
-      res.end(`<!doctype html><meta charset="utf-8"><title>Browser connection</title><h1>${label}: connect browser</h1>${mappingNotice}<p>Use the separate browser window opened by the plugin. Choose Google on the site if offered, or guest access where allowed. Never provide passwords here.</p>${cookieForm}<p>Complete consent and open a text chat in that window.</p><form method="post" action="${route}"><button>Confirm session and discover models</button></form><p>Confirmation reads the model picker but sends no chat message. A verified selector map is required. This page expires after five minutes.</p>`)
+      const access = guestOnly ? "Guest access: no Google sign-in is required for this connection." : "Sign in on the website if required. Use its Google option only if offered, or guest access where allowed."
+      res.end(`<!doctype html><meta charset="utf-8"><title>Browser connection</title><h1>${label}: ${mappingRequired ? "browser setup only" : "connect browser"}</h1>${mappingNotice}<h2>Two windows, one connection</h2><ol><li>Keep this local helper page open. It is not Google sign-in and does not accept passwords.</li><li>Switch to the separate website browser window opened by the plugin. It uses an isolated profile, not your personal Chrome profile; an empty browser profile is expected.</li><li>Do not sign in to Chrome or enable Chrome sync. ${access} Complete the website's language, welcome and consent screens yourself, then open its text chat.</li><li>Return here to confirm the session and discover models${mappingRequired ? " after a verified chat map is available; confirmation is currently disabled" : ""}.</li></ol>${cookieForm}<form method="post" action="${route}"><button type="submit"${mappingRequired ? ' disabled aria-disabled="true"' : ""}>Confirm session and discover models</button></form><form method="post" action="${route}/cancel"><button type="submit">Cancel connection</button></form><p>Repeated Connect clicks reuse the same pending setup in this plugin instance. Cancel closes only its temporary browser profile; it does not touch your personal Chrome profile. Confirmation reads the model picker but sends no chat message. A verified selector map is required. This page expires after five minutes.</p>`)
       return
     }
     if (req.method !== "POST" || req.headers.origin !== origin || !isImport && (Number(req.headers["content-length"] || 0) > 0 || req.headers["transfer-encoding"])) {
@@ -39,6 +41,12 @@ export async function confirmationPage({ label, timeoutMs = 300_000, validate, i
     if (checking || settled) { res.writeHead(409).end("Operation already in progress"); return }
     checking = true
     try {
+      if (isCancel) {
+        res.setHeader("Content-Type", "text/plain; charset=utf-8")
+        res.end("Connection cancelled. Return to your host. Only this pending setup is being closed; your personal Chrome profile is unchanged.")
+        finish(new Error("BROWSER_SIGN_IN_CANCELLED"))
+        return
+      }
       if (isImport) {
         if (imported) { res.writeHead(409).end("Already imported. Confirm the session or start a new connection."); return }
         const limit = MAX_COOKIE_BYTES + 4096

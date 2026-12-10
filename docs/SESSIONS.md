@@ -10,6 +10,18 @@ The plugin opens a visible browser with an isolated site/account profile. Select
 
 Duck.ai explicitly labels this method Guest (no registration). Guest eligibility does not establish free/unlimited chat. Infinall's observed UI was email-only; do not invent Google availability. Follow each website's normal access requirements.
 
+### Why two browser windows appear
+
+The host opens a short-lived loopback helper in your default browser. The plugin separately opens the selected website in its own isolated Chrome/Edge profile. Those two windows belong to one connection attempt. The helper is neither Google login nor a provider error page, and your personal Chrome session is not imported or attached. Do not sign in to Chrome, enable sync or expect the personal profile's Google session to appear automatically. Website Google login, when offered, happens inside the isolated website window.
+
+A website can show a first-visit language, welcome or consent screen in that clean profile (for example G4F's Language Selection page). Finish normal website setup yourself; the plugin does not remove/force-click overlays or accept consent for you. A mapping warning is different: `BROWSER_MAPPING_REQUIRED` means the adapter's chat map is missing, not that Google rejected your account. Login retries cannot supply that map.
+
+Unmapped methods are labelled **Open website setup (chat map missing)** before launching. Their helper clearly says setup-only and disables confirmation; direct confirmation POSTs still fail closed. Both connection choices remain available for explicitly chosen setup/inspection. Default Duck.ai setup describes guest access, not a required Google login.
+
+Repeated same-method Connect requests reuse one pending flow/profile/helper **within the same BrowserRuntime/plugin instance**, including while Chrome starts. Switching between browser and cookie methods while pending is refused with `BROWSER_SIGN_IN_IN_PROGRESS`; finish or cancel the existing flow first. This is not cross-process locking: separate host processes/instances, or an explicit fresh connection after completion/cancellation, can still create separate isolated profiles. Reusing a pending flow does not migrate a previously saved account or reuse a personal browser.
+
+**Cancel connection** on the helper cancels that pending setup and triggers its normal temporary-profile cleanup. It does not close the default/personal Chrome window, delete saved profiles or revoke website sessions. Cancellation is a nonce-scoped, same-origin empty POST; GETs, foreign origins and request bodies are refused. Cancellation does not provide automatic retry or quota rotation.
+
 ### Own-site JSON cookie import
 
 This is not an HTTP Cookie transport. The file seeds a **fresh isolated browser**, and all discovery/chat still use UI.

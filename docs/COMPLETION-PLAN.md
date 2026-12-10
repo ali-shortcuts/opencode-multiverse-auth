@@ -145,6 +145,14 @@ The plan/documentation follow-up passed typecheck/build, 413 unit tests (39 file
 - [x] Revalidate typecheck/build, 420 unit tests (41 files, 2014 assertions, including optional-client smoke failure/cleanup guards) and all 85 intercepted Chromium tests.
 - [ ] Remaining S/A/H live gates above: unchanged; this audit does not supply missing website/account/client access.
 
+## Reported connection-window follow-up
+
+- [x] Reproduce repeated pending Connect calls creating duplicate profiles and replace them with same-mode reuse in one runtime instance.
+- [x] Refuse changing methods during a pending connection; allow an explicit fresh attempt only after settlement. Keep account/profile isolation and all no-replay rules.
+- [x] Distinguish the local helper, isolated website window, website Google login and personal Chrome setup. Label unmapped methods setup-only before launch; disable their impossible confirmation while preserving server-side refusal.
+- [x] Add protected local cancellation and test that it closes only the pending website setup, not the helper/personal browser.
+- [x] Validate typecheck/build, 426 unit tests (42 files, 2068 assertions) and 87 intercepted Chromium tests. Missing live maps remain open; these UI/lifecycle fixes do not establish site acceptance.
+
 ## Execution stops and dependencies
 
 Current environment can edit/test/package the implementation and use GitHub CI. Direct outbound access is restricted to the configured code/package hosts; there is no account-authorized graphical website session, installed Magpie session or authenticated Claude Code session here. An isolated installed Claude Code offline health check is now available and passed, as recorded in H4a; it cannot perform the blocked live gates. Existing CI public-review jobs provide narrow research only, not a substitute for account access. Repeating them without a new hypothesis does not complete a missing map.
