@@ -2,11 +2,15 @@
 
 Magpie / OpenCode connections for **Duck.ai, G4F Chat, AskAI.free, T3 Chat, Gemma AI, Infinall and Arena**. No official upstream API integration, API keys, email/password collection, cookie paste, or private-protocol replay. Every site has two host connection choices: browser/guest and explicit own-site JSON cookie import **into that local browser**, never into an HTTP client.
 
-> **Status: browser bridge implementation, not seven live-verified integrations.** See the [current seven-site readiness summary (Persian)](docs/READINESS.md). Public pages were reviewed on 2026-12-09. G4F has a source-reviewed map with a live-observed sidebar-control correction; Gemma now has a default map validated by one guest two-turn/same-tab runtime flow; the other five still require a verified DOM map before connection. All seven still require remaining live acceptance tests. Do not upgrade expecting them all to work out of the box. See the detailed [Persian mapping and implementation guide](docs/BROWSER-MAPPING.md) and [test evidence](docs/TESTING.md).
+> **Status: browser bridge implementation, not seven live-verified integrations.** See the [current seven-site readiness summary](docs/READINESS.md). Public pages were reviewed on 2026-12-09. G4F has a source-reviewed map with a live-observed sidebar-control correction; Gemma now has a default map validated by one guest two-turn/same-tab runtime flow; the other five still require a verified DOM map before connection. All seven still require remaining live acceptance tests. Do not upgrade expecting them all to work out of the box. See the detailed [mapping and implementation guide](docs/BROWSER-MAPPING.md) and [test evidence](docs/TESTING.md).
 
-The later [seven-site clean-browser review (Persian)](docs/PUBLIC-UI-REVIEW.md) obtained public DOM evidence from six sites in CI; T3 returned HTTP 429. Public-page access is not successful sign-in/chat. Later guest research verified a two-turn Gemma runtime flow with same-tab continuation and cached repeat; Duck.ai still has no confirmed final reply. G4F UI catalogue discovery passes but an overlay blocked the new chat action. Other runtime flows and seven-site acceptance remain outstanding (see the report).
+The later [seven-site clean-browser review](docs/PUBLIC-UI-REVIEW.md) obtained public DOM evidence from six sites in CI; T3 returned HTTP 429. Public-page access is not successful sign-in/chat. Later guest research verified a two-turn Gemma runtime flow with same-tab continuation and cached repeat; Duck.ai still has no confirmed final reply. G4F UI catalogue discovery passes but an overlay blocked the new chat action. Other runtime flows and seven-site acceptance remain outstanding (see the report).
 
 For the new two-path sign-in, automatic session model discovery and stable conversation IDs, see [session and conversation guide](docs/SESSIONS.md).
+
+## Completion roadmap
+
+Follow the [execution plan and TODO checklist](docs/COMPLETION-PLAN.md) for per-site blockers, live acceptance gates, installed-host verification and CI-checked delivery. Completed shared code is not the same as completed live acceptance.
 
 ## Hosts, agents and language
 
@@ -31,7 +35,7 @@ Agents retain their host's own tools. Website chat stays text-only; native tool 
 
 ## Installation
 
-For the owner-operated v6 test build, use the packed artifact and [Persian Magpie installation guide](docs/INSTALL-MAGPIE.md). The owner has chosen to perform live acceptance after merge; merging this test baseline does not certify the missing mappings or publish v6 on npm.
+For the owner-operated v6 test build, use the packed artifact and [Magpie installation guide](docs/INSTALL-MAGPIE.md). The owner has chosen to perform live acceptance after merge; merging this test baseline does not certify the missing mappings or publish v6 on npm.
 
 Requires Node.js 20+, a local graphical desktop, and installed Chrome or Edge. The package depends on `playwright-core`; it does **not** download a browser at install time. Do not use your everyday browser's profile directory. Google may refuse an automation-controlled browser; this package does not bypass that restriction.
 

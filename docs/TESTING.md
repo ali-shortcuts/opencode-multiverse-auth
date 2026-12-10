@@ -283,3 +283,9 @@ Final validation: **413 unit tests / 39 files / 1918 assertions**, typecheck/bui
 ## 2026-12-09 — pre-merge cross-platform CI correction
 
 The first pushed final-head run passed Linux, synthetic Chromium and installed-package/MCP smoke, but the new launch-cleanup fixture failed on macOS/Windows because its temporary root was not canonicalized. Production intentionally refuses symlinked/noncanonical profile roots. The fixture now resolves its temporary root with realpath, matching the existing profile-isolation fixtures; no production profile safeguard or test was disabled. CI is rerun on the corrected head before merge.
+
+## Completion-plan delivery checkpoint
+
+Added `COMPLETION-PLAN.md` with per-site TODOs, shared live acceptance criteria, installed-host gates, explicit access dependencies and CI-checked delivery steps. README now links the plan and no longer labels English guides as Persian. No production behavior or live readiness flags changed.
+
+Revalidated this documentation head locally: typecheck/build, **413 unit tests / 39 files / 1919 assertions**, **81 intercepted Chromium tests**, separate installed-tarball public imports/real MCP stdio/strict TypeScript consumer and production audit (zero known vulnerabilities) all pass. The extra assertion comes from the documentation-link check for the new Markdown file. No live website prompts, login attempts, retries or fresh public-review workflows were run. Live/installed-client checklist gates remain incomplete.

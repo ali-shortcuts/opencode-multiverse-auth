@@ -1,0 +1,143 @@
+# Seven-site completion plan and TODO
+
+Planning baseline: 2026-12-09. This is an execution checklist, not a claim of finished integrations. Read [READINESS.md](READINESS.md) for the evidence ledger and [BROWSER-MAPPING.md](BROWSER-MAPPING.md) for mapping rules. PR 23 merged the experimental implementation in `2a63f6d`; it did not complete live acceptance.
+
+## Definition of done
+
+A checked implementation task is not a checked live-site task. An unchecked item remains incomplete even if CI passes. Complete the site rows and host gates below before describing the product as seven-site ready. Record a privacy-safe evidence reference for every acceptance result: commit, date, browser/host versions, connection mode, observed outcome, conversation/tab reuse and dispatch count. Do not store account identifiers, cookies, raw conversations or network payloads in this repository.
+
+Status vocabulary: **implemented** (code covered by local tests), **observed** (narrow live evidence), **pending** (no qualifying evidence), **blocked** (specific prerequisite missing), **not offered** (observed absence, not a passed login test). Never convert blocked or not offered into passed.
+
+## Phase 1 — protect the baseline
+
+- [x] Restrict providers to Duck.ai, G4F, AskAI, T3, Gemma, Infinall and Arena.
+- [x] Use browser UI only; remove upstream API adapters and private HTTP replay.
+- [x] Implement browser/guest and explicit own-site cookie import into isolated profiles.
+- [x] Implement dynamic UI catalogue discovery, confirmed selection and exact same-conversation continuation.
+- [x] Implement scoped identities, uncertain-dispatch guards, cancellation, bounded queues and safe local configuration.
+- [x] Implement Magpie/OpenCode adapters, typed JavaScript harness and local stdio MCP tools.
+- [x] Validate the merged implementation with 413 unit tests, 81 intercepted Chromium tests, installed-package smoke and cross-platform CI.
+- [x] Preserve experimental readiness and all earlier unknown dispatch outcomes in documentation.
+
+These checks describe implemented mechanisms, not successful operation on every real website.
+
+## Phase 2 — complete the seven website drivers
+
+Work only with reviewed visible UI. For each site: obtain an accessible allowed session, inspect the final-answer/completion/error DOM, add focused intercepted fixtures, implement the minimum verified driver, then run the acceptance matrix in Phase 3. Do not promote speculative selectors to defaults.
+
+### S1 — Duck.ai
+
+- [x] Observe six enabled menu choices and preservation of the checked model without sending.
+- [ ] Review final-assistant, busy/terminal and error selectors from an actual accessible session.
+- [ ] Complete and fixture-test the custom model picker and full chat map.
+- [ ] Verify one complete runtime reply and exact same-tab follow-up under a separately authorized, non-replayed scenario.
+- [ ] Complete the applicable Phase 3 gates.
+
+**Boundary:** earlier OK/READY outcomes are uncertain; the cancelled PING run `48366464268` has unknown dispatch. Never resend those scenarios, change models/accounts to replay them, or infer success from later idle preparation. No Google login is invented for this site.
+
+### S2 — G4F
+
+- [x] Review a native-select default map and observe the live catalogue.
+- [ ] Obtain normally actionable controls without iframe/overlay interception.
+- [ ] If the supported UI has moved, review its actual frame/control layout and add a dedicated fixture before changing the driver.
+- [ ] Verify complete response, same-tab follow-up and the Phase 3 gates.
+
+**Boundary:** no forced clicks, overlay removal, unsupported-frame guessing or hidden protocol fallback. If the page remains obstructed, retain blocked status.
+
+### S3 — AskAI
+
+- [x] Observe the public form, later chat controls and trial/email offers.
+- [ ] Establish a permitted usable chat session; do not activate a trial or create an account automatically.
+- [ ] Review editable composer, model picker, New Chat, final answer, completion and error controls.
+- [ ] Add the verified map, fixtures and all applicable Phase 3 evidence.
+
+**Boundary:** observed IDs and a landing-page form submission are not a functioning chat map.
+
+### S4 — T3 Chat
+
+- [ ] Obtain permitted access after the earlier HTTP 429 restriction is resolved.
+- [ ] Review a complete UI mapping and implement fixture-tested controls.
+- [ ] Complete all applicable Phase 3 gates.
+
+**Boundary:** no automatic retry loop, session rotation, challenge solving or quota bypass. The earlier 429 is not evidence of usable chat.
+
+### S5 — Gemma
+
+- [x] Review default final-answer/reasoning separation and the custom model picker.
+- [x] Observe two exact guest runtime replies in the same tab/conversation, two sends and a cached repeat without a third send (`48361249310`).
+- [ ] Verify a second actually enabled model in a separate authorized scenario.
+- [ ] Verify Google where offered and own-site cookie import independently.
+- [ ] Complete installed-host acceptance and remaining Phase 3 gates.
+
+**Boundary:** the existing narrow guest result does not establish authenticated or all-model readiness. Earlier uncertain scenarios remain unreplayed.
+
+### S6 — Infinall
+
+- [x] Observe an email sign-in gate; Google was not observed in that UI.
+- [ ] Obtain an allowed authenticated browser session without collecting credentials in chat or source files.
+- [ ] Review authenticated model/chat controls and implement a fixture-tested map.
+- [ ] Complete all applicable Phase 3 gates; label Google not offered unless later actually observed.
+
+**Boundary:** do not substitute an API endpoint or automate account creation/email login.
+
+### S7 — Arena
+
+- [x] Observe a public composer and a Send attempt opening the Google/email login dialog.
+- [ ] Obtain a permitted authenticated session, with manual website Google login if offered.
+- [ ] Review a single-response text-chat mode, model choices, final answer and completion/error controls.
+- [ ] Add the verified map and fixtures; complete the Phase 3 gates.
+
+**Boundary:** review conversation-sharing terms before any non-sensitive live scenario. No confidential prompts, compare-mode guessing or automated login.
+
+## Phase 3 — per-site acceptance matrix
+
+Apply every row to all seven sites. Record guest as not offered where unavailable; Google as not offered only with direct UI evidence. Cookie import remains a separate required test, not proof inferred from browser login. If a required access mode cannot be exercised, report the restricted supported scope rather than claiming full acceptance.
+
+- [ ] **A1 Access:** browser opens the fixed origin in an isolated profile; manual login or allowed guest session succeeds. No unrelated profile is touched.
+- [ ] **A2 Cookies:** a fresh profile imports only the selected site's own cookies, reaches the actual usable website session and discovers models. No secrets appear in logs/artifacts.
+- [ ] **A3 Catalogue:** enabled session-specific models appear in the host; disabled/Upgrade entries are excluded; refresh preserves the current selection and does not send.
+- [ ] **A4 Selection:** choose one actual enabled model and confirm its checked state; separately verify another enabled model when available. Do not equate labels with independently verified backend identities.
+- [ ] **A5 Response:** one authorized non-sensitive request yields a complete final answer through BrowserRuntime, excluding reasoning/errors; record the actual dispatch count.
+- [ ] **A6 Continuation:** send only the new turn in the exact same account/model/tab/conversation; the reply demonstrates context. A repeat of a completed request returns cache with no additional Send.
+- [ ] **A7 Lifecycle:** cancellation/close/model refresh behave as documented in the installed host. Never retry a real uncertain turn to test cancellation; use fixtures for destructive timeout cases.
+- [ ] **A8 Evidence:** add sanitized references to READINESS and the evidence ledger; only then revise readiness claims.
+
+## Phase 4 — installed hosts and agents
+
+Run after at least one site is accepted through the real runtime. Repeat model-list, new-chat and exact-continuation checks for every site claimed supported by each host.
+
+- [ ] **H1 Magpie:** install the packed build; verify both connection choices, discovered model list, full reply, exact follow-up, cache, refresh and cancellation in the actual client.
+- [ ] **H2 OpenCode 1.x:** verify the installed server/plugin entry point and actual client version, not just hook unit tests.
+- [ ] **H3 OpenCode 2.x:** verify root setup, streamed Request cancellation, account switching and conversation identity in the actual client.
+- [ ] **H4 Claude Code:** load the stdio MCP configuration in the actual client; exercise sites/models/chat/close tools. Do not claim primary-model replacement or Anthropic API compatibility.
+- [ ] **H5 Agent harness:** exercise the installed typed harness with a real accepted profile; verify two logical agents cannot reuse one another's conversation. Agent labels are not an authentication boundary.
+- [ ] **H6 DeepSeek harness:** identify the actual product/version and integration contract before implementation. Until identified, retain blocked status; website DeepSeek model availability is a separate question, not an eighth provider.
+
+Protocol, installed-package and synthetic host tests already pass; none checks these real-client boxes by itself.
+
+## Phase 5 — regression, delivery and truthful closure
+
+For each implementation change:
+
+1. Add a failing focused fixture/unit regression; fix the reviewed behavior without weakening browser-only or access safeguards.
+2. Run typecheck/build and the complete unit suite.
+3. Run all intercepted Chromium fixtures with no live provider traffic.
+4. Pack/install in a separate consumer; check exports, declarations, MCP stdio and strict TypeScript usage.
+5. Run the production dependency audit and diff/secret/artifact review.
+6. Update this checklist, READINESS and TESTING with actual results. Keep historical uncertain dispatches intact.
+7. Commit and push only the active Arena branch; open a new PR after PR 23, wait for all final-head CI and security checks, then merge with an explicit PR number and verify origin/main contains the head.
+8. Do not publish npm without a separate explicit release request.
+
+- [x] Previous implementation merge: PR 23, `2a63f6d`.
+- [ ] Plan/documentation follow-up: rerun local validation, commit, push, CI-check and merge; record the PR in the delivery report.
+- [ ] Full seven-site closure: all applicable S/A/H gates satisfied with evidence. **Not complete.**
+
+## Local execution checkpoint
+
+The plan/documentation follow-up passed typecheck/build, 413 unit tests (39 files, 1919 assertions), 81 intercepted Chromium tests, fresh installed-tarball imports/MCP stdio/strict TypeScript checks and a production audit with zero known vulnerabilities. No live website or installed-client acceptance was performed. GitHub CI and merge are recorded separately in the delivery report; the full seven-site closure box remains unchecked.
+
+## Execution stops and dependencies
+
+Current environment can edit/test/package the implementation and use GitHub CI. Direct outbound access is restricted to the configured code/package hosts; there is no account-authorized graphical website session or installed Magpie/Claude Code session here. Existing CI public-review jobs provide narrow research only, not a substitute for account access. Repeating them without a new hypothesis does not complete a missing map.
+
+Continue automatically through safe local changes and regression/delivery gates. Stop a blocked live gate, preserve its exact reason and proceed to other independent tasks. Do not ask the owner to repeat previous downloads, diagnostics or reports. A new authorized graphical session/client environment (and the identity of the separately named DeepSeek harness) is a prerequisite, not a debugging task to silently mark complete. If no independent task remains, report partial completion rather than manufacturing evidence or an empty implementation commit.
