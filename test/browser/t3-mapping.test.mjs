@@ -6,14 +6,16 @@ import { navigateSite, assertNavigationAllowed } from "../../src/browser/navigat
 // T3 Chat has a PARTIAL map from live probe evidence 2026-12-10
 // (guest-only Playwright, 1 send, HTTP 200, no 429 on any attempt in
 // that probe; the 18:31 429 is route-dependent). Composer, send, newChat
-// and busy are reviewed; assistant/done/error are still missing, so
-// requireChatMapping still fails closed and chat stays blocked.
+// and busy are reviewed; error is pinned from ONE live sighting (the
+// corrected re-run's hCaptcha stack-trace alert, 2026-12-10);
+// assistant/done are still missing, so requireChatMapping still fails
+// closed and chat stays blocked.
 // Picker items are unmapped (0 structured items), so the observed
 // modelTrigger stays comment-only in sites.mjs. These tests pin the
 // partial state. They invent no selector and perform no live browser,
 // network, or send.
 describe("t3-chat partial map: reviewed controls present, assistant still missing", () => {
-  test("current entry: composer, send, newChat, busy reviewed; assistant/done/error absent", () => {
+  test("current entry: composer, send, newChat, busy reviewed; error pinned; assistant/done absent", () => {
     const t3 = siteById("t3-chat")
     expect(t3.url).toBe("https://t3.chat/")
     expect(t3.anonymous).toBe(true)
@@ -21,7 +23,14 @@ describe("t3-chat partial map: reviewed controls present, assistant still missin
     expect(t3.selectors.send).toBe('button[type="submit"][aria-label="Send message"]')
     expect(t3.selectors.newChat).toBe('a:has-text("New Chat")')
     expect(t3.selectors.busy).toBe('button:has-text("Cancel message")')
-    for (const key of ["assistant", "done", "error", "modelSelect", "modelTrigger", "modelOptions", "modelIdAttribute"]) {
+    // error is role-based div[role="alert"], from ONE live sighting:
+    // corrected re-run 2026-12-10 (load #4 + send #3), thread
+    // /chat/a8925b3b-eee5-4c40-ae46-d91972faf837 — a red alert whose text
+    // is a raw stack trace starting "HcaptchaRenderTimeoutError …
+    // getHcaptchaToken … doChatFetchRequest". It changes error surfacing
+    // only; chat stays blocked on the missing assistant.
+    expect(t3.selectors.error).toBe('div[role="alert"]')
+    for (const key of ["assistant", "done", "modelSelect", "modelTrigger", "modelOptions", "modelIdAttribute"]) {
       expect(t3.selectors[key]).toBeUndefined()
     }
     // The observed modelTrigger button[aria-label^="Select model"] is

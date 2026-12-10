@@ -1217,6 +1217,40 @@ test("new live-flow runner proves runtime same-tab continuation and cached retry
   } finally { await context.close() }
 })
 
+test("T3 error selector surfaces the observed hCaptcha alert", async () => {
+  // Live 2026-12-10, corrected re-run (load #4 + send #3, user-authorized
+  // 22:10): ~60 s after send the app rendered a red div[role="alert"]
+  // whose text is a raw JS stack trace starting "HcaptchaRenderTimeoutError
+  // … getHcaptchaToken … doChatFetchRequest" — the chat request waits for
+  // an hCaptcha token that cannot render in this headless VM, times out,
+  // and the exception surfaces as the chat error; no chat POST was ever
+  // sent. ONE SIGHTING ONLY. The fixture reproduces the observed
+  // structure (role + stack-trace text, no hashed class pinned) alongside
+  // the user echo, which must NOT match the error selector.
+  const t3 = siteById("t3-chat")
+  const context = await browser.newContext()
+  await context.route("**/*", (route) => route.request().url() === t3.url
+    ? route.fulfill({ contentType: "text/html", body: `<!doctype html><meta charset="utf-8">
+    <textarea id="chat-input"></textarea><button type="submit" aria-label="Send message">Send</button><a href="/">New Chat</a>
+    <form><div class="prose"><p>Reply with exactly: OK</p></div></form>
+    <div role="alert">HcaptchaRenderTimeoutError: at orElse (...) at getHcaptchaToken (...) at doChatFetchRequest (...)</div>` }) : route.abort())
+  try {
+    const page = await context.newPage()
+    await page.goto(t3.url)
+    // The exact gate sendChat applies: a visible error is
+    // BROWSER_SITE_ERROR, never an assistant success.
+    const alert = page.locator(t3.selectors.error).filter({ visible: true })
+    assert.equal(await alert.count(), 1)
+    assert.match(await alert.first().innerText(), /HcaptchaRenderTimeoutError/)
+    assert.match(await alert.first().innerText(), /getHcaptchaToken/)
+    assert.match(await alert.first().innerText(), /doChatFetchRequest/)
+    // The user echo is not an error, and the gate is visibility-scoped.
+    assert.equal(await page.locator("form > div.prose > p").count(), 1)
+    await alert.first().evaluate((node) => { node.hidden = true })
+    assert.equal(await page.locator(t3.selectors.error).filter({ visible: true }).count(), 0)
+  } finally { await context.close() }
+})
+
 test("terminal state must persist with stable text; a brief Stop gap cannot return a partial answer", async () => {
   const { context, page, submissions } = await fixture()
   try {

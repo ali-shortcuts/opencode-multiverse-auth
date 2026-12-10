@@ -42,10 +42,13 @@ test("partial maps remain setup-only and are not counted as completed maps", () 
   })
   expect(() => requireChatMapping(siteById("g4f").selectors)).toThrow("BROWSER_MAPPING_REQUIRED: configure assistant; see docs/BROWSER-MAPPING.md")
   // T3 Chat is partial, not empty: composer/send/newChat/busy reviewed
-  // 2026-12-10, assistant still missing, so it stays setup-only too.
+  // 2026-12-10, error pinned from one live hCaptcha-alert sighting
+  // (corrected re-run, same day), assistant still missing, so it stays
+  // setup-only too.
   expect(siteById("t3-chat").selectors).toEqual({
     composer: "textarea#chat-input", send: 'button[type="submit"][aria-label="Send message"]',
-    newChat: 'a:has-text("New Chat")', busy: 'button:has-text("Cancel message")'
+    newChat: 'a:has-text("New Chat")', busy: 'button:has-text("Cancel message")',
+    error: 'div[role="alert"]'
   })
   expect(() => requireChatMapping(siteById("t3-chat").selectors)).toThrow("BROWSER_MAPPING_REQUIRED: configure assistant; see docs/BROWSER-MAPPING.md")
 })

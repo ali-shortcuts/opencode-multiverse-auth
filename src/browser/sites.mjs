@@ -168,18 +168,31 @@ const definitions = [
     // 3.8 Flash, Gemini 3.5 Flash-Lite, Nano Banana 2, GPT...). A lone
     // trigger would throw INVALID_MODEL_PICKER, so it stays comment-only
     // until reviewed option elements exist.
-    // assistant/done/error are still MISSING: completion is UNPROVEN —
-    // the probe's poll broke at 3.0 s on the echoed user prompt, before
-    // any reply rendered. requireChatMapping still FAILS correctly until
-    // a completed reply supplies assistant/done/error. Do NOT re-run:
-    // probe budget exhausted (no load #4 / send #3); checking the
-    // existing thread URL needs fresh user authorization.
+    // error: div[role="alert"] — ONE SIGHTING ONLY (corrected re-run
+    // 2026-12-10, load #4 + send #3 under the user's explicit 22:10
+    // authorization, thread
+    // https://t3.chat/chat/a8925b3b-eee5-4c40-ae46-d91972faf837; result in
+    // oma-round3-evidence/t3-rerun2-result.json). The app rendered a red
+    // div[role="alert"] ~60 s after send whose text is a raw JS stack
+    // trace starting "HcaptchaRenderTimeoutError … getHcaptchaToken …
+    // doChatFetchRequest": the chat request waits for an hCaptcha token
+    // that cannot render in this headless VM, times out, and the
+    // exception surfaces as the chat error; no chat POST was ever sent.
+    // The pin is role-based only (no hashed class pinned) and changes
+    // error surfacing only. A second sighting would strengthen it.
+    // assistant/done are still MISSING: completion is UNPROVEN — no
+    // reply ever rendered in any probe. requireChatMapping still FAILS
+    // correctly, naming only assistant, until a completed reply supplies
+    // assistant/done. Do NOT run another VM load/send without fresh
+    // user authorization; the corrected re-run already consumed load #4
+    // / send #3.
     // Google NOT offered: zero Google buttons/links on landing and
     // after send, bodyMentionsGoogle false; manualGoogleStatus is
     // "not-offered" below.
     selectors: {
       composer: "textarea#chat-input", send: 'button[type="submit"][aria-label="Send message"]',
-      newChat: 'a:has-text("New Chat")', busy: 'button:has-text("Cancel message")'
+      newChat: 'a:has-text("New Chat")', busy: 'button:has-text("Cancel message")',
+      error: 'div[role="alert"]'
     }
   },
   {
