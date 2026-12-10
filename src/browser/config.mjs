@@ -2,7 +2,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { readBoundedLocalText } from "./local-text.mjs"
 import { validateOptions } from "./options.mjs"
-import { siteById } from "./sites.mjs"
+import { siteById, mergeSelectorMaps } from "./sites.mjs"
 
 export function configFile() {
   return join(process.env.MULTIVERSE_CONFIG_DIR || join(homedir(), ".config", "opencode-multiverse-auth"), "browser.json")
@@ -24,5 +24,5 @@ export function optionsForSite(siteId, overrides = {}) {
   if (!saved || typeof saved !== "object" || Array.isArray(saved)) throw new Error("BROWSER_CONFIG_INVALID_SITE")
   validateOptions(saved)
   validateOptions(overrides)
-  return { ...saved, ...overrides, selectors: { ...saved.selectors, ...overrides.selectors } }
+  return { ...saved, ...overrides, selectors: mergeSelectorMaps(saved.selectors, overrides.selectors) }
 }

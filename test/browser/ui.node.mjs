@@ -9,8 +9,9 @@ import { publicControlMetadata, reviewPublicNavigation } from "../../scripts/rev
 import { controlMetadata, ACTION_LABELS, CONTROL_SELECTOR, captureControls } from "../../bin/inspect-controls.mjs"
 import { BrowserRuntime } from "../../src/browser/runtime.mjs"
 import { siteById } from "../../src/browser/sites.mjs"
+import { optionsForSite } from "../../src/browser/config.mjs"
 import { newProfileId, profilePath } from "../../src/browser/profiles.mjs"
-import { mkdtemp, rm, realpath } from "node:fs/promises"
+import { mkdtemp, rm, realpath, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { clickUIControl, assertReady, freshChat, discoverModels, discoverUIModels, sendChat, selectModel } from "../../src/browser/ui.mjs"
@@ -29,13 +30,17 @@ const selectors = {
   composer: "#prompt", send: "#send", newChat: "#new", assistant: ".answer",
   busy: "#busy", error: "#error", modelSelect: "#models"
 }
-function html({ neverDone = false, siteError = false, ambiguous = false } = {}) {
+function html({ neverDone = false, siteError = false, ambiguous = false, resetModelOnSelect = false, resetModelOnInput = false, resetModelOnFollowup = false } = {}) {
   return `<!doctype html><meta charset="utf-8">
   <button id="new">New Chat</button><textarea id="prompt"></textarea><button id="send">Send</button>
   <select id="models"><option value="a">Model A</option><option value="b">Model B</option><option value="paid" disabled>Locked model</option></select>
   <div id="busy" hidden>Generating</div><div id="error" hidden>Error</div><section id="answers"></section>
   <script>
   document.getElementById('new').onclick=()=>{ document.getElementById('answers').replaceChildren(); document.getElementById('prompt').value=''; };
+  if (${resetModelOnSelect}) document.getElementById('models').onchange=()=>{document.getElementById('models').value='a'};
+  document.getElementById('prompt').addEventListener('input',()=>{
+    if (${resetModelOnInput} || ${resetModelOnFollowup} && document.querySelectorAll('.answer').length) document.getElementById('models').value='a';
+  });
   document.getElementById('send').onclick=()=>{
     const prompt=document.getElementById('prompt').value;
     window.recordSubmit?.({prompt,model:document.getElementById('models').value});
@@ -1548,4 +1553,104 @@ test("cancelled queued close preserves the real fixture tab and its next exact c
     assert.equal(runtime.pool(profile).entries.get(next.conversationId).page, entry.page)
     assert.equal(submissions.length, 2)
   } finally { release?.(); await runtime.dispose(); await context.close() }
+})
+
+
+test("saved picker-type replacements reach actual runtime discovery, two turns and cache", async () => {
+  const previous = process.env.MULTIVERSE_CONFIG_DIR
+  const root = await mkdtemp(join(tmpdir(), "multiverse-runtime-config-"))
+  process.env.MULTIVERSE_CONFIG_DIR = root
+  const custom = { modelTrigger: "#config-picker", modelOptions: '[role="menuitemradio"]', modelIdAttribute: "data-model-id" }
+  const { modelSelect, ...chatSelectors } = selectors
+  try {
+    for (const direction of ["native-to-custom", "custom-to-native"]) {
+      const saved = direction === "native-to-custom" ? selectors : { ...chatSelectors, ...custom }
+      const override = direction === "native-to-custom" ? custom : { modelSelect }
+      await writeFile(join(root, "browser.json"), JSON.stringify({ sites: { gemma: { selectors: saved, timeoutMs: 3000 } } }))
+      const context = await browser.newContext()
+      let runtime
+      const submissions = []
+      try {
+        await context.exposeBinding("recordSubmit", (_source, value) => submissions.push(value))
+        await context.route("**/*", (route) => route.request().url() === siteById("gemma").url
+          ? route.fulfill({ contentType: "text/html", body: html() + `
+            <button id="config-picker">Models</button><section id="config-options" hidden>
+            <button role="menuitemradio" data-model-id="a" aria-checked="true">Model A</button>
+            <button role="menuitemradio" data-model-id="b" aria-checked="false">Model B</button></section>
+            <script>
+            const menu=document.getElementById('config-options');
+            document.getElementById('config-picker').onclick=()=>{menu.hidden=false};
+            document.addEventListener('keydown',event=>{if(event.key==='Escape') menu.hidden=true});
+            menu.querySelectorAll('button').forEach(button=>button.onclick=()=>{
+              menu.querySelectorAll('button').forEach(option=>option.setAttribute('aria-checked',String(option===button)));
+              document.getElementById('models').value=button.dataset.modelId; menu.hidden=true;
+            });
+            </script>` }) : route.abort())
+        const page = await context.newPage()
+        await page.goto(siteById("gemma").url)
+        runtime = new BrowserRuntime("gemma", optionsForSite("gemma", { selectors: override }))
+        runtime.context = async () => context
+        const profile = newProfileId()
+        const models = [...(await runtime.models(profile)).values()]
+        assert.deepEqual(models.map(({ name }) => name), ["Model A", "Model B"])
+        const messages = [{ role: "user", content: "configured first turn" }]
+        const first = await runtime.chatTurn(profile, { model: models[1].id, messages }, undefined, { key: direction })
+        const entry = runtime.pool(profile).entries.get(first.conversationId)
+        messages.push({ role: "assistant", content: first.text }, { role: "user", content: "configured next turn" })
+        const next = await runtime.chatTurn(profile, { model: models[1].id, messages, conversation_id: first.conversationId })
+        const cached = await runtime.chatTurn(profile, { model: models[1].id, messages, conversation_id: next.conversationId })
+        assert.equal(next.conversationId, first.conversationId)
+        assert.equal(runtime.pool(profile).entries.get(next.conversationId).page, entry.page)
+        assert.equal(cached.cached, true)
+        assert.equal(submissions.length, 2)
+        assert.deepEqual(submissions.map(({ model }) => model), ["b", "b"])
+        assert.ok(!submissions[1].prompt.includes("configured first turn"))
+      } finally { await runtime?.dispose(); await context.close() }
+    }
+  } finally {
+    if (previous === undefined) delete process.env.MULTIVERSE_CONFIG_DIR
+    else process.env.MULTIVERSE_CONFIG_DIR = previous
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+
+test("native picker refuses a website that reverts the requested selection", async () => {
+  const { context, page, submissions } = await fixture({ resetModelOnSelect: true })
+  try {
+    const model = [...(await discoverModels(page, site, selectors)).values()][1]
+    await assert.rejects(selectModel(page, selectors, model), /BROWSER_MODEL_UNAVAILABLE/)
+    assert.equal(submissions.length, 0)
+  } finally { await context.close() }
+})
+
+test("runtime refuses native model drift caused by filling the first turn before Send", async () => {
+  const { context, submissions } = await fixture({ resetModelOnInput: true })
+  const runtime = new BrowserRuntime("duckai", { selectors, timeoutMs: 2000 })
+  runtime.context = async () => context
+  const profile = newProfileId()
+  try {
+    const model = [...(await runtime.models(profile)).keys()][1]
+    await assert.rejects(runtime.chatTurn(profile, { model, messages: [{ role: "user", content: "model-drift first turn" }] }, undefined, { key: "first-model-drift" }), /BROWSER_CONVERSATION_CONFLICT/)
+    assert.equal(submissions.length, 0)
+    assert.equal(runtime.pool(profile).entries.size, 0)
+    assert.equal(runtime.pool(profile).uncertain.size, 0)
+  } finally { await runtime.dispose(); await context.close() }
+})
+
+test("runtime refuses post-input native model drift on a continuation without a second Send", async () => {
+  const { context, submissions } = await fixture({ resetModelOnFollowup: true })
+  const runtime = new BrowserRuntime("duckai", { selectors, timeoutMs: 2000 })
+  runtime.context = async () => context
+  const profile = newProfileId()
+  try {
+    const model = [...(await runtime.models(profile)).keys()][1]
+    const messages = [{ role: "user", content: "model-drift initial question" }]
+    const first = await runtime.chatTurn(profile, { model, messages }, undefined, { key: "followup-model-drift" })
+    messages.push({ role: "assistant", content: first.text }, { role: "user", content: "model-drift next question" })
+    await assert.rejects(runtime.chatTurn(profile, { model, messages, conversation_id: first.conversationId }), /BROWSER_CONVERSATION_CONFLICT/)
+    assert.equal(submissions.length, 1)
+    assert.equal(runtime.pool(profile).entries.size, 0)
+    assert.equal(runtime.pool(profile).uncertain.size, 0)
+  } finally { await runtime.dispose(); await context.close() }
 })

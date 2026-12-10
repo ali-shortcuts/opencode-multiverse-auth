@@ -1,5 +1,10 @@
 # Unreleased — observed Gemma guest flow and browser stability
 
+- Add an opt-in isolated installed-Claude-Code stdio health smoke. Actual Linux client 2.1.337 recognizes the installed MCP server as Connected; this is not an authenticated live-tool session and adds no client/official provider dependency to the package.
+
+- Apply reviewed picker-type replacement consistently across saved configuration, caller overrides and site defaults. Validate both configuration layers before merging so overrides cannot hide malformed fields. Add all-seven-site regressions and actual runtime/two-turn/cache coverage for both replacement directions.
+- Confirm the native select's enabled, visible selected option/value/label after selection and read it again after input before Send. Refuse website-reverted selection and post-input model drift without switching models back or dispatching another turn.
+
 - Propagate close-conversation cancellation from MCP/harness to the runtime queue; a cancelled queued close leaves the tab and next exact continuation intact.
 - Bound retained runtime operations to 32 per profile and 64 per site runtime, including aborted callbacks awaiting drain, without blocking independent profiles unnecessarily.
 - Share option validation before merging and browser creation. Reject null/array/scalar selectors and invalid falsy channels rather than using default controls; make doctor report invalid options without echoing their values.

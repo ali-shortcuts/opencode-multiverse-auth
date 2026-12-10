@@ -143,14 +143,26 @@ async function exactModelOption(options, selectors, model) {
   if (matches.length !== 1 || !await matches[0].isEnabled()) throw new Error("BROWSER_MODEL_UNAVAILABLE")
   return matches[0]
 }
+async function nativeModelSelected(page, selectors, model) {
+  const select = await uniqueVisible(page, selectors.modelSelect)
+  if (!await select.isEnabled()) return false
+  return select.evaluate((node, expected) => {
+    const selected = [...node.selectedOptions]
+    if (node.getAttribute("aria-busy") === "true" || selected.length !== 1) return false
+    const option = selected[0]
+    return option.value === expected.value && !option.disabled && !option.hidden && !option.closest("optgroup[disabled]")
+      && (option.label || option.textContent || "").replace(/\s+/g, " ").trim().slice(0, 160) === expected.name
+  }, model)
+}
 export async function selectModel(page, selectors, model, { preserveCurrent = false } = {}) {
   if (model.value === null) return
   if (selectors.modelSelect) {
     if (preserveCurrent) {
-      if (await page.locator(selectors.modelSelect).inputValue() !== model.value) throw new Error("BROWSER_CONVERSATION_CONFLICT")
+      if (!await nativeModelSelected(page, selectors, model)) throw new Error("BROWSER_CONVERSATION_CONFLICT")
       return
     }
     await page.locator(selectors.modelSelect).selectOption(model.value, { timeout: 10_000 })
+    if (!await nativeModelSelected(page, selectors, model)) throw new Error("BROWSER_MODEL_UNAVAILABLE: website selection was not confirmed")
     return
   }
   const trigger = await uniqueVisible(page, selectors.modelTrigger)
@@ -235,7 +247,7 @@ export async function assertAnswerHistory(page, selectors, hashes, { additional 
     if (hash !== hashes[index]) throw new Error("BROWSER_CONVERSATION_CONFLICT")
   }
 }
-export async function sendChat(page, site, selectors, { prompt, signal, timeoutMs = 120_000, expectedAnswers = 0, expectedAnswerHashes, onSubmit }) {
+export async function sendChat(page, site, selectors, { prompt, signal, timeoutMs = 120_000, expectedAnswers = 0, expectedAnswerHashes, expectedModel, onSubmit }) {
   signal?.throwIfAborted()
   await assertReady(page, site, selectors)
   if (await hasActiveGeneration(page, selectors.busy)) throw new Error("BROWSER_CONVERSATION_BUSY")
@@ -255,6 +267,10 @@ export async function sendChat(page, site, selectors, { prompt, signal, timeoutM
   }
   if (!await send.isEnabled()) throw new Error("BROWSER_SEND_DISABLED: finish site consent or sign-in manually")
   if (await hasActiveGeneration(page, selectors.busy)) throw new Error("BROWSER_CONVERSATION_BUSY")
+  // A reactive input handler can change the selected model after the runtime's
+  // initial validation. Observe the native picker again without reselecting it.
+  // Do this before the final gate/history checks; never silently switch it back.
+  if (expectedModel && selectors.modelSelect) await selectModel(page, selectors, expectedModel, { preserveCurrent: true })
   // Filling a reactive composer may synchronously reveal a gate or restore an
   // old thread, even when Send was already enabled. Recheck before marking the
   // turn submitted; the debounce loop alone does not cover that path.
