@@ -279,3 +279,7 @@ Runtime queue limits are 32 per profile and 64 across a site runtime. Aborted wa
 Browser and connection JSON readers now use bounded regular-file reads (128,000 and 32,768 UTF-8 bytes), including preallocation size checks and at most one extra byte for growth detection. Tests cover exact bounds, multibyte overflow, absent/empty files and sanitized rejection of non-regular paths.
 
 Final validation: **413 unit tests / 39 files / 1918 assertions**, typecheck/build and **81 Chromium synthetic tests pass**. Installed-package entry-point, stdio MCP and strict TypeScript smoke are rerun for the final package. No live-provider prompt or uncertain real scenario was replayed. Website readiness remains unchanged; no merge or npm publication.
+
+## 2026-12-09 — pre-merge cross-platform CI correction
+
+The first pushed final-head run passed Linux, synthetic Chromium and installed-package/MCP smoke, but the new launch-cleanup fixture failed on macOS/Windows because its temporary root was not canonicalized. Production intentionally refuses symlinked/noncanonical profile roots. The fixture now resolves its temporary root with realpath, matching the existing profile-isolation fixtures; no production profile safeguard or test was disabled. CI is rerun on the corrected head before merge.

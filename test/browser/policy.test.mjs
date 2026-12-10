@@ -183,7 +183,7 @@ test("reviewed local mappings can replace the default model-picker mechanism wit
 })
 
 test("failed fresh browser authorization removes its new profile but does not remove an existing profile", async () => {
-  const root = await mkdtemp(join(tmpdir(), "multiverse-launch-cleanup-"))
+  const root = await realpath(await mkdtemp(join(tmpdir(), "multiverse-launch-cleanup-")))
   const previous = process.env.MULTIVERSE_BROWSER_DIR
   process.env.MULTIVERSE_BROWSER_DIR = root
   const runtime = new BrowserRuntime("duckai")
