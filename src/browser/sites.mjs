@@ -99,21 +99,46 @@ const definitions = [
   },
   {
     id: "t3-chat", label: "T3 Chat", url: "https://t3.chat/", anonymous: true,
-    // NO MAP. Every selector field is ABSENT and must NOT be guessed.
-    // requireChatMapping fails closed with:
-    //   BROWSER_MAPPING_REQUIRED: configure composer, send, newChat,
-    //   assistant, busy or done; see docs/BROWSER-MAPPING.md
-    // BLOCKED: supply each field only from live DOM evidence inspected
-    // on Windows after normal access is restored. Live re-check
-    // 2026-12-10 18:31 Asia/Kabul: ONE guest page load of
-    // https://t3.chat/ returned HTTP 429 again (BROWSER_RATE_LIMITED,
-    // no retry, no second load) — access is still denied from this
-    // VM, so no DOM could be inspected. The owner-reported
-    // textarea#chat-input[aria-label="Message input"] among two
-    // textareas is a candidate only, NOT a reviewed selector.
-    // Terms/Privacy acceptance is not automated. Google status is
-    // "if-offered" by default fallthrough — unobserved, not proof
-    // that Google is offered. No generic "textarea" default.
+    // PARTIAL MAP (2026-12-10). Live probe, guest-only Playwright, 1 send,
+    // under the user's explicit 21:30 authorization; result in
+    // oma-round3-evidence/t3-result.json. HTTP 200 on every attempt in
+    // this probe (net 200:128, 0 errors) — the HTTP 429 seen at 18:31 the
+    // same day is route-dependent, not a standing block.
+    // composer: textarea#chat-input (name="input", aria-label="Message
+    // input"), the only visible composer on landing and after send.
+    // send: button[type="submit"][aria-label="Send message"]; the probe
+    // clicked it and the page navigated to a new thread
+    // https://t3.chat/chat/7dcca226-1472-4484-93c1-fed6a9cc1c15.
+    // newChat: A "New Chat" href="/" (same before and after send). The
+    // "New Thread" link is NOT used: its href was null before send and
+    // "/" after, so its form is ambiguous.
+    // busy: a button with text "Cancel message" during generation.
+    // PROVENANCE DIFFERENCE: the research lane observed it at 21 s;
+    // the probe at 3 s saw no stop button. Chosen form
+    // button:has-text("Cancel message") follows the repo's text-match
+    // convention (Duck.ai newChat). It is busy-only evidence, not a
+    // completion proof.
+    // modelTrigger button[aria-label^="Select model"] was OBSERVED
+    // ("Select model. Current model: GPT-6 Luna") but is NOT in the
+    // selectors below: selectorMap requires the complete picker triple
+    // and the picker items are UNMAPPED (0 structured items found, only
+    // partial menu text — Claude Sonnet 5.5, Claude Opus 5.5, Gemini
+    // 3.8 Flash, Gemini 3.5 Flash-Lite, Nano Banana 2, GPT...). A lone
+    // trigger would throw INVALID_MODEL_PICKER, so it stays comment-only
+    // until reviewed option elements exist.
+    // assistant/done/error are still MISSING: completion is UNPROVEN —
+    // the probe's poll broke at 3.0 s on the echoed user prompt, before
+    // any reply rendered. requireChatMapping still FAILS correctly until
+    // a completed reply supplies assistant/done/error. Do NOT re-run:
+    // probe budget exhausted (no load #4 / send #3); checking the
+    // existing thread URL needs fresh user authorization.
+    // Google NOT offered: zero Google buttons/links on landing and
+    // after send, bodyMentionsGoogle false; manualGoogleStatus is
+    // "not-offered" below.
+    selectors: {
+      composer: "textarea#chat-input", send: 'button[type="submit"][aria-label="Send message"]',
+      newChat: 'a:has-text("New Chat")', busy: 'button:has-text("Cancel message")'
+    }
   },
   {
     id: "gemma", label: "Gemma AI", url: "https://gemmaai.online/chat", anonymous: true,
@@ -176,6 +201,10 @@ export function manualGoogleStatus(id) {
   // link mentioning Google anywhere in the reviewed g4f.dev/chat UI (four
   // snapshots plus timed samples), so Google sign-in is not offered for G4F.
   if (id === "g4f") return "not-offered"
+  // Live 2026-12-10, guest-only Playwright probe, 1 send: zero Google
+  // buttons/links on the t3.chat landing AND after send, and the page
+  // body never mentions Google, so Google sign-in is not offered for T3.
+  if (id === "t3-chat") return "not-offered"
   if (id === "infinall") return "not-observed"
   return "if-offered"
 }

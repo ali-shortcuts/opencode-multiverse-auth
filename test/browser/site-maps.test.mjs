@@ -28,12 +28,19 @@ test("partial maps remain setup-only and are not counted as completed maps", () 
     try { requireChatMapping(selectorMap(site)); return true } catch { return false }
   })
   expect(ready.map(({ id }) => id)).toEqual(["duckai", "g4f", "gemma"])
-  for (const id of ["askai", "t3-chat", "infinall", "arena"]) {
+  for (const id of ["askai", "infinall", "arena"]) {
     const runtime = new BrowserRuntime(id)
     try { expect(() => requireChatMapping(runtime.selectors)).toThrow("BROWSER_MAPPING_REQUIRED") }
     finally { void runtime.dispose() }
   }
-  for (const id of ["askai", "t3-chat", "infinall", "arena"]) expect(siteById(id).selectors).toEqual({})
+  for (const id of ["askai", "infinall", "arena"]) expect(siteById(id).selectors).toEqual({})
+  // T3 Chat is partial, not empty: composer/send/newChat/busy reviewed
+  // 2026-12-10, assistant still missing, so it stays setup-only too.
+  expect(siteById("t3-chat").selectors).toEqual({
+    composer: "textarea#chat-input", send: 'button[type="submit"][aria-label="Send message"]',
+    newChat: 'a:has-text("New Chat")', busy: 'button:has-text("Cancel message")'
+  })
+  expect(() => requireChatMapping(siteById("t3-chat").selectors)).toThrow("BROWSER_MAPPING_REQUIRED: configure assistant; see docs/BROWSER-MAPPING.md")
 })
 
 test("partial Duck.ai defaults permit a future reviewed answer map but reject invalid/mixed picker overrides", () => {
