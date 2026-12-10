@@ -4,6 +4,8 @@ Date: 2026-12-09. **This is an experimental build, not a completed seven-site in
 
 **Latest local validation:** 413 unit tests and 81 Chromium synthetic tests pass after queue-cancellation/configuration fixes. These do not change the live website evidence below.
 
+Execution order, remaining TODOs and completion criteria are tracked in [COMPLETION-PLAN.md](COMPLETION-PLAN.md). That checklist does not promote unverified website or host paths to ready.
+
 ## Current website evidence
 
 | Site | Observed in a real browser | Remaining acceptance / blocker |
