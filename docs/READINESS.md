@@ -2,7 +2,7 @@
 
 Date: 2026-12-09. **This is an experimental build, not a completed seven-site integration.** Browser launch, a model menu, synthetic tests and green CI do not establish a completed live conversation.
 
-**Latest local validation:** 438 unit tests / 43 files / 2185 assertions and **106 intercepted Chromium tests** pass after final-render acceptance guards, screenshot-driven missing-map cookie-import protection, missing-picker and custom-model fail-closed corrections. These do not change the live website evidence below. The [completion audit](SEVEN-SITE-COMPLETION-AUDIT.md) records each site's root cause, evidence limits, unavailable tests and next permitted action.
+**Latest local validation:** 450 unit tests / 44 files / 2274 assertions and **114 intercepted Chromium tests** cover browser-document access guards, final-render acceptance, missing-map cookie-import protection and model-selection fail-closed corrections. These do not change the live website evidence below. The [completion audit](SEVEN-SITE-COMPLETION-AUDIT.md) records each site's root cause, evidence limits, unavailable tests and next permitted action.
 
 Execution order, remaining TODOs and completion criteria are tracked in [COMPLETION-PLAN.md](COMPLETION-PLAN.md). That checklist does not promote unverified website or host paths to ready.
 
@@ -132,3 +132,7 @@ A helper with BROWSER_MAPPING_REQUIRED is not a Google-login error. No extractio
 ## Response acceptance after final-history validation
 
 The runtime no longer accepts a stale final-answer candidate when the website re-renders during the asynchronous prior-history validation. After that validation it rechecks mapped errors and terminal state, then reads visible answer count and final text together. A changed answer must settle again; a resumed generation is observed without another Send; extra responses/errors fail closed; withdrawn completion cannot succeed on text stability alone. Five regression cases were reproduced failing before the fix, and now pass with two total fixture sends and either exact final cache or blocked uncertain replay. This is shared DOM/runtime safety, not a new live site mapping or account/host acceptance. Website DOM observations cannot prove every hidden state or prevent all later website races; all liveChatVerified flags remain false.
+
+## Browser-document access guard follow-up
+
+Programmatic browser navigations no longer treat HTTP error documents as usable pages merely because they contain chat-shaped controls. Document 403/429 are preserved as BROWSER_ACCESS_DENIED/BROWSER_RATE_LIMITED; 401, other HTTP errors, network errors and timeouts have bounded failure paths. Setup cannot falsely connect, catalogue reads cannot turn the same denied DOM into models, and new-chat Send is not reached after access failure. Cookie navigation failures keep the one-mutation/fresh-profile boundary and show a sanitized access reason. No new live probe or access retry was made; these are implementation fixtures, not current website availability evidence. HTTP 200 is not chat acceptance, and later manual/SPA access changes still rely on the reviewed origin/DOM gates. All seven liveChatVerified flags remain false.

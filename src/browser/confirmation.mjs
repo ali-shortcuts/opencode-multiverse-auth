@@ -1,6 +1,7 @@
 import { createServer } from "node:http"
 import { randomBytes } from "node:crypto"
 import { MAX_COOKIE_BYTES } from "./cookies.mjs"
+import { navigationFailureMessage } from "./navigation.mjs"
 
 // Browser sign-in receives an empty confirmation only. The explicitly chosen
 // cookie-import flow additionally accepts one bounded file on loopback only.
@@ -97,8 +98,9 @@ export async function confirmationPage({ label, timeoutMs = 300_000, validate, i
       }
     } catch (error) {
       // Never echo a parser, browser error, filename, cookie or imported value.
+      const access = error?.message === "COOKIE_IMPORT_RESTART_REQUIRED" ? navigationFailureMessage(error.browserAccessCode) : null
       const message = error?.message === "COOKIE_IMPORT_RESTART_REQUIRED"
-        ? "Cookie import could not finish safely. Cancel and start a new connection with a fresh profile; no second file can be applied to this profile. No raw error or credential is shown."
+        ? `${access ? access + " " : ""}Cookie import could not finish safely. ${access ? "Cancel this setup. Only after normal website access is restored, explicitly start a new connection with a fresh profile" : "Cancel and start a new connection with a fresh profile"}; no second file can be applied to this profile. No raw error or credential is shown.`
         : "Not ready. Check the selected site's cookie file, session, consent and selector mapping locally, then try confirmation again. No raw error or credential is shown."
       recovery(res, 409, message)
     } finally { checking = false }

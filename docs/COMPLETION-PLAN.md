@@ -197,3 +197,12 @@ Independent live execution result: run **48462454104**, job **148865963401** pas
 - [x] Verify same-tab/ID follow-up and exact final cache in successful fixtures; reject extra answers/errors/withdrawn completion and block uncertain replay in failure fixtures.
 - [x] Pass 438 unit tests / 43 files / 2185 assertions, build/typecheck and 106 intercepted Chromium tests. No selector changes or new live evidence.
 - [ ] Five incomplete maps and required live/account/cookie/installed-host gates remain open. Existing restricted-environment and no-replay stops above still apply; no site is newly declared ready by this correction.
+
+## Browser navigation and external-access follow-up TODOs
+
+- [x] Reproduce six false-ready paths using chat-shaped HTTP 403/429 error documents at authorization, model catalogue and new-conversation navigation.
+- [x] Share exact-root browser navigation/status guards; preserve sanitized access/rate-limit/network/timeout codes instead of a generic Google/sign-in failure. Never retry or inspect backend responses.
+- [x] Keep a failed catalogue page blocked on inspection without issuing another request or returning fake models; retain only a bounded in-memory error code.
+- [x] Test cookie navigation failure with no false connection or second mutation; explain cancellation and wait for restored normal access before any explicit new setup.
+- [x] Validate build/typecheck, 450 unit tests / 44 files / 2274 assertions and 114 intercepted Chromium tests. Production selectors and site readiness remain unchanged.
+- [ ] Missing maps, authorized account/cookie tests and actual installed-host acceptance remain blocked as documented above. No challenge/quota/access failure was retried in a live browser for this change.

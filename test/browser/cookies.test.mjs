@@ -69,7 +69,7 @@ test("cookie import is size-bounded even for a valid multipart form", async () =
 test("a rejected cookie file may be corrected before any browser mutation", async () => {
   const { createSiteCookieImporter } = await import("../../src/browser/cookies.mjs")
   const calls = []
-  const importer = createSiteCookieImporter({ addCookies: async () => { calls.push("add") } }, { goto: async () => { calls.push("goto") } }, siteById("duckai"))
+  const importer = createSiteCookieImporter({ addCookies: async () => { calls.push("add") } }, { goto: async () => { calls.push("goto"); return { status: () => 200 } } }, siteById("duckai"))
   await expect(importer(JSON.stringify([{ ...cookie, domain: ".google.com" }]))).rejects.toThrow("COOKIE_IMPORT_WRONG_SITE")
   expect(calls).toEqual([])
   await importer(JSON.stringify([cookie]))

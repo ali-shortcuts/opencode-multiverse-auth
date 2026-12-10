@@ -19,6 +19,10 @@ Doctor is offline and does not read a profile or test an upstream API. Exit 1 is
 | Diagnostic | Meaning / next step |
 |---|---|
 | `BROWSER_MAPPING_REQUIRED` | Complete the site's reviewed UI selector map using the mapping guide; setup-only browser launch is not a connected session. Do not add an API fallback. |
+| `BROWSER_ACCESS_DENIED` | The document returned HTTP 403 during a plugin-initiated browser navigation. Stop; no bypass or automatic retry. This does not identify a specific CDN or Google failure. |
+| `BROWSER_RATE_LIMITED` | The document returned HTTP 429. Wait for normal access to be restored; no reload loop, profile rotation or automatic retry. |
+| `BROWSER_SITE_UNAVAILABLE` | The document returned another HTTP error, such as 404/5xx. This is not proof of a bad plugin installation. |
+| `BROWSER_NAVIGATION_FAILED` / `BROWSER_NAVIGATION_TIMEOUT` | Browser navigation failed, timed out or produced no usable document response. No raw browser error, private URL or response body is exposed. |
 | `BROWSER_LAUNCH_FAILED` | Install desktop Chrome/Edge, use a graphical local session, check channel/executable path, close conflicting profile users. |
 | `BROWSER_LOGIN_REQUIRED` | Finish the website's Google sign-in where offered, or guest consent where supported. Never paste a cookie into the host. |
 | `BROWSER_LAYOUT_CHANGED` | A mapped control is absent or ambiguous. Review selectors in the current UI. |
@@ -44,3 +48,9 @@ See [mapping guide](docs/BROWSER-MAPPING.md), [test evidence](docs/TESTING.md), 
 A site returning 403/429, Cloudflare/CloudFront, a login gate or an obstructing overlay does not establish a bad package installation. Preserve mapping/access refusal; do not add guessed selectors, retry rate limits, force consent, rotate profiles or call a backend endpoint. The latest audit separates independently recorded evidence from owner-reported probes and states what has not been retested. Cookie parsing/import alone is not proof of an authenticated usable session.
 
 Installation/replacement and normal restart steps are in [INSTALL-MAGPIE.md](docs/INSTALL-MAGPIE.md). Package import/MCP tests are not installed Magpie acceptance. Runtime memory-only conversation IDs/cache are not restored by a restart, and restarting never authorizes replay of an uncertain website turn.
+
+## Browser document status, not endpoint probing
+
+The runtime observes only the status of the document returned by its own browser navigation to a fixed site root. It does not fetch a backend route, read response bodies/headers, diagnose a CDN from status alone or retry access failures. Initial browser setup, a new catalogue tab, a new conversation tab and post-import navigation share this guard. A failed page retains a bounded in-memory code so reading the same chat-shaped error DOM again cannot advertise models without another request. No private URL is retained by that guard.
+
+Cookie import can already have mutated the fresh browser before a document error occurs. The helper explains only the bounded access code, refuses connection/second-file mutation and requires cancellation; a new explicit setup is appropriate only after normal website access is restored, never as quota evasion. A successful document status is not proof of login or usable chat. This guard does not inspect arbitrary later manual/SPA navigations or classify a challenge delivered with HTTP 200; existing origin/DOM/mapping/obstruction checks remain required.

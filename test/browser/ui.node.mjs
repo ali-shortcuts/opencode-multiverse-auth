@@ -2091,3 +2091,75 @@ for (const lateRender of ["text", "duplicate", "busy", "error", "done"]) {
     } finally { await runtime.dispose(); await context.close() }
   })
 }
+
+for (const [status, code] of [[403, "BROWSER_ACCESS_DENIED"], [429, "BROWSER_RATE_LIMITED"]]) {
+  for (const stage of ["authorize", "models", "chat"]) {
+    test(`browser ${stage} stops on document ${status} even if the error page has chat-shaped DOM`, async () => {
+      const context = await browser.newContext()
+      let visits = 0, dispatches = 0
+      await context.exposeBinding("recordSubmit", () => { dispatches++ })
+      await context.route("**/*", (route) => {
+        if (route.request().url() !== site.url) return route.abort()
+        visits++
+        return route.fulfill({ status: stage === "chat" && visits === 1 ? 200 : status, contentType: "text/html", body: html() })
+      })
+      const runtime = new BrowserRuntime("duckai", { selectors, timeoutMs: 2000 })
+      runtime.context = async () => context
+      const profile = newProfileId()
+      try {
+        const call = stage === "authorize" ? () => runtime.authorize()
+          : stage === "models" ? () => runtime.models(profile)
+          : async () => {
+            const model = [...(await runtime.models(profile)).keys()][0]
+            return runtime.chatTurn(profile, { model, messages: [{ role: "user", content: "must not send" }] })
+          }
+        await assert.rejects(call(), (error) => { assert.equal(error.message, code); return true })
+        if (stage === "models") await assert.rejects(call(), (error) => { assert.equal(error.message, code); return true })
+        assert.equal(visits, stage === "chat" ? 2 : 1)
+        assert.equal(dispatches, 0)
+        assert.equal(runtime.helpers.size, 0)
+        assert.equal(runtime.pool(profile).entries.size, 0)
+      } finally { await runtime.dispose(); await context.close() }
+    })
+  }
+}
+
+for (const [status, code] of [[403, "BROWSER_ACCESS_DENIED"], [429, "BROWSER_RATE_LIMITED"]]) {
+  test(`cookie navigation ${status} is explained safely and cannot apply a second file or connect`, async () => {
+    const context = await browser.newContext()
+    const helperContext = await browser.newContext()
+    let visits = 0, mutations = 0
+    const addCookies = context.addCookies.bind(context)
+    context.addCookies = async (cookies) => { mutations++; return addCookies(cookies) }
+    await context.route("**/*", (route) => {
+      if (route.request().url() !== site.url) return route.abort()
+      visits++
+      return route.fulfill({ status, contentType: "text/html", body: html() })
+    })
+    const runtime = new BrowserRuntime("duckai", { selectors })
+    runtime.context = async () => context
+    try {
+      const flow = await runtime.authorize("cookies")
+      const helper = await helperContext.newPage()
+      await helper.goto(flow.url)
+      const file = JSON.stringify([{ name: "session", value: "synthetic-cookie-not-for-output", domain: "duck.ai", path: "/", secure: true, httpOnly: true }])
+      const form = new FormData()
+      form.set("cookies", new Blob([file], { type: "application/json" }), "fixture.json")
+      const origin = new URL(flow.url).origin
+      const response = await fetch(`${flow.url}/cookies`, { method: "POST", headers: { origin }, body: form })
+      assert.equal(response.status, 409)
+      const text = await response.text()
+      assert.match(text, new RegExp(code))
+      assert.match(text, /fresh profile/)
+      assert.match(text, /no second file/)
+      assert.equal(text.includes("synthetic-cookie-not-for-output"), false)
+      assert.equal((await fetch(`${flow.url}/cookies`, { method: "POST", headers: { origin }, body: form })).status, 409)
+      assert.equal((await fetch(flow.url, { method: "POST", headers: { origin } })).status, 409)
+      assert.equal(visits, 1)
+      assert.equal(mutations, 1)
+      assert.equal(runtime.catalogues.size, 0)
+      await helper.getByRole("button", { name: "Cancel connection", exact: true }).click()
+      await assert.rejects(flow.callback(), /BROWSER_SIGN_IN_CANCELLED/)
+    } finally { await runtime.dispose(); await helperContext.close(); await context.close() }
+  })
+}
