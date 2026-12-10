@@ -27,13 +27,20 @@ test("partial maps remain setup-only and are not counted as completed maps", () 
   const ready = SITES.filter((site) => {
     try { requireChatMapping(selectorMap(site)); return true } catch { return false }
   })
-  expect(ready.map(({ id }) => id)).toEqual(["duckai", "g4f", "gemma"])
-  for (const id of ["askai", "infinall", "arena"]) {
+  expect(ready.map(({ id }) => id)).toEqual(["duckai", "gemma"])
+  for (const id of ["askai", "infinall", "arena", "g4f"]) {
     const runtime = new BrowserRuntime(id)
     try { expect(() => requireChatMapping(runtime.selectors)).toThrow("BROWSER_MAPPING_REQUIRED") }
     finally { void runtime.dispose() }
   }
   for (const id of ["askai", "infinall", "arena"]) expect(siteById(id).selectors).toEqual({})
+  // G4F is partial too: controls/busy/modelSelect reviewed, assistant
+  // removed as disproven 2026-12-10, so it stays setup-only.
+  expect(siteById("g4f").selectors).toEqual({
+    composer: "#userInput", send: "#sendButton", newChat: 'button[aria-label="Start a new conversation"]',
+    busy: ".stop_generating:not(.stop_generating-hidden)", modelSelect: "#model"
+  })
+  expect(() => requireChatMapping(siteById("g4f").selectors)).toThrow("BROWSER_MAPPING_REQUIRED: configure assistant; see docs/BROWSER-MAPPING.md")
   // T3 Chat is partial, not empty: composer/send/newChat/busy reviewed
   // 2026-12-10, assistant still missing, so it stays setup-only too.
   expect(siteById("t3-chat").selectors).toEqual({

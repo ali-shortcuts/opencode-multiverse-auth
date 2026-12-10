@@ -900,7 +900,11 @@ test("g4f gated-load catalogue (single empty-value option) fails closed without 
   try {
     // Waits the full bounded catalogue observation window (~30 s) before
     // failing closed; the gated load never populates inside this fixture.
-    await assert.rejects(discoverModels(page, g4f, g4f.selectors), /BROWSER_CATALOGUE_UNAVAILABLE/)
+    // Catalogue-only inspection (discoverUIModels): the chat map is
+    // partial since the assistant selector was removed as disproven, so
+    // discoverModels would fail on the missing map before reading the
+    // catalogue. A missing assistant must not hide live catalogue facts.
+    await assert.rejects(discoverUIModels(page, g4f, g4f.selectors), /BROWSER_CATALOGUE_UNAVAILABLE/)
   } finally { await context.close() }
 })
 
@@ -913,7 +917,7 @@ test("g4f discovery reads populated live native options only, excluding disabled
         select.innerHTML = '<option value="auto">Auto (random public server) (default)</option><option value="srv_fixture:openai/gpt-oss-120b">groq:openai/gpt-oss-120b (743+)</option><option value="locked" disabled>Locked model</option>'
       }, 250)
     })
-    const models = await discoverModels(page, g4f, g4f.selectors)
+    const models = await discoverUIModels(page, g4f, g4f.selectors)
     assert.deepEqual([...models.values()].map((row) => row.name), ["Auto (random public server) (default)", "groq:openai/gpt-oss-120b (743+)"])
     assert.deepEqual([...models.values()].map((row) => row.value), ["auto", "srv_fixture:openai/gpt-oss-120b"])
   } finally { await context.close() }
