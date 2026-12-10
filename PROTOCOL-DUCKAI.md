@@ -20,7 +20,7 @@ Custom radio selection now dismisses an already checked model without reactivati
 ## BLOCKED — exact live evidence required (2026-12-10, analysis only)
 
 No assistant / done / error selector is proposed here. The lane is
-blocked until the Mac supplies, from an ALREADY completed response
+blocked until Windows supplies, from an ALREADY completed response
 inspected read-only (see duck/DUCK-COMPLETION.md section 6):
 
 - **B1 assistant:** structural path, role, and state of the

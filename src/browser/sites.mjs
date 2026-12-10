@@ -8,7 +8,7 @@ const definitions = [
     // BLOCKED (see duck/DUCK-COMPLETION.md, items B1-B3): the following keys
     // are ABSENT and must NOT be guessed from the model menu or from a
     // generic DOM container. Supply them only from live DOM evidence of
-    // an ALREADY completed response, inspected on the Mac:
+    // an ALREADY completed response, inspected on Windows:
     //   assistant — final-answer elements only (B1)
     //   done      — terminal marker INSIDE the new assistant element (B2),
     //               or an explicit "no done marker observed" record

@@ -17,7 +17,7 @@ export const DUCKAI_UI = siteById("duckai").selectors
 // or docs/BROWSER-MAPPING.md. A count of 0 therefore does NOT prove an
 // empty history; it only proves no node with that testid was found.
 // A count > 0 is still a stop (non-empty / busy), never a map.
-// The Mac inspection must confirm the real user-message structure
+// The Windows inspection must confirm the real user-message structure
 // independently (see duck/DUCK-COMPLETION.md section 7, item 1).
 const UNVERIFIED_USER_MESSAGE = '[data-testid="user-message"]'
 

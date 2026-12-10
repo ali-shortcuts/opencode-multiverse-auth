@@ -4,7 +4,7 @@ This is an experimental browser-only build, not seven accepted live integrations
 
 ## Requirements and backup
 
-- Node.js 20+, a graphical desktop, and local Chrome or Edge.
+- Windows 10/11 only (macOS and Linux are not supported). Node.js 20+, a graphical desktop, and local Chrome or Edge on Windows.
 - Back up the host configuration. Remove only this package's obsolete registration; do not modify unrelated providers or delete browser profiles/cookies as an upgrade step.
 - Do not share browser profiles, cookies, tokens, account screenshots or private conversation exports.
 - Stop active agent work normally before replacing the plugin. Uncertain website turns must not be resent after restart.

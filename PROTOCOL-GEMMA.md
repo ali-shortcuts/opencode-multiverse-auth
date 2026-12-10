@@ -11,7 +11,7 @@ selector and no `error` selector are mapped for Gemma. Completion
 currently depends entirely on the Stop button being observed and
 then disappearing, plus 300 ms text stability. See
 GEMMA-COMPLETION.md, BLOCKED B1 and B2, for the exact live DOM
-evidence needed from the Mac before either selector may be added.
+evidence needed from Windows before either selector may be added.
 
 This reviewed map is now a production default, not just a research override. The local Gemma-shaped regression exercises that same default with a separate reasoning block to prevent regression. Google/cookie validity, installed Magpie behavior, quota/error variants and seven-site readiness remain unverified. An independent alternate-enabled-UI-model guest result is recorded below. All `liveChatVerified` flags remain false as the full-acceptance boundary; the observed guest flow is recorded separately.
 
