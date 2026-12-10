@@ -313,3 +313,11 @@ Added pending-authorization and helper UI regressions after a report of mapping 
 The runtime reuses the same pending same-mode flow per instance and releases it after its callback settles, including failed startup. Unmapped labels and confirmation no longer suggest a working chat connection. Helper cancellation requires the original nonce, same-origin empty POST, with GET/foreign-origin/body rejection. No browser interception or profile isolation guard was relaxed.
 
 Final local result: **426 unit tests / 42 files / 2068 assertions**, typecheck/build and **87 synthetic Chromium tests**, zero failures. Two new real Chromium fixture tests exercise the actual local helper forms: duplicate Connect to one setup with zero-send successful discovery; and unmapped disabled confirmation plus cancellation closing only its website context. The production dependency audit reports zero known vulnerabilities. This is not a live Google-login or missing-map fix.
+
+## Recovery controls and pending browser closure
+
+Four focused regressions initially failed: safe recovery controls after a not-ready confirmation, recovery for direct unmapped/missing-cookie confirmation, and automatic cancellation on pending browser/cookie context closure. All pass after adding fixed-message HTML recovery and a close listener scoped to pending authorization. The listener is removed after completion/failure/cancellation. Returning to the same helper uses GET and performs neither reauthorization nor automatic validation. Existing protected confirmation/cancel and single-mutation cookie-import checks remain enforced.
+
+Two actual Chromium fixtures cover the user-visible paths: submit an unready helper form, use Back without another check/window and explicitly confirm once ready; close the real pending website context and observe callback cancellation with zero sends/replacement contexts while the helper context remains open.
+
+Final local validation: **430 unit tests / 42 files / 2098 assertions**, typecheck/build, **89 Chromium synthetic tests** and production dependency audit (zero known vulnerabilities), all pass. No live provider traffic, login, uncertain scenario retry or public-review rerun was used. Missing website mappings are unchanged.

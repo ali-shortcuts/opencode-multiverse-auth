@@ -7,6 +7,12 @@ import { MAX_COOKIE_BYTES } from "./cookies.mjs"
 export async function confirmationPage({ label, timeoutMs = 300_000, validate, importCookies, mappingRequired = false, guestOnly = false }) {
   const nonce = randomBytes(32).toString("hex")
   const route = `/${nonce}`
+  const recovery = (res, status, message) => {
+    // Only fixed application messages are supplied; never reflect raw errors.
+    const text = message.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char])
+    res.writeHead(status, { "Content-Type": "text/html; charset=utf-8" })
+    res.end(`<!doctype html><meta charset="utf-8"><title>Connection not ready</title><h1>Connection not ready</h1><p role="status">${text}</p><p>No chat message was sent by this confirmation check. Returning to the connection page does not retry validation or start a new browser.</p><a href="${route}">Back to connection</a><form method="post" action="${route}/cancel"><button type="submit">Cancel connection</button></form>`)
+  }
   let settle, fail, settled = false, checking = false, imported = false, timer, origin
   const completion = new Promise((resolve, reject) => { settle = resolve; fail = reject })
   completion.catch(() => {})
@@ -38,7 +44,7 @@ export async function confirmationPage({ label, timeoutMs = 300_000, validate, i
     if (req.method !== "POST" || req.headers.origin !== origin || !isImport && (Number(req.headers["content-length"] || 0) > 0 || req.headers["transfer-encoding"])) {
       res.writeHead(403).end("Forbidden"); return
     }
-    if (checking || settled) { res.writeHead(409).end("Operation already in progress"); return }
+    if (checking || settled) { recovery(res, 409, "Operation already in progress. Wait for it to finish before confirming again."); return }
     checking = true
     try {
       if (isCancel) {
@@ -48,16 +54,16 @@ export async function confirmationPage({ label, timeoutMs = 300_000, validate, i
         return
       }
       if (isImport) {
-        if (imported) { res.writeHead(409).end("Already imported. Confirm the session or start a new connection."); return }
+        if (imported) { recovery(res, 409, "Already imported. Return to the connection page to confirm the existing session, or explicitly cancel this setup."); return }
         const limit = MAX_COOKIE_BYTES + 4096
         if (!/^multipart\/form-data;\s*boundary=/i.test(req.headers["content-type"] || "") || Number(req.headers["content-length"] || 0) > limit) {
-          res.writeHead(413).end("Use one small JSON cookie file"); return
+          recovery(res, 413, "Use one small JSON cookie file"); return
         }
         const chunks = []
         let bytes = 0
         for await (const chunk of req) {
           bytes += chunk.length
-          if (bytes > limit) { res.writeHead(413).end("Cookie import too large"); return }
+          if (bytes > limit) { recovery(res, 413, "Cookie import too large"); return }
           chunks.push(chunk)
         }
         const buffer = Buffer.concat(chunks)
@@ -72,10 +78,10 @@ export async function confirmationPage({ label, timeoutMs = 300_000, validate, i
         res.end(`<!doctype html><meta charset="utf-8"><p>Imported into the local browser. Check the website, finish any required consent, then confirm. Import alone does not verify login.</p><a href="${route}">Back to confirmation</a>`)
       } else {
         if (mappingRequired) {
-          res.writeHead(409, { "Content-Type": "text/plain; charset=utf-8" }).end("BROWSER_MAPPING_REQUIRED: The browser was opened for sign-in/inspection, but chat/model integration is not configured. Configure selectors using docs/BROWSER-MAPPING.md, then cancel and restart this connection. Signing in again or importing cookies cannot fix a missing map.")
+          recovery(res, 409, "BROWSER_MAPPING_REQUIRED: The browser was opened for sign-in/inspection, but chat/model integration is not configured. Configure selectors using docs/BROWSER-MAPPING.md, then cancel and restart this connection. Signing in again or importing cookies cannot fix a missing map.")
           return
         }
-        if (importCookies && !imported) { res.writeHead(409).end("Import your site cookie file first, or choose the browser/guest connection method."); return }
+        if (importCookies && !imported) { recovery(res, 409, "Import your site cookie file first, or cancel this setup before choosing the browser/guest connection method."); return }
         await validate()
         res.end("Browser connected and models discovered. Return to Magpie / OpenCode.")
         finish()
@@ -85,7 +91,7 @@ export async function confirmationPage({ label, timeoutMs = 300_000, validate, i
       const message = error?.message === "COOKIE_IMPORT_RESTART_REQUIRED"
         ? "Cookie import could not finish safely. Cancel and start a new connection with a fresh profile; no second file can be applied to this profile. No raw error or credential is shown."
         : "Not ready. Check the selected site's cookie file, session, consent and selector mapping locally, then try confirmation again. No raw error or credential is shown."
-      res.writeHead(409, { "Content-Type": "text/plain; charset=utf-8" }).end(message)
+      recovery(res, 409, message)
     } finally { checking = false }
   })
   server.headersTimeout = 5_000

@@ -128,6 +128,12 @@ export class BrowserRuntime {
         }
       })
       if (this.disposed) { helper.cancel(); throw new Error("BROWSER_RUNTIME_CLOSED") }
+      const browserClosed = () => helper.cancel()
+      context.once?.("close", browserClosed)
+      // Closing the last website window is cancellation, not a reusable
+      // pending setup pointing at a dead context. Cover closure during helper
+      // startup too, before the close listener could be attached.
+      if (!context.pages().length) helper.cancel()
       this.helpers.add(helper)
       const completed = helper.completion.then(() => ({
         type: "success", access: profile, refresh: `browser:${this.site.id}`, expires: 0
@@ -137,7 +143,10 @@ export class BrowserRuntime {
         this.catalogues.delete(profile)
         await removeProfile(this.site.id, profile).catch(() => {})
         throw error
-      }).finally(() => this.helpers.delete(helper))
+      }).finally(() => {
+        context.off?.("close", browserClosed)
+        this.helpers.delete(helper)
+      })
       completed.catch(() => {})
       return {
         url: helper.url, method: "auto",
