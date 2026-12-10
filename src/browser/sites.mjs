@@ -133,12 +133,18 @@ const definitions = [
     // replayed by the plugin). The FIRST click did NOT submit (no chat was
     // created, "No chats yet" on reload) — submit is flaky until the app
     // hydrates, so type only after a ~10 s settle and never resend blindly.
-    // Multi-turn and model-switch were NOT re-verified in this run (send
-    // budget exhausted by the failed first click); they rest on CI runs
-    // 48361249310 (two-turn + cache) and 48462454104 (alternate model).
-    // The model menu did not open in the VM headless probes (0 menuitems),
-    // so picker state could not be re-read here; never hardcode the 23/10/13
-    // catalogue from the earlier cloud run. Every load throws one uncaught
+    // Acceptance round 2, 2026-12-10, guest-only Playwright, 2 sends:
+    // multi-turn AND model-switch now re-verified in this VM. Turn 1 on
+    // Gemma 4 26B -> exact "OK" (~3 s); picker opened with 23 menuitems
+    // (no aria-disabled/aria-checked on any item; UPGRADE is text only,
+    // so :not(:has-text("Upgrade")) stays the enabled-ness signal and
+    // the trigger label the only selection proof); switched to GPT-5.4
+    // Mini (label changed); turn 2 same tab on the new model -> exact
+    // "OK" (~2 s) recalling the prior word. Stop detached both turns,
+    // no error text, no failed requests. Open, not claimed: only one
+    // POST /api/chat/guest response was observed for the two sends, and
+    // only one assistant element was present after two turns. Never
+    // hardcode the 23-item catalogue. Every load throws one uncaught
     // ReferenceError ("e is not defined", inline chat:2:2254) yet the app
     // still works after hydration; no failed requests, no error element seen.
     selectors: {
