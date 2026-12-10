@@ -93,7 +93,7 @@ The sandbox has restricted outbound connectivity. These failures do **not** esta
 - Live Google login or imported-cookie validity for any real site, including the provider accepting the managed desktop browser.
 - Google availability on Duck.ai, G4F, Gemma or Arena. It must not be invented or forced where absent.
 - A fully verified selector map for any live site. G4F is source-reviewed only; the other six intentionally stop with `BROWSER_MAPPING_REQUIRED`.
-- Successful anonymous chat or complete current model lists on a real provider.
+- Complete browser-runtime anonymous chat/continuation or complete current model lists on a real provider. One direct Gemma guest reply was observed later; see the dated follow-up below.
 - Magpie's exact installed-version two-method UI behavior, actual credential switching/reload events, host session-ID propagation and removal of stale saved registrations in the user's installation.
 - Website-thread resumption across runtime restarts (not implemented). IDs, hashes and cached replies are memory-only.
 - Mobile-only or remote/headless host support (not implemented).
@@ -101,8 +101,185 @@ The sandbox has restricted outbound connectivity. These failures do **not** esta
 - Website quota errors rendered as normal assistant text without a dedicated error selector. The driver cannot reliably identify them from content alone.
 - All providers/models within G4F's provider selector or virtualized/lazy-loaded pickers. The generic driver reads the mapped picker for its current UI provider only.
 
-Use the per-site evidence, selector contract and **Done checklist** in [BROWSER-MAPPING.fa.md](BROWSER-MAPPING.fa.md) before marking a site live-verified. Tests passing is not permission to change that status automatically.
+Use the per-site evidence, selector contract and **Done checklist** in [BROWSER-MAPPING.md](BROWSER-MAPPING.md) before marking a site live-verified. Tests passing is not permission to change that status automatically.
 
 ## 6.0.1 setup regression
 
 The owner's Magpie screenshot showed `BROWSER_MAPPING_REQUIRED` before a browser opened. This was caused by `authorize()` requiring the chat map before launching the browser, not by a failed website login. Browser setup now opens without that map, but the helper clearly refuses successful confirmation when mapping is missing. Twelve unit cases (six sites, two methods each) verify browser-context access, navigation ordering, explicit warning, HTTP 409 confirmation, no catalogue, cancellation and cleanup. A further real-Chromium synthetic test covers opening the fixture with no mapping and no submission; its result must be recorded separately after execution. This change does not supply the missing live DOM maps.
+
+## Inspection v2 follow-up
+
+The owner's first local Duck.ai inspection reached a visible textarea and buttons, but emitted randomized classes/dynamic IDs without enough action semantics. This is user-operated DOM evidence, not a verified selector map or successful chat. No default site selectors were inferred from that report.
+
+The follow-up inspector uses fixed, exact-match action hints, constrained ARIA states and structural paths, without exporting raw labels/IDs/classes/field values/chat content. It supports repeated snapshots and a standalone file usable in the owner's existing 6.0.1 source checkout. Local typecheck and **343 unit tests across 30 files** passed. New unit coverage checks redaction, non-fuzzy labels, 500-row cap and states. A new real-browser fixture test checks unique paths and no submission; its CI result is tracked on the follow-up PR, separately from live acceptance. These diagnostics still cannot prove assistant or generation-completion selectors.
+
+## Focus-sensitive inspection follow-up
+
+The owner's screenshot shows an open Duck.ai model menu, while snapshots 4/5 have no expanded controls/options. Menu dismissal on terminal focus is a plausible cause, not established causality. Inspector now accepts a bounded 1–30 second delay, checks the origin after waiting, and records document focus without clicking/pressing keys/foregrounding either window. Native radios/labels/tabindex controls are also included without raw values/text. Local typecheck and 346 unit tests passed. A new synthetic browser regression opens a native-radio menu during the delay and checks that capture neither dismisses it nor submits. CI results are tracked on PR23. No production site mapping was added from the screenshot.
+
+## Corrections after the owner's delayed Duck.ai report
+
+The owner followed the instructions and supplied an open-menu screenshot plus delayed snapshots. The first delayed snapshot contains six non-disabled and four disabled `menuitemradio` nodes, but all are reported invisible with null paths; document focus is true. These are **not** verified selectable models. Focus alone did not explain the diagnostic failure. No further owner rerun was requested for these changes.
+
+Two independent implementation problems were reproduced and corrected:
+
+- The chat driver previously treated any visible mapped busy element as active generation. A permanently visible **disabled** Stop button could therefore block a turn before Send or supply false generation evidence. The driver now checks enabled state as well as visibility, both before dispatch and while waiting. New real-browser regressions cover disabled→enabled→disabled (exactly one Send) and always-disabled (timeout, no false success). Non-control busy indicators retain normal visible-indicator behavior. This does not establish the actual Duck.ai generation lifecycle.
+- The inspector previously gave an unexplained null path after 24 ancestors or at a shadow root. It now supports 64 levels and open-shadow path segments, records connection/root kind/path status, accounts for computed visibility, and samples focus and controls in the same page evaluation. Tests reproduce deep and shadow DOM; this does not prove those were the cause of the site's null paths.
+
+Fresh local results: `npm run typecheck` passed; **348 unit tests / 30 files passed**; **30 real Chromium synthetic tests passed**; no live chat was submitted. Chromium 158.0.8127.0 and its libraries were obtained temporarily from an npm-distributed test browser, not added to package dependencies or the repository. A fresh real-browser navigation attempt to each of the seven fixed origins again returned `net::ERR_CONNECTION_CLOSED`, without ignoring TLS errors or bypassing restrictions. This is a sandbox connectivity limit, not proof of provider failure or adapter readiness. Six production maps are still absent.
+
+## Seven-site clean CI browser research
+
+See [the per-site evidence and limitations](PUBLIC-UI-REVIEW.md). The earlier direct-sandbox network failure is no longer the only available evidence: a clean headed Chromium in GitHub Actions loaded six public origins with HTTP 200; T3 returned HTTP 429 and was not retried in later reviews. Model menus were opened only for previously observed Duck.ai/Gemma/Arena triggers. No account was used. The G4F New Chat control was corrected from this live DOM evidence; catalogue discovery then stopped with `BROWSER_CATALOGUE_UNAVAILABLE`, before the independently opted-in guest message could be sent. Therefore no successful live chat is claimed for G4F or any other site. Current local code checks: 352 unit tests in 31 files, 32 real-browser synthetic tests, and typecheck passed. All seven still have live acceptance outstanding. Optional review-job success is explicitly not an acceptance check.
+
+## 2026-12-09 guest DOM and catalogue follow-up
+
+- Push run [48342687757](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48342687757), guest job `148441204447`: one fixed guest prompt per site. **Gemma produced the expected `OK` reply** and an enabled Stop state was observed. Duck.ai received one dispatch and showed enabled Stop, but the expected final reply was **not confirmed within 45 seconds**; no retry was sent. This is not two-turn/runtime/Magpie acceptance. All `liveChatVerified` flags remain false.
+- Push run [48345782195](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48345782195), public job `148452353373`: G4F now passes mapped catalogue discovery. The observed native select had 119 options and one duplicate value; exactly identical value/full-label native options are deduplicated. Conflicting duplicate labels still fail closed. Discovery waits up to 10 seconds on the same DOM for asynchronous options (no page reload or API call). No G4F message was authorized by this run.
+- The same run's Gemma runtime job `148452352989` discovered **10 UI model choices after excluding Upgrade rows**, then timed out during the first-turn flow. No completed runtime reply or continuation was established. That report does not establish whether Send was reached. Further research is therefore preparation-only, with **no additional guest dispatch**, rather than retrying the uncertain turn. Earlier run `48344281497` stopped during model discovery.
+- Text-only custom model identity is opt-in via `modelIdAttribute: "text"`. It uses exact normalized full visible option text, first visible line for the name, rejects duplicate displayed names, and avoids reselecting an exact current trigger label. This is a conservative fallback, not a stable-ID guarantee or entitlement check; the mapping must separately exclude Upgrade/locked/trial choices.
+- Local validation after the implementation changes: typecheck, **355 unit tests / 32 files / 1545 assertions**, **40 Chromium synthetic tests**, and `git diff --check` passed. Synthetic tests cover delayed/disabled native catalogues, identical-vs-conflicting native duplicates, text-identity exact selection/current-choice preservation, and ambiguous visible names.
+
+Six production maps are still absent. The Gemma candidate lives only in the gated research script, not in production defaults. No account credentials, Google sign-in, paid/trial selection, quota reset, HTTP replay or publication was used. Overall CI job success records completion of research; inspect its evidence fields for the actual site result. macOS runner completion can lag separately in the queue.
+
+Preparation-only run [48346731174](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48346731174), job `148455777059`, subsequently reached `preparation-complete-no-dispatch`: fresh-chat, new-tab catalogue and exact current-model selection succeeded with 10 UI choices; `dispatchAttempted=false`. It did **not** repeat the uncertain first turn, validate a response, or establish the earlier timeout's cause. One extra gate regression brings the final local unit total to **356 / 32 files**; Chromium remains **40 synthetic tests**.
+
+## 2026-12-09 exact-runtime preparation and picker dismissal
+
+The earlier preparation-only script reproduced individual steps but omitted the real runtime's extra catalogue read. It has now been replaced with the **exact `chatTurn` pipeline**, overriding only its final `sendTurn` boundary to throw before composer fill or dispatch. The normal implementation still calls the same browser-only `sendChat`. This is not a new configuration/transport option.
+
+- Run [48350254599](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48350254599), Gemma job `148468507236`: exact preparation timed out waiting for model options; no dispatch. This establishes that the simplified earlier preparation success did not cover the whole runtime path.
+- A new Chromium fixture reproduced the custom picker's asynchronous Escape-dismissal race: discovery returned while the menu was still visible, so the next catalogue read could toggle a closing menu. The test failed before the fix. Discovery now waits up to five seconds for mapped options to be hidden after Escape; exact selection also waits for options to appear instead of enumerating before their render. No reload/retry or model fallback is involved.
+- Run [48351546862](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48351546862), Gemma job `148473189635`: exact runtime preparation subsequently reached `preparation-complete-no-dispatch`, with 10 UI choices and `dispatchAttempted=false`. This supports the fix, but does not retroactively prove the cause or dispatch state of the earlier uncertain live-turn timeout. No additional guest message was sent.
+- The same run's public job `148473189796` followed the actually observed same-origin AskAI **`/ai-chat`** link, without forms/login/trial clicks. It returned HTTP 200, same origin; no usable chat/models/assistant map was established. Public navigation collection excludes query/hash, conversation-like IDs and cross-origin URLs. Arena's public composer/Model/Log in controls remain observed, not verified chat; Infinall remains at its email gate. T3 was skipped after its earlier 429. Duck.ai's uncertain guest turn was not retried. G4F's catalogue remained readable; no G4F message sent.
+- Runtime errors now carry only non-enumerable structural `browserStage` and `dispatchAttempted` fields for in-process research. They contain no page text, URLs, IDs or prompts; public host error handling remains unchanged. Regression tests verify both pre-dispatch failure and post-dispatch uncertainty, including refusal to resend.
+- A completion/error race was also observed in the fixture suite: a website error can become visible after the loop's initial check but before the answer is returned. The final return path now rechecks the mapped error control. A deterministic regression exposes the error in that exact interval and verifies one dispatch and no successful reply.
+
+Final local validation for this follow-up: typecheck; **356 unit tests / 32 files / 1550 assertions**; **45 Chromium synthetic tests**; `git diff --check`. No live two-turn chat, Google/cookie acceptance, new production mapping, merge or publication is claimed.
+
+## Duck.ai-focused catalogue and continuation safety follow-up
+
+Clean headed-browser run [48354418109](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48354418109), opted-in Duck.ai UI research, reached `catalogue-current-choice-new-chat-no-dispatch` (HTTP 200):
+
+- Six enabled visible `menuitemradio` model choices, using observed `data-testid` identities; repeated reads matched.
+- Exactly one checked current option; it was dismissed without option activation or switching.
+- The observed New Chat control left an empty composer, zero user messages and no active generation.
+- `dispatchAttempted=false`, `assistantMappingVerified=false`, `liveChatVerified=false`. No old uncertain message was retried, no prompt filled, no model/account/session rotation or paid/trial activation.
+
+The new shared `discoverUIModels` function checks the site's origin and editable composer, then reads the mapped picker without requiring a fabricated assistant selector. The ordinary `discoverModels`/confirmation path still requires the full chat mapping. A separate regression verifies that read-only discovery cannot turn a partial map into a successful connection.
+
+`selectModel` now preserves explicitly checked radio options without clicking them. During runtime continuation, `preserveCurrent` refuses an external model change or an unprovable current state rather than switching it back. A full two-turn **synthetic** runtime test proves same-tab/conversation-ID reuse, only the new follow-up prompt, zero model activations, and rejection of a third turn after external model drift with no third Send. This is not live Duck.ai continuation acceptance.
+
+Local validation: typecheck, **357 unit tests / 32 files / 1556 assertions**; the focused new runtime regression passed, and the final full Chromium-suite result is recorded below. The live assistant/completion mapping and complete reply/continuation remain blocked; six production maps are still absent. See [PROTOCOL-DUCKAI.md](../PROTOCOL-DUCKAI.md) for the focused evidence/boundaries.
+
+Final full validation: **49 Chromium synthetic tests passed**, alongside the 357 unit tests and typecheck above. Duck.ai live research job `148483539347` completed successfully with the evidence fields described above; that research-job success is not live chat acceptance.
+
+## Latest: real Gemma runtime continuation and default-map promotion
+
+The current readiness summary is [READINESS.md](READINESS.md). Earlier counts and six-unmapped-site statements above are historical; **five** default maps remain incomplete after this follow-up.
+
+### Live evidence
+
+- New independent READY flow [48356644096](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48356644096), job `148491570321`: Duck.ai dispatched once and remained busy without a confirmed final reply after **120 seconds**, no retry; G4F and Gemma dispatched zero turns in that run.
+- Preparation [48358565260](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48358565260), job `148498463483`: G4F pointer interception was observed, with an iframe over composer/new-chat/model controls. No overlay was removed or forced through. Gemma preparation completed in this run, but later attempts were intermittent; preparation alone is not acceptance.
+- Remaining access gates [48359168225](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48359168225), job `148500625659`: one AskAI form attempt reached `#messageInput`, `#newChatButton`, `#sendButton` and trial/email sign-in offers, without trial/sign-in automation. Arena was compose-only; Infinall showed one email field/Continue with email and no observed Google.
+- Reviewed Arena Send [48359692357](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48359692357), job `148502652801`: one attempt produced a sign-in dialog with **Continue with Google** and an email field. No login performed; no successful reply or continuation claimed.
+- Gemma [48360504517](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48360504517), job `148505440942`: a real READY response existed, but the broad `.chat-markdown` map also matched the reasoning panel. The driver correctly refused ambiguous output; that turn was not reported as successful.
+- **Gemma DONE scenario [48361249310](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48361249310), job `148508086405`: two real runtime turns completed with exact expected replies, same tab, same conversation ID, exactly two dispatches and cached repeat without a third dispatch.** The reviewed final-answer selector `.chat-markdown.bg-transparent.text-foreground` excludes the observed reasoning panel. Ten non-Upgrade UI choices were discovered; only the website's existing selected guest model was used.
+
+The exact same Gemma selector object is now the production default and the research alias. Its local synthetic test includes both reasoning and final blocks and uses the default runtime map, not an independent override. Offline doctor reports G4F and Gemma as mapping-present, while **all `liveChatVerified` flags remain false** as the full-acceptance boundary: second-model, Google/cookie validity and installed Magpie behavior are still unverified. A guest success must not be erased, but neither does it establish those additional claims.
+
+### Shared fixes and checks
+
+- New-chat settling observes an empty composer/history across 400 ms and refuses delayed stale-history restoration or active generation.
+- Send enablement is observed for up to two seconds after a debounced input event; still exactly one dispatch and no disabled/forced click.
+- Completion requires the mapped terminal signal plus stable text for 300 ms. A brief Stop gap and a partial render cannot be returned as the full answer. Website errors are rechecked immediately before success.
+- Already-open model menus are read without toggling them closed. Checked model options are preserved; continuation refuses model drift instead of switching back.
+- Actual pointer interception is classified as `BROWSER_CONTROL_OBSTRUCTED`, without raw browser logs, overlay removal, accepting conditions or force. Composer receives an actionability-only trial before fill. Ordinary action timeouts map to `BROWSER_UI_TIMEOUT`.
+- Non-guest connection labels say Google **where offered**, not an unconditional promise. All seven still expose two asynchronous browser/cookie-import host methods.
+
+Final local validation after Gemma promotion: **361 unit tests / 32 files / 1594 assertions**, typecheck and **56 real-Chromium synthetic tests** passed. The unit total changed because Gemma no longer belongs to the two-method unmapped-site test matrix, and a dedicated production-map identity regression was added. A full browser pass initially hit an intermittent host-follow-up fixture failure; the focused rerun and subsequent full 56-test rerun passed, and that assertion now includes the safe fixture error body if it recurs. No live success is inferred from the rerun.
+
+Production dependency audit found zero vulnerabilities. A packed tarball was installed into an empty temporary consumer and all public entry points/declarations/offline diagnostics loaded; the final promoted package was then rebuilt/reinstalled and independently checked to contain exactly the G4F + Gemma default maps with no false full-acceptance flag. No npm publication or PR merge was performed.
+
+## 2026-12-09 — focused Duck.ai preparation and selection safety
+
+- Run 48366464268/job 148526647787 hit the six-minute limit without a report. Dispatch is unknown; do not replay that PING scenario.
+- No-dispatch run 48368854688/job 148535179573 confirmed checked Mistral Small 4 selection, zero sends, inactive generation and four completed same-origin fetches (all 200). This does not establish chat completion.
+- Passive network diagnostics export counts only, never endpoint URLs, headers, bodies or tokens. Added atomic checkpoints, deadlines/cancellation and explicit prepare mode.
+- Local typecheck, **366 unit tests / 33 files / 1626 assertions** and **62 Chromium synthetic tests** pass after selection confirmation and owned-menu cleanup. Synthetic regressions reject ignored model clicks and multiple checked radios before sending, and never dismiss an unrelated gate with Escape.
+
+The same preparation-only check passed again after the shared selection-confirmation fix: run [48370063669](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48370063669), job `148539554055`, confirmed Mistral Small 4 with zero dispatches. Build and package dry-run passed; installed-tarball CI smoke also passed on this code.
+
+## 2026-12-09 — pre-dispatch gates and uninterrupted completion evidence
+
+The shared browser driver rechecks its mapped error selector and assistant-answer count after filling/debounce and before marking a turn submitted. Composer input revealing a website error or restoring old history now produces zero sends, including when Send was already enabled. An explicit Done marker disappearing resets the stable-terminal observation window; earlier stable text cannot be reused to prematurely finish when that marker reappears.
+
+Three local Chromium regressions were each verified to fail with these changes temporarily removed, then pass with the fixes restored. Final full checks: **366 unit tests / 33 files / 1626 assertions**, typecheck/build and **65 Chromium synthetic tests**, all passing. A freshly packed tarball was installed into a separate temporary consumer; all public entry points, seven two-method providers, declarations and offline diagnostics passed `scripts/package-smoke.mjs`. Tool/browser binaries and the tarball remain outside tracked source; no dependency changes were required.
+
+The initial local Chromium launch lacked `libnspr4.so`; supplying the test browser's bundled libraries resolved that environment failure before the successful runs. No live-provider messages were sent, no uncertain scenario was replayed, and no new live-chat acceptance is inferred. No release or merge was performed.
+
+## 2026-12-09 — all prior assistant answers guarded on continuation
+
+The conversation pool now retains an ordered array of hashes for previously accepted final assistant answers, in memory only. Retirement clears this array. Runtime validates the whole visible mapped answer prefix before continuation; the send driver rechecks it after composer input before dispatch and immediately before accepting completion. This detects an older answer being edited while the last answer and count stay unchanged, and same-count thread replacement during input or generation. This is not verification of hidden website state or unmapped user-message DOM.
+
+Three negative Chromium regressions each fail when runtime is temporarily reverted to the prior last-answer-only check; all pass with the fix. A fourth positive regression proves three turns keep the same tab/ID, send only the new user turn and cache the third exact retry without a fourth send. A generation-time mismatch retires the tab, marks the turn uncertain, returns no cached success, and refuses both same-ID and no-ID replays.
+
+Validation: **367 unit tests / 33 files / 1631 assertions**, typecheck/build, **69 full-suite Chromium synthetic tests**, then the four focused history tests again after adding the no-ID replay assertion. A newly packed tarball installed into a separate temporary consumer passed all entry-point/declaration/seven-provider offline smoke checks. No live-provider request was submitted, no new live-chat readiness claim, merge or publication.
+
+## 2026-12-09 — connection, cookie isolation, configuration and SDK bridge
+
+- Cookie import validates before mutation; parser errors can be corrected, but any attempted browser mutation locks out additional files. Both addCookies and subsequent navigation failures are covered, with a safe fresh-profile message and no leaked browser error/cookie value. Confirmation remains blocked after failed import.
+- Fresh authorization launch failure removes its new profile and leaves an existing sibling profile intact.
+- Reviewed local mappings can replace a default custom picker with native select or vice versa. Explicitly mixed or incomplete mechanisms are rejected, default site definitions remain immutable, and unrelated selectors are preserved.
+- Local SDK input is limited to **512,000 UTF-8 bytes**, including streamed Request bodies. Tests cover multibyte Persian input, UTF-8 code points split across chunks, overflow cancellation, pending-read abort and safe HTTP 400 before chatTurn for oversized input.
+- Each of the **seven site IDs/origins** now runs the same synthetic browser-confirmation/model-discovery/refresh/two-turn/same-tab/cache regression. All website requests in those tests are intercepted; no Google, cookie entitlement, quota or live chat success is implied.
+- The first full Chromium pass exposed a genuine Stop race: count() saw one visible indicator, then isEnabled() waited 30 seconds after it disappeared. Replaced that split read with a single visible-DOM snapshot, including native disabled controls and inherited ARIA state. Added a deterministic regression that fails if the split count path returns.
+
+Final checks: **377 unit tests / 34 files / 1687 assertions**, typecheck/build, **77 Chromium synthetic tests all pass** on the full rerun after the Stop-race fix. Fresh tarball installation/public entry-point/declaration/offline seven-provider smoke passed. Production dependency audit: **zero vulnerabilities**. No live-provider prompt was sent, no uncertain scenario replayed, no PR merge or npm publication.
+
+## 2026-12-09 — OpenCode 2.x streaming input, fail-closed transport and cleanup
+
+The 2.x wrapper previously called `req.text()` before delegating to the bounded local bridge. It now forwards the original body stream directly. Constructing a Request by cloning the previous Request initially failed the cancellation tests under Bun (a tee could keep the original producer alive); forwarding the original stream as the new request body passes in Bun and the Node/Chromium host fixture. Method/body/header overrides and caller signals survive forwarding, including local base-URL rewriting. Missing local loader fetch now returns BROWSER_ONLY_POLICY without invoking SDK/global fetch. A partial host registration failure disposes already-created hooks, and healthy providers can still start.
+
+Five new unit regressions cover missing loader, streamed overflow, overrides/rewrite, pending-read cancellation and partial-registration cleanup. Overflow fixtures have a finite producer ceiling even if a future size guard regresses. One new Node/Chromium integration regression uses the real 2.x setup and browser-only provider against intercepted local fixtures: two turns reuse one account's tab/ID, a second account gets a different ID, switching back retrieves the exact cache without another send, and disconnect returns 401. The previously configured SDK network-fetch spy is never called.
+
+Final validation: **382 unit tests / 34 files / 1710 assertions**, typecheck/build and **78 Chromium synthetic tests all pass**. No live-provider prompt or Google sign-in was attempted. Host fixtures are not an installed-Magpie acceptance claim; site readiness is unchanged.
+
+## 2026-12-09 — English project, typed agent harness and local MCP tools
+
+- Converted five guides/reports to English filenames/content and updated all project-owned links, CLI/UI copy and package metadata. Preserved the chronological live-evidence ledger, including all uncertain dispatch outcomes. Escaped localized website-label/UTF-8 fixtures rather than dropping locale coverage. Added source/report language and local-document-link checks.
+- Added a typed BrowserHarness sharing BrowserRuntime, fixed-site configured UUID references, explicit CLI authorization, single-writer atomic connection saves, hashed logical agent scopes, cancellation, at most 32 pending browser operations and awaited idempotent disposal. Unknown sites, credential fields, invalid references and missing profiles fail closed; missing saved profiles are not recreated as guest sessions.
+- Added four stdio MCP tools using the standard MCP SDK: sites, actual UI models, text chat and scoped close. Tests use the official in-memory protocol pair for initialization/list/call, cancellation, sanitized errors and the stdio-only production entry. No website HTTP transport, MCP HTTP serving, token collection or model-primary impersonation was introduced.
+- Added a Chromium integration through the actual MCP server/harness/runtime: model discovery sends nothing, two agents get distinct conversations, cross-agent conv-ID reuse fails, a follow-up submits only its new turn, exact retry uses cache and scoped close cannot close the other agent's tab. All seven harness identities also have profile-routing coverage; existing seven-site runtime fixtures remain.
+- Added an installed-tarball test that starts the actual MCP CLI over stdio and lists its four tools/seven offline site statuses. Strict TypeScript consumer testing found and fixed an existing untyped configuration re-export; the harness declarations now resolve without allowJs/skipLibCheck. CI's runtime-dependency allowlist now explicitly includes only Playwright and the local MCP protocol SDK.
+
+Unit checkpoint: **398 tests / 37 files / 1811 assertions**, typecheck/build and dependency audit pass (zero known production vulnerabilities). The installed package imports, actual MCP stdio process and strict typed consumer pass. Claude Code itself and any specifically named DeepSeek harness are not installed-host acceptance results. The MCP tools support text advice within an agent's own orchestration; they do not provide native website tools or replace Claude Code's primary model. No live-provider prompt, uncertain-turn replay, PR merge or npm publication occurred.
+
+Final full Chromium rerun after the harness shutdown fix: **79 synthetic browser tests pass, zero failures**. These are intercepted local fixtures, not live website acceptance.
+
+## 2026-12-09 — agent-scoped uncertainty and consistent conversation identity
+
+Four new negative unit regressions failed before the fixes: replacement host ID/model replay of an uncertain turn, cross-agent closed-request contamination, shadowed/conflicting identity aliases, and ordinary conv-prefixed host session keys. An additional positive regression preserves completed explicit-ID cache reads after matching uncertainty elsewhere.
+
+Uncertain fingerprints now include agent identity but exclude host key/model; new-key/model attempts fail before context preparation or new tabs. Closed no-ID fingerprints are also agent-scoped. All supplied primary/alias/body IDs are individually checked and must agree. Only the generated conv-v4-UUID format is reserved; normal conv-host-session keys remain valid host namespaces. The runtime records its actual agent scope when marking uncertainty.
+
+A local bridge regression verifies conflicting/shadowed IDs return safe HTTP 400 before chatTurn. A Chromium regression dispatches one synthetic non-completing turn, then attempts new-key/model requests: both are rejected, submission count stays one, and only the catalogue tab remains. No live-provider request was sent or uncertain real scenario replayed.
+
+Final full checks: **404 unit tests / 37 files / 1838 assertions**, typecheck/build and **80 Chromium synthetic tests** passed. Installed-package/MCP/type smoke is rerun for the final package. Website readiness is unchanged; no merge or npm publication.
+
+## 2026-12-09 — queued close cancellation, retained queue bounds and strict configuration
+
+Four regressions were verified to fail before fixes: cancellation omitted by runtime close, cancellation omitted by the harness, malformed selector/override shapes silently merging into defaults, and doctor accepting null site options/echoing malformed values. Shared validation now runs before merging and direct browser construction. Undefined optional values still work; invalid null/array/scalar selectors and falsy browser channels fail closed.
+
+Close cancellation now propagates through MCP/harness to serial queue checks. Unit tests prove an aborted queued close does not execute after a blocker releases; a Chromium regression confirms the actual fixture tab stays open and the next exact follow-up reuses its ID/tab with only one new Send. Once a close has started, it cannot be undone by cancellation.
+
+Runtime queue limits are 32 per profile and 64 across a site runtime. Aborted waiting calls keep their slots until their underlying callback drains, rather than allowing unbounded retained chains. Tests cover abort saturation, skipped cancelled callbacks, independent-profile progress, total capacity and post-drain recovery.
+
+Browser and connection JSON readers now use bounded regular-file reads (128,000 and 32,768 UTF-8 bytes), including preallocation size checks and at most one extra byte for growth detection. Tests cover exact bounds, multibyte overflow, absent/empty files and sanitized rejection of non-regular paths.
+
+Final validation: **413 unit tests / 39 files / 1918 assertions**, typecheck/build and **81 Chromium synthetic tests pass**. Installed-package entry-point, stdio MCP and strict TypeScript smoke are rerun for the final package. No live-provider prompt or uncertain real scenario was replayed. Website readiness remains unchanged; no merge or npm publication.
+
+## 2026-12-09 — pre-merge cross-platform CI correction
+
+The first pushed final-head run passed Linux, synthetic Chromium and installed-package/MCP smoke, but the new launch-cleanup fixture failed on macOS/Windows because its temporary root was not canonicalized. Production intentionally refuses symlinked/noncanonical profile roots. The fixture now resolves its temporary root with realpath, matching the existing profile-isolation fixtures; no production profile safeguard or test was disabled. CI is rerun on the corrected head before merge.

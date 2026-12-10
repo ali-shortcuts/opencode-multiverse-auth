@@ -1,8 +1,9 @@
 // Run against a separately installed tarball, never against checkout imports.
 import assert from "node:assert/strict"
-import { access, readFile } from "node:fs/promises"
-import { pathToFileURL } from "node:url"
-import { resolve } from "node:path"
+import { access, readFile, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { pathToFileURL, fileURLToPath } from "node:url"
+import { resolve, join } from "node:path"
+import { tmpdir } from "node:os"
 import { createRequire } from "node:module"
 import { execFileSync } from "node:child_process"
 
@@ -10,11 +11,12 @@ const consumer = resolve(process.argv[2] || process.cwd())
 const require = createRequire(pathToFileURL(resolve(consumer, "package.json")))
 const pkgPath = require.resolve("opencode-multiverse-auth/package.json")
 const pkg = JSON.parse(await readFile(pkgPath, "utf8"))
-for (const entry of ["opencode-multiverse-auth", "opencode-multiverse-auth/server", "opencode-multiverse-auth/index.mjs", "opencode-multiverse-auth/plugin", "opencode-multiverse-auth/gateway"]) {
+for (const entry of ["opencode-multiverse-auth", "opencode-multiverse-auth/server", "opencode-multiverse-auth/index.mjs", "opencode-multiverse-auth/plugin", "opencode-multiverse-auth/gateway", "opencode-multiverse-auth/harness"]) {
   await import(pathToFileURL(require.resolve(entry)).href)
   console.log(`Imported ${entry}`)
 }
 await access(resolve(pkgPath, "..", pkg.types))
+await access(resolve(pkgPath, "..", "bin/inspect-controls.mjs"))
 const plugins = await import(pathToFileURL(require.resolve("opencode-multiverse-auth/server")).href)
 assert.equal(Object.keys(plugins).length, 7)
 for (const plugin of Object.values(plugins)) {
@@ -39,3 +41,40 @@ assert.equal(report.transport, "browser-ui-only")
 assert.equal(report.sites.length, 7)
 assert.ok(report.sites.every((site) => site.liveChatVerified === false))
 console.log("Installed tarball: seven browser providers, declarations and offline diagnostic OK")
+
+// Exercise the installed CLI using the actual MCP client/stdio protocol.
+const { Client } = await import(pathToFileURL(require.resolve("@modelcontextprotocol/sdk/client/index.js")).href)
+const { StdioClientTransport } = await import(pathToFileURL(require.resolve("@modelcontextprotocol/sdk/client/stdio.js")).href)
+const scratch = await mkdtemp(join(tmpdir(), "multiverse-installed-mcp-"))
+const client = new Client({ name: "installed-package-smoke", version: "1.0.0" })
+const transport = new StdioClientTransport({ command: process.execPath, args: [resolve(pkgPath, "..", "bin/multiverse-mcp.mjs")], env: { ...process.env, MULTIVERSE_CONFIG_DIR: scratch }, stderr: "pipe" })
+try {
+  await client.connect(transport)
+  const tools = await client.listTools()
+  assert.equal(tools.tools.length, 4)
+  const response = await client.callTool({ name: "multiverse_sites", arguments: {} })
+  const sites = JSON.parse(response.content[0].text).sites
+  assert.equal(sites.length, 7)
+  assert.ok(sites.every((site) => site.connectionConfigured === false && site.liveChatVerified === false))
+  console.log("Installed MCP CLI: stdio initialization, four tools and offline seven-site status OK")
+} finally {
+  await client.close()
+  await transport.close()
+  await rm(scratch, { recursive: true, force: true })
+}
+
+const typeSmoke = resolve(consumer, "multiverse-harness-types.mts")
+await writeFile(typeSmoke, `import { BrowserHarness, type HarnessChat, MAX_HARNESS_CALLS } from "opencode-multiverse-auth/harness"
+const harness = new BrowserHarness({ connections: {} })
+const call: HarnessChat = { site: "gemma", model: "ui-observed", agent: "reviewer", conversationId: "session", messages: [{ role: "user", content: "fixture" }] }
+const bound: 32 = MAX_HARNESS_CALLS
+void harness.chat(call)
+void bound
+// @ts-expect-error Only the fixed seven sites are allowed.
+const bad: HarnessChat = { ...call, site: "openrouter" }
+void bad
+`)
+try {
+  execFileSync(process.execPath, [fileURLToPath(new URL("../node_modules/typescript/bin/tsc", import.meta.url)), "--noEmit", "--module", "NodeNext", "--moduleResolution", "NodeNext", "--target", "ES2022", "--strict", typeSmoke], { stdio: "pipe" })
+  console.log("Installed harness: strict TypeScript declarations and fixed-site types OK")
+} finally { await rm(typeSmoke, { force: true }) }

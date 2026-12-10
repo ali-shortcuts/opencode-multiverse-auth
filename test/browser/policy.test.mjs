@@ -5,8 +5,8 @@ import { join } from "node:path"
 import { SITES, siteById, isSitePage, selectorMap, requireChatMapping } from "../../src/browser/sites.mjs"
 import { validateOptions, profileOf, BrowserRuntime } from "../../src/browser/runtime.mjs"
 import { newProfileId, profilePath } from "../../src/browser/profiles.mjs"
-import { transcriptOf } from "../../src/browser/ui.mjs"
-import { safeFailure, responseFor } from "../../src/browser/provider.mjs"
+import { transcriptOf, hasActiveGeneration, discoverUIModels } from "../../src/browser/ui.mjs"
+import { safeFailure, responseFor, defineBrowserProvider } from "../../src/browser/provider.mjs"
 
 const uuid = newProfileId()
 describe("closed browser-only policy", () => {
@@ -114,4 +114,94 @@ describe("honest text-only compatibility", () => {
     expect(sse).toContain('"finish_reason":"stop"')
     expect(sse).toEndWith("data: [DONE]\n\n")
   })
+})
+
+test("disabled Stop controls are not active generation evidence", async () => {
+  let enabled = []
+  const page = { locator: () => ({ filter: () => ({ evaluateAll: async (read) => read(enabled.map((value) => ({ matches: () => !value, getAttribute: () => null, getRootNode: () => ({}) }))) }) }) }
+  expect(await hasActiveGeneration(page)).toBe(false)
+  enabled = [false, false]
+  expect(await hasActiveGeneration(page, ".stop")).toBe(false)
+  enabled = [false, true]
+  expect(await hasActiveGeneration(page, ".stop")).toBe(true)
+})
+
+test("every website exposes exactly two browser methods without promising unavailable Google login", async () => {
+  for (const site of SITES) {
+    const plugin = await defineBrowserProvider(site.id)({})
+    try {
+      expect(plugin.auth.methods).toHaveLength(2)
+      expect(plugin.auth.methods.every((method) => method.type === "oauth")).toBe(true)
+      expect(plugin.auth.methods[1].label).toContain("Import own site cookies")
+      if (site.id === "duckai") expect(plugin.auth.methods[0].label).toContain("Guest (no registration)")
+      else expect(plugin.auth.methods[0].label).toMatch(/Google (?:if available|where offered)/)
+      expect(plugin.auth.methods[0].label).not.toContain("Continue with Google")
+    } finally { await plugin.dispose() }
+  }
+})
+
+test("browser action timeouts expose a bounded actionable code, never raw URLs or selector text", () => {
+  const error = new Error("locator.click: Timeout on https://site.test/private?token=secret")
+  error.name = "TimeoutError"
+  expect(safeFailure(error)).toBe("BROWSER_UI_TIMEOUT")
+  expect(safeFailure(new Error("BROWSER_UI_TIMEOUT: private diagnostic"))).toBe("BROWSER_UI_TIMEOUT")
+})
+
+test("overlay diagnostics are classified without exporting the browser call log", () => {
+  expect(safeFailure(new Error("BROWSER_CONTROL_OBSTRUCTED: private selector details"))).toBe("BROWSER_CONTROL_OBSTRUCTED")
+})
+
+test("blocked model-picker opening never sends Escape to an unrelated website gate", async () => {
+  const keys = []
+  const blocked = new Error("A website dialog intercepts pointer events")
+  blocked.name = "TimeoutError"
+  const control = (values) => { const locator = { filter: () => locator, ...values }; return locator }
+  const input = control({ count: async () => 1, isEditable: async () => true })
+  const trigger = control({ count: async () => 1, getAttribute: async () => "false", click: async () => { throw blocked } })
+  const options = control({ count: async () => 0 })
+  const page = { url: () => "https://duck.ai/", locator: (selector) => ({ "#input": input, "#trigger": trigger, "#options": options })[selector], keyboard: { press: async (key) => keys.push(key) } }
+  await expect(discoverUIModels(page, siteById("duckai"), { composer: "#input", modelTrigger: "#trigger", modelOptions: "#options", modelIdAttribute: "data-testid" })).rejects.toThrow("BROWSER_CONTROL_OBSTRUCTED")
+  expect(keys).toEqual([])
+})
+
+test("reviewed local mappings can replace the default model-picker mechanism without combining mechanisms", () => {
+  const gemma = siteById("gemma"), g4f = siteById("g4f")
+  const native = selectorMap(gemma, { modelSelect: "#reviewed-models" })
+  expect(native.modelSelect).toBe("#reviewed-models")
+  for (const key of ["modelTrigger", "modelOptions", "modelIdAttribute"]) expect(native[key]).toBeUndefined()
+  expect(native.assistant).toBe(gemma.selectors.assistant)
+  const picker = { modelTrigger: "#reviewed-picker", modelOptions: '[role="menuitemradio"]', modelIdAttribute: "data-model" }
+  const custom = selectorMap(g4f, picker)
+  expect(custom.modelSelect).toBeUndefined()
+  expect(custom.modelOptions).toBe(picker.modelOptions)
+  expect(custom.composer).toBe(g4f.selectors.composer)
+  expect(Object.isFrozen(custom)).toBe(true)
+  expect(() => selectorMap(g4f, { modelTrigger: "#incomplete" })).toThrow("INVALID_MODEL_PICKER")
+  expect(() => selectorMap(gemma, { modelSelect: "#models", ...picker })).toThrow("INVALID_MODEL_PICKER")
+  expect(g4f.selectors.modelSelect).toBe("#model")
+  expect(gemma.selectors.modelTrigger).toBeDefined()
+})
+
+test("failed fresh browser authorization removes its new profile but does not remove an existing profile", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "multiverse-launch-cleanup-")))
+  const previous = process.env.MULTIVERSE_BROWSER_DIR
+  process.env.MULTIVERSE_BROWSER_DIR = root
+  const runtime = new BrowserRuntime("duckai")
+  const existing = newProfileId()
+  let failedPath
+  try {
+    const existingPath = await profilePath("duckai", existing)
+    runtime.context = async (profile) => {
+      failedPath = await profilePath("duckai", profile)
+      throw new Error("BROWSER_LAUNCH_FAILED")
+    }
+    await expect(runtime.authorize()).rejects.toThrow("BROWSER_LAUNCH_FAILED")
+    await expect(stat(failedPath)).rejects.toThrow()
+    expect((await stat(existingPath)).isDirectory()).toBe(true)
+  } finally {
+    await runtime.dispose()
+    if (previous === undefined) delete process.env.MULTIVERSE_BROWSER_DIR
+    else process.env.MULTIVERSE_BROWSER_DIR = previous
+    await rm(root, { recursive: true, force: true })
+  }
 })

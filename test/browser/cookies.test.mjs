@@ -65,3 +65,37 @@ test("cookie import is size-bounded even for a valid multipart form", async () =
     expect(imported).toBe(false)
   } finally { helper.cancel() }
 })
+
+test("a rejected cookie file may be corrected before any browser mutation", async () => {
+  const { createSiteCookieImporter } = await import("../../src/browser/cookies.mjs")
+  const calls = []
+  const importer = createSiteCookieImporter({ addCookies: async () => { calls.push("add") } }, { goto: async () => { calls.push("goto") } }, siteById("duckai"))
+  await expect(importer(JSON.stringify([{ ...cookie, domain: ".google.com" }]))).rejects.toThrow("COOKIE_IMPORT_WRONG_SITE")
+  expect(calls).toEqual([])
+  await importer(JSON.stringify([cookie]))
+  expect(calls).toEqual(["add", "goto"])
+  await expect(importer(JSON.stringify([cookie]))).rejects.toThrow("COOKIE_IMPORT_RESTART_REQUIRED")
+  expect(calls).toEqual(["add", "goto"])
+})
+
+for (const failure of ["add", "goto"]) {
+  test(`partial cookie import failure at ${failure} refuses any second import without leaking raw errors`, async () => {
+    const { createSiteCookieImporter } = await import("../../src/browser/cookies.mjs")
+    const calls = []
+    const importer = createSiteCookieImporter({ addCookies: async () => { calls.push("add"); if (failure === "add") throw new Error("private-browser-error") } }, { goto: async () => { calls.push("goto"); throw new Error("private-browser-error") } }, siteById("duckai"))
+    const helper = await confirmationPage({ label: "Duck.ai", importCookies: importer, validate: async () => { throw new Error("must-not-confirm") } })
+    try {
+      const first = await upload(helper, JSON.stringify([cookie]))
+      expect(first.status).toBe(409)
+      const message = await first.text()
+      expect(message).toContain("fresh profile")
+      expect(message).not.toContain("private-browser-error")
+      expect(message).not.toContain(cookie.value)
+      const before = [...calls]
+      expect((await upload(helper, JSON.stringify([{ ...cookie, value: "different-cookie-file" }]))).status).toBe(409)
+      expect(calls).toEqual(before)
+      expect(calls).toEqual(failure === "add" ? ["add"] : ["add", "goto"])
+      expect((await fetch(helper.url, { method: "POST", headers: { origin: new URL(helper.url).origin } })).status).toBe(409)
+    } finally { helper.cancel() }
+  })
+}

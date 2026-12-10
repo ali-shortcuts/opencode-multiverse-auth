@@ -1,21 +1,17 @@
 import { chromium } from "playwright-core"
 import { siteById, selectorMap, requireChatMapping } from "./sites.mjs"
 import { newProfileId, profilePath, validProfileId, removeProfile } from "./profiles.mjs"
-import { assertReady, freshChat, discoverModels, selectModel, sendChat, transcriptOf } from "./ui.mjs"
+import { assertReady, freshChat, discoverModels, selectModel, sendChat, transcriptOf, assertAnswerHistory } from "./ui.mjs"
 import { confirmationPage } from "./confirmation.mjs"
-import { parseSiteCookies } from "./cookies.mjs"
-import { ConversationPool, messageKeys, digest, validConversationKey } from "./conversations.mjs"
+import { createSiteCookieImporter } from "./cookies.mjs"
+import { ConversationPool, messageKeys, validConversationKey } from "./conversations.mjs"
 
-const ALLOWED_OPTIONS = new Set(["selectors", "channel", "executablePath", "timeoutMs", "maxConversations", "conversationIdleMs"])
-export function validateOptions(options) {
-  if (!options || typeof options !== "object" || Array.isArray(options)) throw new Error("INVALID_BROWSER_OPTIONS")
-  for (const key of Object.keys(options)) if (!ALLOWED_OPTIONS.has(key)) throw new Error(`BROWSER_ONLY_POLICY: unsupported option ${key}`)
-  if (options.channel && !["chrome", "msedge", "chromium"].includes(options.channel)) throw new Error("INVALID_BROWSER_CHANNEL")
-  if (options.executablePath !== undefined && (typeof options.executablePath !== "string" || !options.executablePath)) throw new Error("INVALID_BROWSER_EXECUTABLE")
-  for (const [key, min, max] of [["timeoutMs", 1000, 600_000], ["maxConversations", 1, 16], ["conversationIdleMs", 60_000, 86_400_000]]) {
-    if (options[key] !== undefined && (!Number.isInteger(options[key]) || options[key] < min || options[key] > max)) throw new Error("INVALID_BROWSER_OPTIONS")
-  }
-}
+import { validateOptions } from "./options.mjs"
+export { validateOptions } from "./options.mjs"
+
+export const MAX_PROFILE_QUEUE = 32
+export const MAX_RUNTIME_QUEUE = 64
+
 export function profileOf(auth, siteId) {
   if (auth?.type !== "oauth" || auth.refresh !== `browser:${siteId}` || !validProfileId(auth.access)) return null
   return auth.access
@@ -32,6 +28,8 @@ export class BrowserRuntime {
     this.contexts = new Map()
     this.starting = new Map()
     this.queues = new Map()
+    this.queueDepths = new Map()
+    this.pendingOperations = 0
     this.helpers = new Set()
     this.cataloguePages = new Map()
     this.catalogues = new Map()
@@ -46,13 +44,13 @@ export class BrowserRuntime {
     if (!this.pools.has(profile)) this.pools.set(profile, new ConversationPool({ maximum: this.options.maxConversations || 8, idleMs: this.options.conversationIdleMs || 1_200_000 }))
     return this.pools.get(profile)
   }
-  async context(profile) {
+  async context(profile, { create = false } = {}) {
     if (this.disposed) throw new Error("BROWSER_RUNTIME_CLOSED")
     if (this.contexts.has(profile)) return this.contexts.get(profile)
     if (this.starting.has(profile)) return this.starting.get(profile)
     const opening = (async () => {
       let path
-      try { path = await profilePath(this.site.id, profile) }
+      try { path = await profilePath(this.site.id, profile, { create }) }
       catch { throw new Error("BROWSER_PROFILE_UNAVAILABLE: check local directory permissions; do not share profiles") }
       let context
       try {
@@ -84,7 +82,14 @@ export class BrowserRuntime {
     let mappingRequired = false
     try { requireChatMapping(this.selectors) } catch { mappingRequired = true }
     const profile = newProfileId()
-    const context = await this.context(profile)
+    let context
+    try { context = await this.context(profile, { create: true }) }
+    catch (error) {
+      // Only this new, never-connected profile may be removed on a launch
+      // failure. A failed reopen of an existing account must keep its data.
+      await removeProfile(this.site.id, profile).catch(() => {})
+      throw error
+    }
     try {
       const page = context.pages()[0] || await context.newPage()
       // Cookie mode imports before navigating the provider; no pre-import
@@ -92,11 +97,7 @@ export class BrowserRuntime {
       if (mode === "browser") await page.goto(this.site.url, { waitUntil: "domcontentloaded", timeout: 45_000 })
       const helper = await confirmationPage({
         label: this.site.label, mappingRequired,
-        ...(mode === "cookies" ? { importCookies: async (text) => {
-          const cookies = parseSiteCookies(text, this.site)
-          await context.addCookies(cookies)
-          await page.goto(this.site.url, { waitUntil: "domcontentloaded", timeout: 45_000 })
-        } } : {}),
+        ...(mode === "cookies" ? { importCookies: createSiteCookieImporter(context, page, this.site) } : {}),
         validate: async () => {
           for (const candidate of context.pages()) {
             if (new URL(this.site.url).origin !== new URL(candidate.url()).origin) continue
@@ -123,7 +124,7 @@ export class BrowserRuntime {
       completed.catch(() => {})
       return {
         url: helper.url, method: "auto",
-        instructions: (mappingRequired ? "Chat integration is not configured for this site. The browser can be used for sign-in/inspection, but confirmation cannot connect models until a selector map is configured and the connection restarted. See docs/BROWSER-MAPPING.fa.md. " : "") + (mode === "cookies"
+        instructions: (mappingRequired ? "Chat integration is not configured for this site. The browser can be used for sign-in/inspection, but confirmation cannot connect models until a selector map is configured and the connection restarted. See docs/BROWSER-MAPPING.md. " : "") + (mode === "cookies"
           ? "Select your own site's JSON cookie file on the local helper page. It is imported only into the separate browser, never into host credentials or an API client. Check the website, then confirm to discover models. Never provide Google cookies or share this file in chat."
           : "Use the separate browser. Choose Google on the website where offered, or guest mode where permitted. Confirm on the local helper page to discover the session's models. No registration is forced on guest sites."),
         callback: () => completed
@@ -136,6 +137,12 @@ export class BrowserRuntime {
   }
   async serial(profile, operation, signal) {
     if (!validProfileId(profile)) throw new Error("BROWSER_LOGIN_REQUIRED")
+    if (this.disposed) throw new Error("BROWSER_RUNTIME_CLOSED")
+    signal?.throwIfAborted()
+    const depth = this.queueDepths.get(profile) || 0
+    if (depth >= MAX_PROFILE_QUEUE || this.pendingOperations >= MAX_RUNTIME_QUEUE) throw new Error("BROWSER_SESSION_CAPACITY")
+    this.queueDepths.set(profile, depth + 1)
+    this.pendingOperations++
     const previous = this.queues.get(profile) || Promise.resolve()
     const current = previous.catch(() => {}).then(() => {
       if (this.disposed) throw new Error("BROWSER_RUNTIME_CLOSED")
@@ -143,7 +150,13 @@ export class BrowserRuntime {
       return operation()
     })
     this.queues.set(profile, current)
-    const clear = () => { if (this.queues.get(profile) === current) this.queues.delete(profile) }
+    const clear = () => {
+      this.pendingOperations--
+      const remaining = this.queueDepths.get(profile) - 1
+      if (remaining) this.queueDepths.set(profile, remaining)
+      else this.queueDepths.delete(profile)
+      if (this.queues.get(profile) === current) this.queues.delete(profile)
+    }
     current.then(clear, clear)
     if (!signal) return current
     let onAbort
@@ -155,7 +168,7 @@ export class BrowserRuntime {
     try { return await Promise.race([current, cancelled]) }
     finally { signal.removeEventListener("abort", onAbort) }
   }
-  async models(profile) { return this.serial(profile, () => this.readModels(profile)) }
+  async models(profile, signal) { return this.serial(profile, () => this.readModels(profile), signal) }
   async readModels(profile) {
     const context = await this.context(profile)
     let page = this.cataloguePages.get(profile)
@@ -200,48 +213,64 @@ export class BrowserRuntime {
       }
       const abort = () => { void page.close().catch(() => {}) }
       signal?.addEventListener("abort", abort, { once: true })
+      let browserStage = "open-conversation"
       try {
         signal?.throwIfAborted()
         if (!entry) {
           await page.goto(this.site.url, { waitUntil: "domcontentloaded", timeout: 45_000 })
+          browserStage = "new-chat"
           await freshChat(page, this.site, this.selectors)
+          browserStage = "conversation-catalogue"
           const models = await discoverModels(page, this.site, this.selectors)
           const model = models.get(request.model)
           if (!model) throw new Error("BROWSER_MODEL_UNAVAILABLE: refresh the model list")
+          browserStage = "select-model"
           await selectModel(page, this.selectors, model)
           entry = await pool.create(page, identity)
         } else {
+          browserStage = "validate-continuation"
           await assertReady(page, this.site, this.selectors)
-          const answers = page.locator(this.selectors.assistant).filter({ visible: true })
-          if (await answers.count() !== entry.answers || digest((await answers.last().innerText()).trim()) !== entry.answerHash) throw new Error("BROWSER_CONVERSATION_CONFLICT")
+          await assertAnswerHistory(page, this.selectors, entry.answerHashes)
           const models = await discoverModels(page, this.site, this.selectors)
           const model = models.get(entry.model)
           if (!model) throw new Error("BROWSER_MODEL_UNAVAILABLE")
           if (this.selectors.modelSelect && model.value !== null && await page.locator(this.selectors.modelSelect).inputValue() !== model.value) throw new Error("BROWSER_CONVERSATION_CONFLICT")
           if (this.selectors.modelTrigger && model.value !== null) {
-            await selectModel(page, this.selectors, model)
-            if (await answers.count() !== entry.answers || digest((await answers.last().innerText()).trim()) !== entry.answerHash) throw new Error("BROWSER_CONVERSATION_CONFLICT")
+            await selectModel(page, this.selectors, model, { preserveCurrent: true })
+            await assertAnswerHistory(page, this.selectors, entry.answerHashes)
           }
         }
         const nextPrompt = found ? transcriptOf([request.messages.at(-1)]) : prompt
-        const text = await sendChat(page, this.site, this.selectors, {
+        browserStage = "send-and-wait"
+        const text = await this.sendTurn(page, {
           prompt: nextPrompt, signal, timeoutMs: this.options.timeoutMs || 120_000,
-          expectedAnswers: entry.answers, onSubmit: () => { entry.submitted = true }
+          expectedAnswers: entry.answers, expectedAnswerHashes: [...entry.answerHashes], onSubmit: () => { entry.submitted = true }
         })
         signal?.throwIfAborted()
         pool.complete(entry, keys, text)
         return { text, conversationId: entry.id, cached: false }
       } catch (error) {
+        // Bounded structural diagnostics only; never export page content,
+        // selectors, URLs, profile IDs, prompts or raw browser exception text.
+        if (error instanceof Error && Object.isExtensible(error)) {
+          Object.defineProperties(error, {
+            browserStage: { value: browserStage, configurable: true },
+            dispatchAttempted: { value: entry?.submitted === true, configurable: true }
+          })
+        }
         if (entry) {
-          if (entry.submitted) pool.markUncertain(keys)
+          if (entry.submitted) pool.markUncertain(keys, { agent: identity.agent })
           await pool.retire(entry)
         } else await page.close().catch(() => {})
         throw error
       } finally { signal?.removeEventListener("abort", abort) }
     }, signal)
   }
-  async closeConversation(profile, key, agent = "") {
-    return this.serial(profile, () => this.pool(profile).close(key, agent))
+  async sendTurn(page, options) {
+    return sendChat(page, this.site, this.selectors, options)
+  }
+  async closeConversation(profile, key, agent = "", signal) {
+    return this.serial(profile, () => this.pool(profile).close(key, agent), signal)
   }
   async dispose() {
     this.disposed = true

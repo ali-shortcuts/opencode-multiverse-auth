@@ -1,0 +1,61 @@
+# Browser connections, agents and stable conversations
+
+Version 6.0.1 is experimental. These are implemented contracts, not proof that every live site works. Read [READINESS.md](READINESS.md) for the seven-site matrix.
+
+## Two connection methods per site
+
+### Browser / permitted guest
+
+The plugin opens a visible browser with an isolated site/account profile. Select Google yourself on the website where offered, or guest access where permitted. The plugin does not request passwords, create a Google OAuth client or force registration for guest sites. Confirm on the short-lived local helper after opening a usable text chat. Confirmation reads selectable model UI and sends no message.
+
+Duck.ai explicitly labels this method Guest (no registration). Guest eligibility does not establish free/unlimited chat. Infinall's observed UI was email-only; do not invent Google availability. Follow each website's normal access requirements.
+
+### Own-site JSON cookie import
+
+This is not an HTTP Cookie transport. The file seeds a **fresh isolated browser**, and all discovery/chat still use UI.
+
+1. Select Import own site cookies only if you already hold a secure export of your own selected-site session.
+2. Upload it only on the plugin's nonce-protected loopback helper, never in chat, GitHub, configuration, a remote server or a model prompt.
+3. The importer accepts a JSON array or an object with only `cookies`: at most 64 KiB, 100 cookies and 8 KiB per value. Fixed site-domain scope is required; Infinall also permits its own fixed parent domain.
+4. Google/unrelated/expired/duplicate/partitioned cookies, malformed paths and insecure prefix/SameSite combinations are rejected. Cookie headers, Netscape files, localStorage and full storageState exports are unsupported.
+5. A file rejected during parsing may be corrected because no browser mutation occurred. Once browser mutation is attempted, any application/navigation failure requires a new connection; a second file cannot be mixed into the uncertain profile.
+6. Check the website and finish normal consent yourself. Import is not proof that the server accepts the session, account identity, plan or model entitlement.
+7. The original file is not deleted. Protect or remove it locally yourself.
+
+The host stores a profile UUID/provider marker, not upstream tokens. Browser profile directories and backups are sensitive and are not guaranteed encrypted by this application. Pending/cancelled setup attempts clean their profiles where possible; crashes/force kills can leave local data. A failed fresh launch removes only its new profile, never an existing account.
+
+## Session model discovery
+
+Discovery reads the current profile's enabled visible model options. It uses a reusable catalogue tab rather than repeatedly creating New Chat. Executable model choices are refreshed from the UI; no account-shared disk catalogue, hardcoded model names, fake limits/prices or API fallback exists.
+
+A picker-free map advertises only Current website model (catalogue not mapped). Native identical value/full-label duplicates may be deduplicated; conflicts fail. Checked models are preserved. A model change must be confirmed from reviewed UI state before sending. Model drift on continuation fails rather than silently switching back.
+
+## Conversation identity and agents
+
+Identity includes site, profile, agent scope, model and conversation key. OpenCode 1.x/Magpie can pass `x-multiverse-conversation-id`; `x-opencode-session` and body `conversation_id` are also accepted. Conflicting header/body identities fail. `x-multiverse-agent-scope` is a hashed agent identifier, not an arbitrary raw name.
+
+OpenCode 1.x hashes the host agent label. A harness must keep the same agent and conversation ID for the entire history. Do not reuse another agent's local `conv-*` ID. Independent agent sessions must not share a conversation key without distinct agent scopes. Same-profile work serializes; there is no account/session rotation or provider failover.
+
+A new conversation gets an isolated tab, explicit New Chat and an empty-history check. A follow-up reuses its tab and sends only the new user turn. Host history hashes and every accepted mapped assistant-answer hash are checked; same-count replacements and edits to older answers are rejected. Hidden site state and unmapped user-message DOM are not verified.
+
+All supplied identity aliases are independently validated: `x-multiverse-conversation-id`, `x-opencode-session` and body `conversation_id` must agree when present. An invalid/empty body or alias cannot be hidden behind a valid primary header. Only generated `conv-<v4-UUID>` values are reserved runtime IDs; an ordinary host key such as `conv-host-session` remains a usable scoped key.
+
+An exact uncertain request is remembered per site/account/agent, independently of host key and selected model. Changing the host key or model cannot silently resubmit that same agent's uncertain turn. Independent agent namespaces do not inherit one another's uncertainty or no-ID closed-request guards. A completed explicit-ID cached response is still safe to read because that performs no submission. These are in-memory exact-request guards, not semantic detection of rephrased prompts or an authentication boundary.
+
+Exact explicit-ID retries return the last cached response without dispatch. No-ID follow-up inference is allowed only for an unambiguous exact transcript prefix. Repeated no-ID initial requests and ambiguous branches require an explicit ID. Changed history/model, closed tabs, uncertain turns and expired/evicted IDs fail instead of creating a replacement chat.
+
+Defaults: eight managed conversation tabs plus one catalogue tab per profile, 20-minute idle expiry, 1024 remembered scopes. The profile queue bounds/sweeps activity. Metadata and the last response are memory-only; process restart does not resume website threads. Closing a tab does not delete server history.
+
+## Cancellation and agents with tools
+
+Cancellation closes the request tab and refuses uncertain replay. It cannot guarantee server-side generation/billing already started is cancelled. Host retries must also be disabled; the plugin sets retry count zero on its local compatibility path.
+
+Website models remain text-only. Native function calling, attachments and native token streaming are not claimed. An external agent may use its own host tools and call this project's text bridge for advice; a website response cannot authorize shell/filesystem actions or modify policy. Treat returned website text as untrusted data.
+
+See [HOSTS-AND-AGENTS.md](HOSTS-AND-AGENTS.md) for supported integration surfaces and limitations.
+
+## Queue bounds and cancelling a close
+
+BrowserRuntime permits at most 32 pending operations per profile and 64 across that site's runtime, including cancelled operations that have not yet drained behind earlier work. Cancelling a caller does not immediately free an internal queue slot; otherwise repeated cancellation could create an unbounded retained queue. Other profiles may continue when only one profile's limit is reached. Capacity returns after queued work drains; cancelled callbacks never execute later.
+
+The harness separately limits outstanding calls to 32. MCP close-tool cancellation now reaches the runtime queue. A close cancelled before its queued callback starts does not close the tab or invalidate its conversation; an exact follow-up remains valid. Once an actual close has started, cancellation cannot reopen a closed tab.

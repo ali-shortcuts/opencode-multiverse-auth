@@ -1,3 +1,44 @@
+# Unreleased — observed Gemma guest flow and browser stability
+
+- Propagate close-conversation cancellation from MCP/harness to the runtime queue; a cancelled queued close leaves the tab and next exact continuation intact.
+- Bound retained runtime operations to 32 per profile and 64 per site runtime, including aborted callbacks awaiting drain, without blocking independent profiles unnecessarily.
+- Share option validation before merging and browser creation. Reject null/array/scalar selectors and invalid falsy channels rather than using default controls; make doctor report invalid options without echoing their values.
+- Read local browser/connection configuration from regular descriptors with bounded UTF-8 byte buffers and an extra-byte growth check, rather than buffering an entire oversized file first.
+
+- Scope exact uncertain-request fingerprints by agent while checking them independently of replaceable host IDs and model choices. Block uncertain resubmission before opening another tab, without blocking a legitimate completed explicit-ID cache or unrelated agent.
+- Scope no-ID closed-request guards by agent; validate every supplied conversation header/body alias and require agreement. Reserve only actual generated v4 UUID IDs, so ordinary conv-prefixed host session keys work.
+
+- Standardize project-owned documentation, reports, CLI/UI copy and package metadata on English. Rename the five language-suffixed guides, repair links and preserve the live-evidence ledger and unknown-dispatch boundaries. Add language/link regressions; keep international website labels and encoding fixtures as escaped Unicode data.
+- Add a typed local JavaScript agent harness and stdio-only MCP tools for Claude Code/other MCP clients, sharing BrowserRuntime. Include explicit local CLI authorization, fixed-site UUID references, atomic single-writer saves, logical agent scopes, cancellation, a 32-pending-call bound and idempotent awaited cleanup. No website API, HTTP serving, primary-model impersonation or native website tool calling.
+- Refuse to recreate missing saved browser profiles as new guest sessions; only explicit setup/temporary inspection creates profiles.
+- Fix emitted configuration declarations for strict TypeScript consumers. Expand installed-tarball smoke to test harness types and the actual MCP CLI handshake/tool list/site status.
+- Keep seven website IDs; DeepSeek is a conditional observed website model, not an eighth provider. A separately named DeepSeek harness needs an identified host contract before compatibility can be claimed.
+
+- Fix the OpenCode 2.x Request path: forward its body stream directly to the bounded local reader, preserve method/body/header overrides and cancellation, and never fall back to SDK/global network fetch if the local bridge is absent.
+- Dispose hooks created before a partial OpenCode 2.x registration failure without preventing other providers from starting.
+- Exercise OpenCode 2 setup through synthetic Chromium: confirmation, streamed requests, same-conversation follow-up, account-isolated IDs, return-to-account cache and disconnected rejection without any network fallback.
+
+- Make cookie browser mutation single-attempt per fresh connection: reject a second file after partial application/navigation failure while allowing correction of files rejected before mutation. Report a bounded restart-required message without raw browser data.
+- Clean up a fresh authorization profile when browser launch fails, without removing existing account profiles.
+- Permit reviewed local model-picker-type replacement without combining inherited native/custom controls; still reject incomplete or explicitly mixed mechanisms.
+- Bound local SDK input incrementally by UTF-8 bytes and cancel oversized/aborted Request streams before any chat operation.
+- Fix a generation-observation race where Stop disappearing between a live count and enabled-state read could cause a full action timeout. Observe visible disabled/ARIA state in one DOM snapshot.
+- Extend synthetic browser confirmation/model refresh/two-turn/cache coverage to all seven registered site origins. These are intercepted local fixtures, not new live-site acceptance.
+
+- Validate the entire previously accepted assistant-answer prefix, not only its last answer. Recheck ordered in-memory hashes before dispatch and before accepting completion; reject same-count history replacement without accepting/caching a mismatched conversation. Preserve normal three-turn same-tab reuse and exact-retry caching.
+
+- Recheck mapped website errors and answer count immediately before Send, including composer-triggered gates/history restoration with an already enabled button. Reset completion settling when an explicit Done marker disappears, even without a busy control. Three new Chromium regressions fail without these fixes.
+
+- Confirm changed UI model selection rather than trusting clicks; reject ambiguous radio state, and scope Escape cleanup to the mapped open picker.
+- Add privacy-safe count-only Duck.ai diagnostics, atomic progress checkpoints and preparation-only mode. Preparation confirms Mistral Small 4 with zero sends; the earlier cancelled PING diagnostic has unknown dispatch and was not replayed. No Duck.ai chat-readiness claim.
+
+- Add the reviewed Gemma default map after a real two-turn guest runtime flow: exact replies, same tab/conversation ID and cached repeat without a third dispatch. Exclude its reasoning panel from final-answer extraction and Upgrade rows from discovery.
+- Keep five site maps incomplete; do not interpret this as seven-site, Google/cookie, second-model or installed-Magpie acceptance. Current per-site evidence is in docs/READINESS.md.
+- Harden new-chat settling, debounce-aware Send readiness, checked/current-model preservation, already-open/closing model menus, stable terminal responses and final error checks.
+- Fail clearly on actual pointer interception and UI timeouts without force or removing website overlays. Do not promise Google where it was not observed.
+- Test actual access gates: Arena Send opened a Google sign-in dialog; AskAI form reached chat UI/trial offers; Infinall remained email-gated; T3 was not retried after 429. Duck.ai still had no confirmed final response after the new 120-second probe, with no retry.
+- Local final checks: typecheck, 361 unit tests and 56 Chromium fixture tests; packed-consumer smoke and production dependency audit pass. No npm publication or PR merge.
+
 # 6.0.1 — Browser setup hotfix (unreleased test build)
 
 - Fix the premature `BROWSER_MAPPING_REQUIRED` exception that prevented the browser/guest setup window from opening on unmapped sites.
@@ -12,7 +53,7 @@ Follow-up upgrade requested by the owner:
 - Discover session UI models at connection confirmation; model refresh reuses a catalogue tab without New Chat.
 - Scoped stable conversation IDs, same-tab exact continuations, incremental user turns, exact-ID retry caching, branch/model/account guards, bounded LRU/idle cleanup and no silent reopening of closed/uncertain threads.
 - Default 8 conversation tabs/account, 20-minute idle expiry; session mappings and last replies are memory-only, not cross-restart website resumption.
-- Add cookie-domain/expiry/size/CSRF tests, conversation-pool regressions and real-browser continuity/import coverage. Details: docs/SESSIONS.fa.md.
+- Add cookie-domain/expiry/size/CSRF tests, conversation-pool regressions and real-browser continuity/import coverage. Details: docs/SESSIONS.md.
 
 
 - Replace upstream API/key, direct-protocol, email/password and manual-cookie transports with a local visible-browser UI bridge.

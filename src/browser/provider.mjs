@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto"
 import { BrowserRuntime, profileOf } from "./runtime.mjs"
 import { siteById } from "./sites.mjs"
+import { readBridgeBody } from "./request-body.mjs"
 import { optionsForSite } from "./config.mjs"
 import { conversationScope, CONVERSATION_HEADER, AGENT_HEADER, validConversationKey, digest } from "./conversations.mjs"
 
 const DUMMY_BASE = "https://multiverse-browser.invalid/v1"
 const CODES = new Set([
-  "BROWSER_MAPPING_REQUIRED", "BROWSER_LAYOUT_CHANGED", "BROWSER_LOGIN_REQUIRED", "BROWSER_TEXT_ONLY",
+  "BROWSER_RUNTIME_CLOSED", "BROWSER_PROFILE_UNAVAILABLE", "BROWSER_MAPPING_REQUIRED", "BROWSER_LAYOUT_CHANGED", "BROWSER_UI_TIMEOUT", "BROWSER_CONTROL_OBSTRUCTED", "BROWSER_LOGIN_REQUIRED", "BROWSER_TEXT_ONLY",
   "BROWSER_SEND_DISABLED", "BROWSER_CHAT_NOT_EMPTY", "BROWSER_SITE_ERROR", "BROWSER_AMBIGUOUS_RESPONSE",
   "BROWSER_RESPONSE_TIMEOUT", "BROWSER_MODEL_UNAVAILABLE", "BROWSER_CATALOGUE_UNAVAILABLE",
   "BROWSER_CATALOGUE_AMBIGUOUS", "BROWSER_TRANSCRIPT_TOO_LARGE", "BROWSER_USER_TURN_REQUIRED",
@@ -16,7 +17,7 @@ const CODES = new Set([
 ])
 export function safeFailure(error) {
   const code = String(error?.message || "").split(":", 1)[0]
-  return CODES.has(code) ? code : error?.name === "AbortError" ? "BROWSER_CANCELLED" : "BROWSER_OPERATION_FAILED"
+  return CODES.has(code) ? code : error?.name === "AbortError" ? "BROWSER_CANCELLED" : error?.name === "TimeoutError" ? "BROWSER_UI_TIMEOUT" : "BROWSER_OPERATION_FAILED"
 }
 function modelRecords(models) {
   return Object.fromEntries([...models.values()].map((model) => [model.id, {
@@ -84,7 +85,7 @@ export function defineBrowserProvider(siteId) {
         // that the website gives this plugin a Google OAuth client.
         methods: [{
           type: "oauth",
-          label: site.id === "duckai" ? "Connect browser · Guest (no registration)" : site.anonymous ? "Connect browser · Google if available / guest" : "Connect browser · Continue with Google",
+          label: site.id === "duckai" ? "Connect browser · Guest (no registration)" : site.anonymous ? "Connect browser · Google if available / guest" : "Connect browser · Google where offered (site access required)",
           authorize: () => runtime.authorize("browser")
         }, {
           type: "oauth", label: "Import own site cookies → local browser",
@@ -105,12 +106,11 @@ export function defineBrowserProvider(siteId) {
                 const liveAuth = await getAuth()
                 const profile = profileOf(liveAuth, siteId)
                 if (!profile) throw new Error("BROWSER_LOGIN_REQUIRED")
-                const raw = init.body ?? (request ? await request.text() : "")
-                if (typeof raw !== "string" || raw.length > 512_000) return Response.json({ error: { code: "INVALID_MESSAGES" } }, { status: 400 })
+                const signal = init.signal ?? request?.signal
+                const raw = await readBridgeBody(request, init.body, signal)
                 let body
                 try { body = JSON.parse(raw) } catch { throw new Error("INVALID_MESSAGES") }
                 if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("INVALID_MESSAGES")
-                const signal = init.signal ?? request?.signal
                 const headers = new Headers(init.headers ?? request?.headers)
                 const scope = conversationScope(headers, body)
                 const result = await runtime.chatTurn(profile, body, signal, scope)
@@ -118,7 +118,7 @@ export function defineBrowserProvider(siteId) {
               } catch (error) {
                 const code = safeFailure(error)
                 return Response.json({ error: { code, message: `${code}. Check the browser window and selector mapping; no automatic retry was sent.`, type: "browser_bridge_error" } }, {
-                  status: code === "BROWSER_LOGIN_REQUIRED" ? 401 : code === "BROWSER_CANCELLED" ? 499 : code === "INVALID_MESSAGES" || code === "BROWSER_TEXT_ONLY" || code === "BROWSER_UNSUPPORTED_PARAMETER" || code === "BROWSER_INVALID_CONVERSATION" ? 400 : code.startsWith("BROWSER_CONVERSATION_") || code === "BROWSER_TURN_UNCERTAIN" ? 409 : 502
+                  status: code === "BROWSER_LOGIN_REQUIRED" ? 401 : code === "BROWSER_CANCELLED" ? 499 : code === "INVALID_MESSAGES" || code === "BROWSER_TEXT_ONLY" || code === "BROWSER_UNSUPPORTED_PARAMETER" || code === "BROWSER_INVALID_CONVERSATION" ? 400 : code.startsWith("BROWSER_CONVERSATION_") || code === "BROWSER_TURN_UNCERTAIN" || code === "BROWSER_CONTROL_OBSTRUCTED" ? 409 : 502
                 })
               }
             }

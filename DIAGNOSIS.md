@@ -34,4 +34,4 @@ Doctor is offline and does not read a profile or test an upstream API. Exit 1 is
 
 Google may refuse an automation-controlled browser. The plugin does not bypass that refusal. Duck.ai must not be forced into invented Google OAuth. The local confirmation page is not Google's callback and contains no credential form.
 
-See [mapping guide](docs/BROWSER-MAPPING.fa.md), [test evidence](docs/TESTING.md), [README](README.md) and [security model](SECURITY.md). The recorded direct sandbox browser navigation to all seven sites failed with `net::ERR_CONNECTION_CLOSED`; local synthetic Chromium tests passed. These are different kinds of evidence.
+See [mapping guide](docs/BROWSER-MAPPING.md), [test evidence](docs/TESTING.md), [README](README.md) and [security model](SECURITY.md). The recorded direct sandbox browser navigation to all seven sites failed with `net::ERR_CONNECTION_CLOSED`; local synthetic Chromium tests passed. These are different kinds of evidence.

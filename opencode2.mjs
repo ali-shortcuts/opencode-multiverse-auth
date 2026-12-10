@@ -91,12 +91,21 @@ export function wrapFetch(next, base, options) {
       else headers.delete(k)
     }
     for (const [k, v] of Object.entries(strings(o.headers))) headers.set(k, v)
-    const send = typeof o.fetch === "function" ? o.fetch : (next ?? fetch)
-    if (req && init.body === undefined) {
-      const body = req.method === "GET" || req.method === "HEAD" ? undefined : await req.text()
-      return send(url, { method: req.method, headers, body, signal: init.signal ?? req.signal })
+    // Browser-only even if a loader is missing/broken. Never fall back to the
+    // SDK's network fetch (or global fetch) for an upstream-looking request.
+    if (typeof o.fetch !== "function") return Response.json({ error: { code: "BROWSER_ONLY_POLICY", message: "The local browser bridge is unavailable; no network fallback was used." } }, { status: 400 })
+    if (req) {
+      // Forward Request streams to the bounded local reader, not req.text().
+      // Reuse the original body stream directly: cloning a Request can tee
+      // it in some runtimes and prevent cancellation reaching its producer.
+      // Preserve the init overrides rather than silently dropping them.
+      return o.fetch(new Request(url, {
+        ...init, method: init.method ?? req.method, headers,
+        body: init.body === undefined ? req.body : init.body,
+        signal: init.signal ?? req.signal, duplex: "half"
+      }))
     }
-    return send(url, { ...init, headers })
+    return o.fetch(url, { ...init, headers })
   }
 }
 
@@ -387,10 +396,16 @@ export async function setup(ctx, mod = v1) {
   const live = { on: true }
   const hooks = []
   for (const fn of pluginsOf(mod)) {
+    let created
     try {
-      hooks.push(await setupPlugin(ctx, fn, live, {}))
+      hooks.push(await setupPlugin(ctx, async (...args) => {
+        created = await fn(...args)
+        return created
+      }, live, {}))
     } catch (e) {
-      // one plugin failing to start leaves the package's others working
+      // A host registration failure must not leak the runtime/helper that was
+      // already created. Cleanup failure must not stop the other providers.
+      await Promise.resolve().then(() => created?.dispose?.()).catch(() => {})
       console.error(`${pkg.name}: browser provider setup failed; check local configuration`)
     }
   }

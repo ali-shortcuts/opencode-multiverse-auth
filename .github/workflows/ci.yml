@@ -7,6 +7,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: unit (${{ matrix.os }}, node ${{ matrix.node }})
@@ -35,8 +39,8 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: node examples/smoke.mjs
-      - name: only the approved browser driver is a runtime dependency
-        run: node -e "const assert=require('node:assert/strict'); assert.deepEqual(Object.keys(require('./package.json').dependencies||{}), ['playwright-core'])"
+      - name: only the browser driver and local MCP protocol SDK are runtime dependencies
+        run: node -e "const assert=require('node:assert/strict'); assert.deepEqual(Object.keys(require('./package.json').dependencies||{}).sort(), ['@modelcontextprotocol/sdk', 'playwright-core'])"
       - run: npm run benchmark
 
   browser:
@@ -73,3 +77,179 @@ jobs:
           npm init -y > /dev/null
           npm install "$GITHUB_WORKSPACE/$TARBALL" --silent
           node "$GITHUB_WORKSPACE/scripts/package-smoke.mjs" "$CONSUMER"
+
+  public-review:
+    name: public browser review (NOT chat acceptance)
+    if: github.repository == 'ali-shortcuts/opencode-multiverse-auth' && github.event_name == 'push' && (contains(github.event.head_commit.message, '[public-ui-review]') || contains(github.event.head_commit.message, '[guest-chat-review]'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npx playwright-core install --with-deps chromium
+      - name: Review public pages (one G4F guest message only on separate opt-in)
+        env:
+          CI: 'true'
+          MULTIVERSE_PUBLIC_UI_REVIEW: 'yes'
+          MULTIVERSE_GUEST_CHAT_REVIEW: ${{ contains(github.event.head_commit.message, '[guest-chat-review]') && 'yes' || 'no' }}
+        run: xvfb-run --auto-servernum node scripts/review-public-ui.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: public-ui-${{ github.sha }}
+          path: test-results/public-ui/report.json
+          if-no-files-found: error
+          retention-days: 3
+
+  guest-dom-review:
+    name: opted-in guest DOM research (NOT full acceptance)
+    if: github.repository == 'ali-shortcuts/opencode-multiverse-auth' && github.event_name == 'push' && contains(github.event.head_commit.message, '[guest-dom-review]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npx playwright-core install --with-deps chromium
+      - name: One non-sensitive guest message per reviewed site, no retries
+        env:
+          CI: 'true'
+          MULTIVERSE_GUEST_DOM_REVIEW: 'yes'
+        run: xvfb-run --auto-servernum node scripts/review-guest-dom.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: guest-dom-${{ github.sha }}
+          path: test-results/guest-dom/report.json
+          if-no-files-found: error
+          retention-days: 3
+
+  gemma-bridge-review:
+    name: opted-in Gemma two-turn runtime research
+    if: github.repository == 'ali-shortcuts/opencode-multiverse-auth' && github.event_name == 'push' && (contains(github.event.head_commit.message, '[gemma-bridge-review]') || contains(github.event.head_commit.message, '[gemma-prepare-review]'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npx playwright-core install --with-deps chromium
+      - name: Two guest turns through BrowserRuntime, no replay on failure
+        env:
+          CI: 'true'
+          MULTIVERSE_GEMMA_BRIDGE_REVIEW: ${{ contains(github.event.head_commit.message, '[gemma-prepare-review]') && 'prepare' || 'yes' }}
+        run: xvfb-run --auto-servernum node scripts/review-gemma-bridge.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gemma-bridge-${{ github.sha }}
+          path: test-results/gemma-bridge/report.json
+          if-no-files-found: error
+          retention-days: 3
+
+  duckai-ui-review:
+    name: opted-in Duck.ai catalogue and idle-new-chat research
+    if: github.repository == 'ali-shortcuts/opencode-multiverse-auth' && github.event_name == 'push' && contains(github.event.head_commit.message, '[duckai-ui-review]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npx playwright-core install --with-deps chromium
+      - name: Observe Duck.ai models and checked choice, no message or switch
+        env:
+          CI: 'true'
+          MULTIVERSE_DUCKAI_UI_REVIEW: 'yes'
+        run: xvfb-run --auto-servernum node scripts/review-duckai-ui.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: duckai-ui-${{ github.sha }}
+          path: test-results/duckai-ui/report.json
+          if-no-files-found: error
+          retention-days: 3
+
+  live-flow-review:
+    name: opted-in new guest flow, no replay of uncertain turns
+    if: github.repository == 'ali-shortcuts/opencode-multiverse-auth' && github.event_name == 'push' && (contains(github.event.head_commit.message, '[new-live-flow]') || contains(github.event.head_commit.message, '[prepare-flow-review]') || contains(github.event.head_commit.message, '[gemma-runtime-flow]'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npx playwright-core install --with-deps chromium
+      - name: New READY scenario, no retries, current model only
+        env:
+          CI: 'true'
+          MULTIVERSE_NEW_LIVE_FLOW: ${{ contains(github.event.head_commit.message, '[prepare-flow-review]') && 'prepare' || contains(github.event.head_commit.message, '[gemma-runtime-flow]') && 'gemma' || 'yes' }}
+        run: xvfb-run --auto-servernum node scripts/review-live-flow.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-flow-${{ github.sha }}
+          path: test-results/live-flow/report.json
+          if-no-files-found: error
+          retention-days: 3
+
+  access-gates-review:
+    name: opted-in remaining public access gates
+    if: github.repository == 'ali-shortcuts/opencode-multiverse-auth' && github.event_name == 'push' && (contains(github.event.head_commit.message, '[access-gates-review]') || contains(github.event.head_commit.message, '[arena-send-review]'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npx playwright-core install --with-deps chromium
+      - name: One AskAI form attempt, Arena compose-only, Infinall read-only
+        env:
+          CI: 'true'
+          MULTIVERSE_ACCESS_GATE_REVIEW: ${{ contains(github.event.head_commit.message, '[arena-send-review]') && 'arena' || 'yes' }}
+        run: xvfb-run --auto-servernum node scripts/review-access-gates.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: access-gates-${{ github.sha }}
+          path: test-results/access-gates/report.json
+          if-no-files-found: error
+          retention-days: 3
+
+  duckai-diagnostic:
+    name: opted-in Duck.ai model choice and passive browser diagnosis
+    if: github.repository == 'ali-shortcuts/opencode-multiverse-auth' && github.event_name == 'push' && (contains(github.event.head_commit.message, '[duckai-diagnostic]') || contains(github.event.head_commit.message, '[duckai-diagnostic-prepare]'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npx playwright-core install --with-deps chromium
+      - name: One independent reviewed-model UI test, no retry or HTTP replay
+        env:
+          CI: 'true'
+          MULTIVERSE_DUCK_DIAGNOSTIC: ${{ contains(github.event.head_commit.message, '[duckai-diagnostic-prepare]') && 'prepare' || 'yes' }}
+        run: timeout --signal=TERM --kill-after=5s 240s xvfb-run --auto-servernum node scripts/review-duckai-diagnostic.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: duckai-diagnostic-${{ github.sha }}
+          path: test-results/duckai-diagnostic/report.json
+          if-no-files-found: error
+          retention-days: 3

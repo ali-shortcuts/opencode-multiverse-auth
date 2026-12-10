@@ -6,11 +6,12 @@ export function validConversationKey(value) {
   return typeof value === "string" && /^[A-Za-z0-9._:-]{1,256}$/.test(value)
 }
 export function conversationScope(headers, body = {}) {
-  const fromHeader = headers.get(CONVERSATION_HEADER) ?? headers.get("x-opencode-session")
-  const key = fromHeader ?? body.conversation_id
+  const supplied = [headers.get(CONVERSATION_HEADER), headers.get("x-opencode-session"), body.conversation_id]
+    .filter((value) => value !== undefined && value !== null)
   const agent = headers.get(AGENT_HEADER) ?? ""
-  if (key !== undefined && key !== null && !validConversationKey(key) || agent && !/^[a-f0-9]{64}$/.test(agent)) throw new Error("BROWSER_INVALID_CONVERSATION")
-  if (fromHeader && body.conversation_id && fromHeader !== body.conversation_id) throw new Error("BROWSER_INVALID_CONVERSATION")
+  if (supplied.some((value) => !validConversationKey(value)) || new Set(supplied).size > 1
+    || agent && !/^[a-f0-9]{64}$/.test(agent)) throw new Error("BROWSER_INVALID_CONVERSATION")
+  const key = supplied[0]
   return { key: key ?? null, agent }
 }
 export function digest(text) { return createHash("sha256").update(text).digest("hex") }
@@ -20,6 +21,9 @@ export function messageKeys(messages) {
     typeof message.content === "string" ? message.content : message.content.map((part) => part.text).join("\n")
   ])))
 }
+// Only actual generated v4 IDs are reserved, not arbitrary conv-* host keys.
+const managedId = (key) => /^conv-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(key)
+const requestFingerprint = (keys, agent = "") => digest(JSON.stringify([agent, keys]))
 const same = (a, b) => a.length === b.length && a.every((value, i) => value === b[i])
 
 // One pool per site/account. Only hashes + last answer stay in memory; no
@@ -35,13 +39,13 @@ export class ConversationPool {
     this.closedRequests = new Set()
   }
   find({ key = null, agent = "", model, keys }) {
-    if (!key && this.closedRequests.has(digest(keys.join("\0")))) throw new Error("BROWSER_CONVERSATION_CLOSED")
-    if (!key && this.uncertain.has(digest(keys.join("\0")))) throw new Error("BROWSER_TURN_UNCERTAIN")
+    const fingerprint = requestFingerprint(keys, agent)
+    if (!key && this.closedRequests.has(fingerprint)) throw new Error("BROWSER_CONVERSATION_CLOSED")
     let entry
     if (key) {
-      entry = key.startsWith("conv-") ? this.entries.get(key) : [...this.entries.values()].find((item) => item.scope === `${agent}\0${key}`)
+      entry = managedId(key) ? this.entries.get(key) : [...this.entries.values()].find((item) => item.scope === `${agent}\0${key}`)
       if (entry && entry.agent !== agent) throw new Error("BROWSER_CONVERSATION_CONFLICT")
-      if (!entry && (key.startsWith("conv-") || this.usedScopes.has(`${agent}\0${key}`))) throw new Error("BROWSER_CONVERSATION_CLOSED")
+      if (!entry && (managedId(key) || this.usedScopes.has(`${agent}\0${key}`))) throw new Error("BROWSER_CONVERSATION_CLOSED")
     } else {
       const matches = [...this.entries.values()].filter((item) => item.agent === agent && item.model === model
         && keys.length === item.expected.length + 1 && same(keys.slice(0, -1), item.expected))
@@ -49,11 +53,17 @@ export class ConversationPool {
       entry = matches[0]
       if (!entry && [...this.entries.values()].some((item) => item.agent === agent && same(keys, item.request))) throw new Error("BROWSER_CONVERSATION_ID_REQUIRED")
     }
-    if (!entry) return null
+    if (!entry) {
+      // Changing a host key or model is not permission to replay an uncertain
+      // turn. Independent agent namespaces do not inherit this guard.
+      if (this.uncertain.has(fingerprint)) throw new Error("BROWSER_TURN_UNCERTAIN")
+      return null
+    }
     if (entry.page.isClosed()) { this.rememberClosed(entry); throw new Error("BROWSER_CONVERSATION_CLOSED") }
     if (entry.model !== model) throw new Error("BROWSER_CONVERSATION_CONFLICT")
     entry.lastUsed = this.clock()
     if (same(keys, entry.request)) return { entry, cached: true }
+    if (this.uncertain.has(fingerprint)) throw new Error("BROWSER_TURN_UNCERTAIN")
     if (keys.length !== entry.expected.length + 1 || !same(keys.slice(0, -1), entry.expected)) throw new Error("BROWSER_CONVERSATION_CONFLICT")
     return { entry, cached: false }
   }
@@ -66,27 +76,29 @@ export class ConversationPool {
     const id = `conv-${randomUUID()}`
     const scope = key ? `${agent}\0${key}` : `${agent}\0${id}`
     this.usedScopes.add(scope)
-    const entry = { id, scope, agent, model, page, lastUsed: this.clock(), answers: 0, request: [], expected: [], answer: "", answerHash: null, submitted: false }
+    const entry = { id, scope, agent, model, page, lastUsed: this.clock(), answers: 0, request: [], expected: [], answer: "", answerHash: null, answerHashes: [], submitted: false }
     this.entries.set(id, entry)
     return entry
   }
-  markUncertain(keys) {
-    if (this.uncertain.size < 1024) this.uncertain.add(digest(keys.join("\0")))
+  markUncertain(keys, { agent = "" } = {}) {
+    if (this.uncertain.size < 1024) this.uncertain.add(requestFingerprint(keys, agent))
   }
   complete(entry, keys, answer) {
-    entry.firstRequestHash ??= digest(keys.join("\0"))
+    entry.firstRequestHash ??= requestFingerprint(keys, entry.agent)
     entry.request = keys
     entry.expected = [...keys, digest(JSON.stringify(["assistant", answer]))]
     entry.answer = answer
     entry.answerHash = digest(answer)
+    entry.answerHashes.push(entry.answerHash)
     entry.answers++
     entry.lastUsed = this.clock()
   }
   rememberClosed(entry) {
     this.entries.delete(entry.id)
     if (entry.firstRequestHash) this.closedRequests.add(entry.firstRequestHash)
-    if (entry.request.length) this.closedRequests.add(digest(entry.request.join("\0")))
+    if (entry.request.length) this.closedRequests.add(requestFingerprint(entry.request, entry.agent))
     entry.answer = ""
+    entry.answerHashes = []
   }
   async retire(entry) {
     this.rememberClosed(entry)

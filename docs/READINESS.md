@@ -1,0 +1,78 @@
+# Seven-site readiness report
+
+Date: 2026-12-09. **This is an experimental build, not a completed seven-site integration.** Browser launch, a model menu, synthetic tests and green CI do not establish a completed live conversation.
+
+**Latest local validation:** 413 unit tests and 81 Chromium synthetic tests pass after queue-cancellation/configuration fixes. These do not change the live website evidence below.
+
+## Current website evidence
+
+| Site | Observed in a real browser | Remaining acceptance / blocker |
+|---|---|---|
+| Duck.ai | Six enabled radio-menu choices; repeatable discovery; preservation of checked model; empty idle New Chat. Two independent preparation-only reviews confirmed checked Mistral Small 4 with zero sends. | No verified final-assistant selector/completion lifecycle or live continuation. Earlier OK and READY scenarios each sent once without confirmed completion. The later PING diagnostic was cancelled with **unknown dispatch**; none was replayed. |
+| G4F | Live native-select catalogue, most recently 118 UI identities; source-reviewed default map. | An iframe/overlay intercepted controls despite their visibility. Stopped before dispatch, without removing the overlay or forcing clicks. Completed response and continuation remain unverified. |
+| AskAI | One form attempt reached chat controls including `#messageInput`, `#newChatButton` and `#sendButton`. | Trial/email sign-in offers appeared; no trial activated or login automated. Usable composer, final reply, session models and continuation remain unverified. |
+| T3 Chat | An earlier CI browser received HTTP 429. | Not retried or bypassed; no verified chat mapping behind access. |
+| Gemma | **Two runtime guest turns completed with exact DONE replies, the same tab/ID, exactly two dispatches, and cached repeat without a third dispatch.** Ten non-Upgrade UI choices. Reviewed default map excludes reasoning from final answers. | Only one guest model tested. Google login, imported cookies, a second model and installed-Magpie acceptance remain unverified. |
+| Infinall | Email field and Continue with email on the live sign-in UI. | Google was not observed there. No account created or credentials entered; authenticated chat/model mapping remains unavailable. |
+| Arena | Public composer and Send message observed. One Send attempt opened a Google/email sign-in dialog. | No login or completed reply; models behind authentication, response extraction and continuation remain unverified. |
+
+UI model labels are not independent proof of underlying model identity, entitlement, price or quota. Disabled/Upgrade choices must not be advertised as usable models. DeepSeek is available only if the connected site's selectable UI actually offers it; it is not an eighth provider or an API fallback.
+
+## Default maps and full-acceptance boundary
+
+Exactly two default maps exist: G4F and Gemma. Five remain incomplete. All seven offline `liveChatVerified` flags deliberately remain false: that flag represents full site acceptance, not the narrower verified Gemma guest flow.
+
+A site is not fully accepted until its real assistant/completion mapping, a complete runtime response, same-conversation follow-up and installed-host flow are verified. Google, cookie import and additional model selections require separate real evidence. Guest access alone cannot establish those paths.
+
+## Evidence ledger
+
+See [PUBLIC-UI-REVIEW.md](PUBLIC-UI-REVIEW.md) for the chronological evidence and [TESTING.md](TESTING.md) for implementation/test history. Important boundaries:
+
+- Gemma runtime: run **48361249310**, job **148508086405**; exact DONE twice, same tab/ID, two dispatches, cache without a third.
+- Duck READY: run **48356644096**; one dispatch, Stop remained active through 120 seconds, no confirmed reply, no retry.
+- Duck PING: run **48366464268**, job **148526647787**; cancelled at six minutes, no final report, **dispatch unknown**. Never resend that scenario.
+- Duck preparation: run **48368854688**, job **148535179573**, and run **48370063669**, job **148539554055**; checked Mistral Small 4, zero sends, inactive generation, four same-origin fetches completed with HTTP 200. This does not diagnose earlier stalled generation or establish chat success.
+
+Diagnostics now write atomic phase checkpoints including before Send, bound observation and cancellation, and export network counts only: no endpoint URLs, headers, bodies, tokens, HAR or account data.
+
+## Shared implementation coverage
+
+- Browser-only UI operations, fixed seven-site origins, manual Google where offered, permitted guest access and own-site cookie import into isolated profiles.
+- Single browser-mutation attempt per cookie connection; correction is allowed only for files rejected before mutation. Partial mutation/navigation failure requires a fresh profile.
+- Fresh authorization launch failure cleans its new profile without deleting existing account profiles.
+- Reviewed mapping overrides can replace native/custom model-picker types without inheriting both mechanisms; incomplete or explicitly mixed mechanisms fail closed.
+- Confirmed model selection, checked-model preservation, continuation model-drift refusal, bounded catalogue loading, deduplicated identical native options and ambiguity rejection.
+- Debounce-aware Send readiness; mapped errors/history rechecked after input before dispatch; no forced click or uncertain-turn replay.
+- Completion requires terminal evidence plus stable text; disappearing Done resets settling. Stop visibility/enabled state is read in one DOM snapshot to avoid a vanished-locator action timeout.
+- Ordered in-memory hashes validate every previously accepted mapped assistant answer before continuation, after input before dispatch and before accepting completion. Hidden site state and unmapped user-message DOM are not verified.
+- Per-account queues, bounded tab/ID reuse, expiry, explicit close and exact-request cache. Closed/uncertain conversations are not silently recreated. State is memory-only; restart does not resume website threads.
+- Local SDK input is bounded to 512,000 UTF-8 bytes, including streamed Request bodies. OpenCode 2 forwards streams without pre-buffering or teeing, preserves cancellation/overrides and never falls back to SDK/global network fetch.
+- Agent/session scoping isolates conversations; website text is untrusted. Native website tool calling, arbitrary attachments and provider token streaming are not fabricated.
+
+## Most recent completed validation before the English/harness expansion
+
+**382 unit tests / 34 files / 1710 assertions**, typecheck/build, **78 Chromium synthetic tests**, separate installed-tarball smoke and zero known production dependency vulnerabilities. These counts describe the preceding checkpoint, not an unrun final result for subsequent work.
+
+Synthetic coverage includes all seven site registrations/origins and the OpenCode 2 account-switch/cache path. It does not establish live-site, real Google/cookie or installed-Magpie readiness. No merge or npm publication is implied.
+
+## English and agent-host expansion checkpoint
+
+All project-owned reports/guides, UI/CLI copy and metadata are now English. Historical evidence above is retained; renamed documentation links are checked.
+
+The typed JavaScript harness and stdio MCP server share BrowserRuntime. Standard MCP protocol/client tests and a real installed-CLI handshake pass. A Chromium fixture verifies actual MCP-to-runtime model discovery, two logically isolated agents, exact follow-up/cache and scoped close. All seven harness identities route to their configured profiles. This is not an installed Claude Code run or an Anthropic-compatible primary-model endpoint. No particular external product named DeepSeek harness has been identified/tested.
+
+English/harness expansion checkpoint: **398 tests / 37 files / 1811 assertions**, typecheck/build, installed entry-point/MCP smoke, strict TypeScript consumer and zero known production dependency vulnerabilities. Website acceptance is unchanged: no live prompts were dispatched during this expansion, five maps remain incomplete and all full-acceptance flags remain false. See TESTING.md for the final browser-suite result.
+
+Final full Chromium rerun after the harness shutdown fix: **79 synthetic browser tests pass, zero failures**. These are intercepted local fixtures, not live website acceptance.
+
+## Latest identity/replay checkpoint
+
+**404 unit tests / 37 files / 1838 assertions** and **80 full-suite Chromium synthetic tests** pass after agent-scoped uncertainty and identity-alias fixes. Exact uncertain turns cannot be resubmitted by changing host key or model; independent agents no longer contaminate one another's closed-request guards. All supplied header/body identity aliases must agree, and ordinary conv-prefixed host keys remain usable. Existing completed explicit-ID caches still return without sending.
+
+The new Chromium test verifies one synthetic timed-out dispatch is followed by zero replacement sends/tabs. No real website scenario was retried; the seven-site live evidence and five incomplete maps above are unchanged.
+
+## Queue/configuration checkpoint
+
+Cancelled queued close operations now preserve the tab and its next exact continuation. Runtime queue retention is bounded per profile/site even when callers repeatedly abort waiting operations. Malformed configuration cannot silently merge back into default selectors/browser channels; doctor reports invalid options without echoing values. Local configuration reads are bounded by UTF-8 bytes before full buffering.
+
+All checks remain local or intercepted fixtures: **413 unit tests / 39 files / 1918 assertions**, typecheck/build and **81 Chromium synthetic tests** passed. All seven registered site paths still share these improvements. No live website messages were sent, and five default mappings remain incomplete.

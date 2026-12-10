@@ -1,9 +1,11 @@
 # AskAI.free — browser-only connection
 
-The v5 HTTP/protocol adapter has been removed. No direct endpoint, key, cookie-paste or token-refresh integration is supported.
+The v5 HTTP/protocol adapter has been removed. No direct endpoint, API key, pasted token or token-refresh integration is supported. The optional own-site JSON cookie import seeds only the isolated local browser; it is not an HTTP adapter or proof of a valid login.
 
-Public-page review: 2026-12-09. **Live chat / Google login: not verified.** A source-reviewed G4F selector map is available; the other sites require local DOM mapping.
+## Current browser evidence (2026-12-09)
 
-Use the website's Google button manually where offered, or guest access where permitted. Never bypass site restrictions.
+One new attempt through the observed Ask AI form reached a chat-shaped UI with #messageInput, #newChatButton and #sendButton. A seven-day trial offer and Sign in with E-mail were visible. Neither trial nor sign-in was activated. A complete reply, selectable session models and continuation were not established. The /ai-chat public link alone was not a usable integration; no API route may be substituted.
 
-The detailed per-site evidence, unknowns, UI selectors, implementation steps and acceptance checklist are in [docs/BROWSER-MAPPING.fa.md](docs/BROWSER-MAPPING.fa.md). Read [README.md](README.md) for installation and migration.
+**Not a live-verified integration.** Use website Google sign-in manually only where actually offered, or guest access where permitted. Never bypass CAPTCHA, access gates, quota, payment or browser restrictions. Never silently resend an uncertain message or switch models to obtain a reply.
+
+See the [current seven-site readiness summary](docs/READINESS.md), [detailed mapping guide](docs/BROWSER-MAPPING.md), [browser evidence](docs/PUBLIC-UI-REVIEW.md) and [tests](docs/TESTING.md). Installation/migration is documented in [README.md](README.md).

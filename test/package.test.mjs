@@ -36,8 +36,8 @@ describe("package: the declared surface exists", () => {
     expect(readFileSync(new URL("README.md", root), "utf8")).toContain("examples/")
   })
 
-  test("the only runtime dependency is the browser driver", () => {
-    expect(Object.keys(pkg.dependencies || {})).toEqual(["playwright-core"])
+  test("runtime dependencies are the browser driver and local MCP protocol SDK", () => {
+    expect(Object.keys(pkg.dependencies || {}).sort()).toEqual(["@modelcontextprotocol/sdk", "playwright-core"])
   })
 })
 

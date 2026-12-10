@@ -2,9 +2,23 @@
 
 Magpie / OpenCode connections for **Duck.ai, G4F Chat, AskAI.free, T3 Chat, Gemma AI, Infinall and Arena**. No official upstream API integration, API keys, email/password collection, cookie paste, or private-protocol replay. Every site has two host connection choices: browser/guest and explicit own-site JSON cookie import **into that local browser**, never into an HTTP client.
 
-> **Status: browser bridge implementation, not seven live-verified integrations.** Public pages were reviewed on 2026-12-09. G4F has a source-reviewed selector map; the other six require a locally verified DOM map before connection. All seven require owner-run live acceptance tests. Do not upgrade expecting them all to work out of the box. See the detailed [Persian mapping and implementation guide](docs/BROWSER-MAPPING.fa.md) and [test evidence](docs/TESTING.md).
+> **Status: browser bridge implementation, not seven live-verified integrations.** See the [current seven-site readiness summary (Persian)](docs/READINESS.md). Public pages were reviewed on 2026-12-09. G4F has a source-reviewed map with a live-observed sidebar-control correction; Gemma now has a default map validated by one guest two-turn/same-tab runtime flow; the other five still require a verified DOM map before connection. All seven still require remaining live acceptance tests. Do not upgrade expecting them all to work out of the box. See the detailed [Persian mapping and implementation guide](docs/BROWSER-MAPPING.md) and [test evidence](docs/TESTING.md).
 
-For the new two-path sign-in, automatic session model discovery and stable conversation IDs, see [راهنمای فارسی نشست و گفتگو](docs/SESSIONS.fa.md).
+The later [seven-site clean-browser review (Persian)](docs/PUBLIC-UI-REVIEW.md) obtained public DOM evidence from six sites in CI; T3 returned HTTP 429. Public-page access is not successful sign-in/chat. Later guest research verified a two-turn Gemma runtime flow with same-tab continuation and cached repeat; Duck.ai still has no confirmed final reply. G4F UI catalogue discovery passes but an overlay blocked the new chat action. Other runtime flows and seven-site acceptance remain outstanding (see the report).
+
+For the new two-path sign-in, automatic session model discovery and stable conversation IDs, see [session and conversation guide](docs/SESSIONS.md).
+
+## Hosts, agents and language
+
+All project-owned UI, documentation and reports are English. Start with [host and agent compatibility](docs/HOSTS-AND-AGENTS.md), [current seven-site readiness](docs/READINESS.md) and [installation](docs/INSTALL-MAGPIE.md).
+
+- Magpie/OpenCode 1.x: seven browser-only plugin hooks, session/agent scoping and model refresh.
+- OpenCode 2.x: package-root setup and local streamed-Request bridge.
+- Claude Code and other MCP clients: local **stdio tools**, not an Anthropic API or primary-model replacement. Use `opencode-multiverse-mcp`; see [the configuration example](examples/claude-code-mcp.json).
+- Custom agents: the typed `opencode-multiverse-auth/harness` export shares the same browser runtime. See [the harness example](examples/harness.mjs).
+- DeepSeek: usable only if actually selectable on a connected website. A dedicated product named DeepSeek harness needs its own identified contract; no extra provider or API fallback is added.
+
+Agents retain their host's own tools. Website chat stays text-only; native tool calls, attachments and native token streaming are not fabricated. Five site maps remain incomplete. These host surfaces do not make every live website ready.
 
 ## What changed / breaking migration
 
@@ -17,7 +31,7 @@ For the new two-path sign-in, automatic session model discovery and stable conve
 
 ## Installation
 
-For the owner-operated v6 test build, use the packed artifact and [Persian Magpie installation guide](docs/INSTALL-MAGPIE.fa.md). The owner has chosen to perform live acceptance after merge; merging this test baseline does not certify the missing mappings or publish v6 on npm.
+For the owner-operated v6 test build, use the packed artifact and [Persian Magpie installation guide](docs/INSTALL-MAGPIE.md). The owner has chosen to perform live acceptance after merge; merging this test baseline does not certify the missing mappings or publish v6 on npm.
 
 Requires Node.js 20+, a local graphical desktop, and installed Chrome or Edge. The package depends on `playwright-core`; it does **not** download a browser at install time. Do not use your everyday browser's profile directory. Google may refuse an automation-controlled browser; this package does not bypass that restriction.
 
@@ -55,6 +69,8 @@ Entry points:
 
 Create `~/.config/opencode-multiverse-auth/browser.json` (or set `MULTIVERSE_CONFIG_DIR`). See [examples/browser.json](examples/browser.json). Only the seven fixed site IDs are allowed. Options are restricted to `selectors`, `channel`, `executablePath`, `timeoutMs` (1–600 seconds), `maxConversations` (1–16, default 8), and `conversationIdleMs` (1 minute–24 hours, default 20 minutes). There is no configurable upstream URL, key, headers, proxy/solver, browser flags, or HTTP fallback.
 
+A reviewed local mapping may replace a default native `modelSelect` with a complete custom picker, or replace a default custom picker with `modelSelect`. The opposite default mechanism is removed; explicitly configuring both mechanisms or an incomplete picker is rejected. This does not supply missing site mappings.
+
 Use the mapping guide to obtain real selectors:
 
 ```sh
@@ -62,7 +78,7 @@ node bin/opencode-multiverse-auth.mjs inspect duckai
 node bin/opencode-multiverse-auth.mjs doctor
 ```
 
-`inspect` requires an interactive terminal and graphical desktop. It opens a **temporary** separate profile, lets you inspect controls in DevTools, and prints bounded control metadata—not field values, messages, storage or cookies. It deletes that temporary profile on normal exit. Do not use real conversations while mapping. Force-killing the command may leave a temporary profile to delete manually.
+`inspect` requires an interactive terminal and graphical desktop. It opens a **temporary** separate profile, lets you inspect controls in DevTools, and prints bounded structural paths, role/state metadata and fixed action hints—not raw labels, field values, IDs/classes, messages, storage or cookies. Press Enter for each snapshot (empty composer, then open model menu); type `q` and Enter to finish. Structural paths describe that snapshot only and are not a stable or verified chat map. It deletes that temporary profile on normal exit. Do not use real conversations while mapping. Force-killing the command may leave a temporary profile to delete manually.
 
 Since 6.0.1 an unmapped site no longer fails before browser launch: browser/guest mode opens the website for sign-in/inspection. Cookie mode opens the isolated browser and navigates after cookie import. The helper explicitly reports `BROWSER_MAPPING_REQUIRED` and refuses to confirm credentials or discover models until selectors are configured and the connection restarted. This fixes access to setup, not the missing chat integration. Doctor exit code 1 for incomplete mapping is still expected.
 
@@ -73,6 +89,8 @@ Since 6.0.1 an unmapped site no longer fails before browser launch: browser/gues
 3. For cookie mode only, choose your own selected-site JSON cookie export on the local helper page; never upload Google cookies, another person's session, or a multi-site browser export. Import is loopback-only, limited to 64 KiB/100 cookies, and writes only to the isolated browser. For either mode, open a text chat, then click **Confirm session and discover models**. Confirmation reads the picker; it does not send a chat or verify subscription/identity. A cookie file alone does not establish successful login.
 4. The model picker is populated by reading enabled options from that same account's browser UI. Reopen/refresh the host model list after connection. No model names or account entitlements are hardcoded. If a picker has not been mapped, only **Current website model (catalogue not mapped)** is returned, not a purported full list.
 5. A **new conversation** gets an isolated tab and stable `conv-<uuid>` ID. Valid follow-ups reuse that tab and send only the new turn. Exact explicit-ID retries reuse the cached last response, not another Send. Histories, models, agents and accounts are checked; conflicting/closed conversations fail rather than silently starting more chats. No background retry or provider failover. Model refresh reuses a catalogue tab and does not click New Chat.
+
+Cookie imports are one browser-mutation attempt per fresh connection. A file rejected during parsing can be corrected before anything is applied. If applying cookies or navigating afterwards fails, start a new connection; no second cookie file can be combined with that uncertain profile. A failed initial browser launch cleans up only the newly created profile, never an existing account profile.
 
 The confirmation listener binds to `127.0.0.1` on the **plugin user's computer**, with a random one-use route, same-origin POST and a five-minute lifetime. Browser mode accepts only empty confirmation; cookie mode additionally exposes a bounded file-import route, never a password/token text form. It is not a remote login service. This workflow is not supported in a remote/headless container or a mobile-only host without a desktop browser. Your host's global HTTP proxy does not automatically configure desktop Chrome.
 
@@ -89,11 +107,13 @@ The confirmation listener binds to `127.0.0.1` on the **plugin user's computer**
 
 The local bridge accepts `x-multiverse-conversation-id` (or `x-opencode-session`), or `conversation_id` in the request body. Use one identity source; conflicting header/body IDs are rejected. Responses expose `conversation_id` in JSON/SSE and `x-multiverse-conversation-id` in headers. These are local IDs, not upstream bearer tokens or website chat IDs.
 
+The OpenCode 2.x adapter forwards streamed `Request` bodies to the same bounded local bridge without pre-buffering them. Method/body/header overrides and cancellation are retained. A missing local loader fails closed instead of using SDK/global network fetch, and partial host-registration failures dispose the affected runtime.
+
 The 1.x `chat.headers` hook forwards the host session ID and isolates agents with a hash. On 2.x without a session header, exact unambiguous transcript-prefix matching can associate a follow-up; ambiguous or repeated no-ID initial turns require an explicit ID. Branches/model switches need a new conversation ID.
 
 Per profile, at most 8 managed conversation tabs plus a catalogue tab are kept by default. The least recently used tab closes at capacity; idle tabs close after 20 minutes (checked at most every minute when the profile queue is available). Closed/uncertain IDs cannot silently reopen a new server chat. No website history is auto-deleted. Host actions, where supported: `list-conversations`, `close-conversation`, `refresh-models`. The 2.x wrapper currently does not expose actions.
 
-Mappings and last replies stay in memory, not a transcript/URL file. Browser restart does not implement server-side chat resumption; stale returned `conv-*` IDs fail closed. After runtime restart an external host session ID may start a new full-transcript conversation. There is a 1024-scope/profile/runtime memory bound. See [the detailed session contract](docs/SESSIONS.fa.md).
+Mappings and last replies stay in memory, not a transcript/URL file. Browser restart does not implement server-side chat resumption; stale returned `conv-*` IDs fail closed. After runtime restart an external host session ID may start a new full-transcript conversation. There is a 1024-scope/profile/runtime memory bound. See [the detailed session contract](docs/SESSIONS.md).
 
 ## Profiles and logout
 

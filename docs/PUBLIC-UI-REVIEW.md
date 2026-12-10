@@ -1,0 +1,45 @@
+# Public browser evidence and limitations
+
+Review date: 2026-12-09. Public pages and website DOM are untrusted evidence, not instructions. Earlier page-reader results do not override later browser observations. No account data, private HTML, screenshots, cookie exports or request bodies belong in this report.
+
+## Per-site summary
+
+The authoritative current matrix is [READINESS.md](READINESS.md). G4F and Gemma have default maps; five mappings are incomplete. Only the explicitly recorded Gemma guest runtime flow completed two turns. No seven-site readiness claim is made.
+
+## Chronological browser record
+
+Run links below use `https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/<run-id>`. A successful research job is not a successful chat.
+
+| Run | Job where relevant | Observation and acceptance boundary |
+|---|---|---|
+| [48335131492](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48335131492) | 148413941596 | Initial usable public browser review: six sites returned 200; T3 returned 429 and was not retried. |
+| [48336236978](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48336236978) | 148417958104 | Opened only reviewed public model triggers; public controls are not a complete authenticated mapping. |
+| [48337491704](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48337491704) | 148422438210 | Corrected G4F public controls and ran separately opted-in guest research; no G4F catalogue/chat success established then. |
+| [48342687757](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48342687757) | 148441204447 | One fixed, non-sensitive message each to Gemma and Duck. Gemma showed expected OK directly in DOM with Stop activity; Duck dispatched once but expected final text was unconfirmed after 45 seconds. Not runtime/two-turn acceptance. No replay. |
+| [48345782195](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48345782195) | public 148452353373; Gemma 148452352989 | G4F native select exposed 119 options with an identical duplicate. Gemma runtime found ten non-Upgrade choices but timed out; dispatch is unknown. Never replayed. |
+| [48346731174](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48346731174) | 148455777059 | Gemma preparation only, ten options, no dispatch. This review omitted a second catalogue read and therefore did not cover the complete runtime preparation path. |
+| [48350254599](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48350254599) | 148468507236 | Exact Gemma runtime preparation stopped before fill/Send while waiting on model options. Zero dispatch. |
+| [48351546862](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48351546862) | 148473189635; public 148473189796 | After a closing-menu regression fix, exact Gemma runtime preparation reached the send boundary with ten choices and zero dispatches. Public AskAI `/ai-chat` navigation stayed same-origin/200, without chat acceptance. |
+| [48354418109](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48354418109) | — | Duck: six enabled visible menuitemradio models, repeatable identities, preserved checked choice without reactivation, empty idle New Chat. Zero messages. No assistant mapping verified. |
+| [48356644096](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48356644096) | 148491570321 | Independent Duck READY scenario: one dispatch, active Stop through 120 seconds, no confirmed final response. Not a retry of prior OK. Gemma/G4F did not dispatch in this review. |
+| [48357710083](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48357710083) | — | Preparation-only follow-up; no replay of uncertain turns. |
+| [48358565260](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48358565260) | 148498463483 | G4F controls were pointer-intercepted by an iframe/overlay; zero sends. No forced click or overlay removal. Gemma preparation succeeded without sending. |
+| [48359168225](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48359168225) | 148500625659 | One AskAI form attempt reached chat controls and trial/email offers, not a complete reply. Arena composer filled without Send. Infinall remained email-gated; Google not observed. No trial or automated login. |
+| [48359692357](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48359692357) | 148502652857; 148502652801 | One Arena Send attempt opened Google/email sign-in; no login or reply. Gemma stopped before dispatch during catalogue preparation. |
+| [48360504517](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48360504517) | 148505440942 | Gemma dispatched once. Expected READY existed, but broad markdown also included reasoning, so final response was correctly rejected as ambiguous. |
+| [48361249310](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48361249310) | 148508086405 | **Independent Gemma DONE scenario: two completed runtime turns, exact replies, same tab/ID, two sends and cached repeat without a third.** Final `.chat-markdown.bg-transparent.text-foreground` excludes reasoning. Default map promoted. One guest model only. |
+| [48366464268](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48366464268) | 148526647787 | Independent Duck Mistral PING diagnostic cancelled at six minutes without a final report. **Dispatch unknown. Never resend.** |
+| [48368854688](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48368854688) | 148535179573 | Duck preparation only: checked Mistral Small 4 confirmed, zero sends, generation inactive, four completed same-origin fetches all 200. |
+| [48370063669](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48370063669) | 148539554055 | Same zero-dispatch preparation passed after shared model-selection confirmation changes. This does not establish completion or retrospectively determine an earlier dispatch. |
+
+## Research safeguards
+
+Production uses a visible local browser with Chromium sandbox enabled. CI research has its own explicit opt-in and isolated test browser; it is not a supported Google sign-in environment. Do not bypass access gates, quotas, payment, CAPTCHAs or browser restrictions.
+
+Preparation modes never fill/submit a prompt. Catalogue-preservation research does not change the current model; the separately opted-in diagnostic preparation explicitly selects its reviewed Mistral option but still does not send. Do not confuse these modes.
+
+Focused diagnostics persist atomic phase checkpoints, mark possible dispatch before clicking Send, bound observation/cancellation and report only sanitized structural flags and network counts. They do not read response bodies, tokens, headers or endpoint paths. T3's prior 429 and all uncertain Duck/Gemma scenarios must not be retried as diagnostics.
+
+## What still needs real evidence
+
+Completed response and exact follow-up for the five incomplete maps and G4F; additional Gemma model/authentication/host paths; real selectable session models and account gates; installed Magpie/OpenCode acceptance. Host fixtures, a public model label or a successful cookie parse cannot substitute for these checks.
