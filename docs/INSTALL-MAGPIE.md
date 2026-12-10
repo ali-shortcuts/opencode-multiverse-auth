@@ -1,47 +1,93 @@
 # Install the experimental build in Magpie
 
-This is an experimental browser-only build, not seven accepted live integrations. The npm registry may contain an older release; no npm publication or merge is implied by these instructions. Current evidence is in [READINESS.md](READINESS.md).
+This is an experimental browser-only build, not seven accepted live integrations. The npm registry may contain an older release; no npm publication is implied by these instructions. Current evidence is in [READINESS.md](READINESS.md) and the [seven-site audit](SEVEN-SITE-COMPLETION-AUDIT.md).
 
 ## Requirements and backup
 
 - Node.js 20+, a graphical desktop, and local Chrome or Edge.
-- Back up the host configuration. Remove only this package's obsolete connections/configuration; do not modify unrelated providers.
+- Back up the host configuration. Remove only this package's obsolete registration; do not modify unrelated providers or delete browser profiles/cookies as an upgrade step.
 - Do not share browser profiles, cookies, tokens, account screenshots or private conversation exports.
+- Stop active agent work normally before replacing the plugin. Uncertain website turns must not be resent after restart.
 
-## Build and install a local package
+## Build a local tarball
 
 From the source checkout:
 
 ```sh
 npm ci
 npm run build
+npm run typecheck
+npm test
 npm pack
 ```
 
-To install a provided tarball into a permanent dedicated directory:
+The result is `opencode-multiverse-auth-6.0.1.tgz`. Run tests before packing; `npm pack` alone is not a complete regression check. The archive contains compiled output and must be kept outside tracked source control.
+
+## Remove the old host registration, not unrelated data
+
+First stop/exit the running Magpie UI normally. For the old registry-name installation, use the supported plugin-manager removal interface:
 
 ```sh
-mkdir multiverse-v6-test
-tar -xzf opencode-multiverse-auth-6.0.1.tgz -C multiverse-v6-test
-cd multiverse-v6-test/package
-npm install --omit=dev --ignore-scripts --no-audit --no-fund
-magpie plugin add /absolute/path/to/multiverse-v6-test/package
+magpie plugin rm opencode-multiverse-auth
 ```
 
-The tarball includes compiled output. Dependency installation requires internet; the plugin does not download a browser automatically. Keep the installation directory in place. Do not load both old and new package copies. Restart Magpie after changing plugins. Installing the unversioned registry name is not a way to obtain this unreleased source build.
+For an old local-folder or GitHub installation, the removal argument must instead be **the exact spec/path originally registered**, for example:
 
-## What to expect
+```sh
+magpie plugin rm /absolute/path/to/old/package
+```
+
+Choose only the command matching that installation; do not remove all plugins, uninstall the host, delete its configuration or erase the isolated website profiles. A path is an example, not an instruction to delete that directory. An old registry installation is not necessarily registered under its package name if it was installed by another spec.
+
+`magpie plugin add` and `magpie plugin rm <spec>` follow the existing host interface (the latter is also documented by [this Magpie plugin migration example](https://github.com/harwinvoid/magpie-plugin-qwenwork#readme)). The actual Magpie executable is not installed in this test environment, so these host commands have **not** been executed or version-certified here. If an installed version does not offer `rm`, use its Plugins UI to remove only the old Multiverse entry; do not invent a destructive alternative. No universal Magpie config path or restart subcommand is assumed.
+
+## Install this tarball, not the registry release
+
+The following POSIX-shell commands use a permanent dedicated directory. Run from the source checkout after packing, or replace `TARBALL` with the absolute downloaded archive path:
+
+```sh
+TARBALL="$PWD/opencode-multiverse-auth-6.0.1.tgz"
+INSTALL_ROOT="$HOME/.local/share/multiverse-6.0.1"
+mkdir -p "$INSTALL_ROOT"
+npm install --prefix "$INSTALL_ROOT" --omit=dev --ignore-scripts --no-audit --no-fund "$TARBALL"
+magpie plugin add "$INSTALL_ROOT/node_modules/opencode-multiverse-auth"
+```
+
+The npm installation form was tested in a separate empty consumer, including public imports, seven two-method providers, actual stdio MCP handshake and strict TypeScript declarations. That does not certify Magpie loading or a live website session. Do not put the archive inside `INSTALL_ROOT/node_modules`; keep the installation directory in place. If upgrading an existing local path, unregister its stale entry first instead of loading two copies of the same provider.
+
+Dependency installation requires internet. `--ignore-scripts` is appropriate for this already compiled archive; the plugin uses `playwright-core` and does not download a browser at installation. `magpie plugin add opencode-multiverse-auth` would install the registry version, not necessarily this unreleased source build.
+
+## Restart
+
+There is no verified `magpie restart` subcommand in this repository. For a foreground terminal session, use its normal exit action (or Ctrl+C once, allowing browser/runtime cleanup to settle), then launch a new host process from another terminal:
+
+```sh
+magpie
+```
+
+For a desktop launcher, Quit and reopen the application. Do not use a broad `pkill`, kill an unrelated Chrome process, delete profile locks, or clear cookies to force an upgrade. A restart loses memory-only conversation IDs/cache; it does not resume a website thread or make uncertain submissions safe to repeat.
+
+After replacement, choose the intended provider and connection method in the actual host. Remove obsolete saved registrations only for this package if the host still displays them. Installation into a standalone consumer is not registration in an already running Magpie process.
+
+## Offline check and expected status
+
+Run the installed CLI without a registry lookup:
+
+```sh
+node "$INSTALL_ROOT/node_modules/opencode-multiverse-auth/bin/opencode-multiverse-auth.mjs" doctor --json
+```
 
 - Exactly seven providers: `duckai`, `g4f`, `askai`, `t3-chat`, `gemma`, `infinall`, `arena`.
-- Two methods each: browser/permitted guest and own-site JSON cookie import into a local browser.
-- Five default maps are incomplete. G4F has a source-reviewed map but no completed live chat acceptance; Gemma has a verified two-turn guest runtime flow, not full Google/cookie/second-model/installed-Magpie acceptance.
-- Unmapped browser mode opens setup for inspection, but confirmation fails with `BROWSER_MAPPING_REQUIRED` until a reviewed map is configured and the connection restarted. Cookie mode navigates after import. Repeating login/import cannot supply a missing map.
-- `doctor` is offline; exit code 1 is expected while setup/mappings are incomplete. It must not claim a live chat passed.
-- Actual selectable model choices appear only after connected UI discovery. There is no invented default model list.
-- Google is manual where the website offers it. The host's `oauth` method name is an asynchronous browser contract, not mandatory Google registration.
+- Two methods each: browser/permitted guest and own-site JSON cookie import into a fresh local browser profile.
+- Five default maps are incomplete. G4F has a source-reviewed map but no completed live chat acceptance; Gemma has recorded initial and independent alternate-enabled-UI-model two-turn/cache guest evidence, not Google/cookie/installed-Magpie acceptance.
+- Unmapped browser mode opens setup for inspection, but confirmation fails with `BROWSER_MAPPING_REQUIRED` until a reviewed chat map is configured and the connection restarted. Cookie mode navigates after import. Repeating login/import cannot supply a missing map.
+- A chat map without a reviewed model picker cannot discover models or confirm a session. Discovery fails with `BROWSER_CATALOGUE_UNAVAILABLE`; there is no synthetic `current` model.
+- `doctor` is offline; exit code 1 is expected while setup/mappings are incomplete. A present map does not prove browser installation, website access or live chat. All `liveChatVerified` values remain false.
+- Actual selectable model choices appear only after successful UI discovery; UI hashes are not provider/backend IDs or proof of model identity. There is no invented default list, price, limit or entitlement.
+- Google is manual where actually offered. The host's `oauth` name is an asynchronous browser contract, not a Google OAuth implementation or mandatory registration.
 
 See [BROWSER-MAPPING.md](BROWSER-MAPPING.md), [SESSIONS.md](SESSIONS.md), [HOSTS-AND-AGENTS.md](HOSTS-AND-AGENTS.md) and [SECURITY.md](../SECURITY.md).
 
 ## Acceptance after installation
 
-Verify host loading, model refresh, one complete response, cancellation and exact same-conversation follow-up for each authorized site/mode. Do not count browser launch, a model menu, successful cookie parsing or synthetic tests as acceptance. Do not replay uncertain turns or bypass access restrictions. Record only sanitized outcomes, never credentials or private transcripts.
+Verify actual host loading, model refresh, one complete final response, cancellation and exact same-account/model/tab/conversation follow-up/cache for each authorized site/mode. Do not count browser launch, a model menu, successful cookie parsing, package imports or synthetic tests as live acceptance. Do not replay uncertain turns or bypass access restrictions. Record only sanitized outcomes, never credentials or private transcripts. These live tasks remain open when no authorized account/client environment is available.

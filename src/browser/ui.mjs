@@ -95,8 +95,9 @@ export async function discoverUIModels(page, site, selectors) {
         })), selectors.modelIdAttribute)
     } finally { await dismissModelPicker(page, selectors) }
   } else {
-    // An explicitly labelled current selection, not an invented catalogue.
-    return new Map([["current", { id: "current", name: "Current website model (catalogue not mapped)", value: null }]])
+    // A complete chat map is not evidence of any selectable model. Without a
+    // reviewed picker, do not fabricate a host model or confirm this session.
+    throw new Error("BROWSER_CATALOGUE_UNAVAILABLE: configure a reviewed model picker")
   }
   if (!rows.length || rows.length > 2000) throw new Error("BROWSER_CATALOGUE_UNAVAILABLE")
   const models = new Map(), names = new Set(), nativeLabels = new Map()
@@ -182,6 +183,9 @@ export async function selectModel(page, selectors, model, { preserveCurrent = fa
       return // finally dismisses without resetting a live thread
     }
     if (preserveCurrent) throw new Error("BROWSER_CONVERSATION_CONFLICT")
+    // An attribute identifies an option, not the active selection. With no
+    // reviewed trigger-label identity or checked state, a click is not proof.
+    if (selectors.modelIdAttribute !== "text" && checked !== "false") throw new Error("BROWSER_MODEL_UNAVAILABLE: selection state cannot be confirmed")
     verifyRadio = checked !== null
     await clickUIControl(match)
   } finally { await dismissModelPicker(page, selectors) }
@@ -268,9 +272,9 @@ export async function sendChat(page, site, selectors, { prompt, signal, timeoutM
   if (!await send.isEnabled()) throw new Error("BROWSER_SEND_DISABLED: finish site consent or sign-in manually")
   if (await hasActiveGeneration(page, selectors.busy)) throw new Error("BROWSER_CONVERSATION_BUSY")
   // A reactive input handler can change the selected model after the runtime's
-  // initial validation. Observe the native picker again without reselecting it.
+  // initial validation. Observe either reviewed picker without reselecting it.
   // Do this before the final gate/history checks; never silently switch it back.
-  if (expectedModel && selectors.modelSelect) await selectModel(page, selectors, expectedModel, { preserveCurrent: true })
+  if (expectedModel) await selectModel(page, selectors, expectedModel, { preserveCurrent: true })
   // Filling a reactive composer may synchronously reveal a gate or restore an
   // old thread, even when Send was already enabled. Recheck before marking the
   // turn submitted; the debounce loop alone does not cover that path.

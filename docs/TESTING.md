@@ -335,3 +335,20 @@ Local validation: **436 unit tests / 43 files / 2142 assertions**, typecheck/bui
 ## Independent live Gemma alternate-model result
 
 After local validation, the explicit first-attempt push opt-in ran once on commit `4ff0d2b`: run **48462454104**, job **148865963401**. The actual graphical guest BrowserRuntime discovered ten enabled choices and used a UI identity different from the initial selected choice. It returned exact ORCHID twice, preserved the same tab and conversation ID, and served the completed second request from cache with **two total conservative dispatch attempts**, no third attempt, no final uncertainty and no automatic retry. The check-run annotation records `secondModelGuestFlowPassed: true` while `liveChatVerified: false`. No old scenario, account-login/cookie path or installed host was exercised, and no rerun was requested. This is narrower than full site acceptance but is real website evidence, not fixture evidence.
+
+## Owner completion-criteria audit: catalogue and custom-selection fail-closed corrections
+
+The [per-site completion audit](SEVEN-SITE-COMPLETION-AUDIT.md) distinguishes existing independent CI evidence, owner-reported probes and tests unavailable here. No fresh live website request/research run was made in this pass. No T3 429 retry or old Duck/Gemma scenario replay was performed.
+
+Reproduced six failing intercepted Chromium regressions before their fixes:
+
+1. `missing model picker fails closed instead of advertising an invented current model`;
+2. `custom text model drift on composer input refuses first turn before dispatch`;
+3. `custom text model drift on composer input refuses follow-up before dispatch`;
+4. `custom radio model drift on composer input refuses first turn before dispatch`;
+5. `custom radio model drift on composer input refuses follow-up before dispatch`;
+6. `attribute-identity picker without observable checked state refuses selection before clicking`.
+
+Discovery now refuses the synthetic current-model fallback; pre-Send verification covers custom as well as native pickers, without reselection; attribute-based selection must have observable checked state. The successful generic attribute fixture was updated to actually expose and update checked state rather than infer success from a click. The narrow Gemma selector and all seven production maps are unchanged.
+
+Final full Chromium result: **99 passed, 0 failed, 0 skipped**. Build/typecheck and **436 unit tests / 43 files / 2143 assertions** pass. These are local intercepted-browser regressions, not new live acceptance of the modified driver. Earlier counts are historical. The audit records the completed expected doctor exit 1, fresh installed-tarball public imports/seven providers/two methods/actual stdio MCP four-tool handshake/strict declarations, zero-vulnerability audit and clean diff check.

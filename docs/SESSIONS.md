@@ -46,7 +46,7 @@ The host stores a profile UUID/provider marker, not upstream tokens. Browser pro
 
 Discovery reads the current profile's enabled visible model options. It uses a reusable catalogue tab rather than repeatedly creating New Chat. Executable model choices are refreshed from the UI; no account-shared disk catalogue, hardcoded model names, fake limits/prices or API fallback exists.
 
-A picker-free map advertises only Current website model (catalogue not mapped). Native identical value/full-label duplicates may be deduplicated; conflicts fail. Checked models are preserved. A model change must be confirmed from reviewed UI state before sending. Model drift on continuation fails rather than silently switching back.
+A picker-free map fails discovery with `BROWSER_CATALOGUE_UNAVAILABLE` instead of advertising a synthetic `current` model or confirming a connection. Native identical value/full-label duplicates may be deduplicated; conflicts fail. Checked models are preserved. Attribute-identity selection requires observable checked state; a click is not proof. Both native and custom model state are observed again after composer input, before Send. Model drift on the first turn or continuation fails without switching back or dispatching.
 
 ## Conversation identity and agents
 

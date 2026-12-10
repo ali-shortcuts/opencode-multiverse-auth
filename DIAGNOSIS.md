@@ -14,17 +14,20 @@ Run:
 node bin/opencode-multiverse-auth.mjs doctor --json
 ```
 
-Doctor is offline and does not read a profile or test an upstream API. Exit 1 is expected while mappings are incomplete. G4F has a source-reviewed map; six other sites require local DOM mapping. None is marked live-verified.
+Doctor is offline and does not read a profile or test an upstream API. Exit 1 is expected while mappings are incomplete. G4F and Gemma have complete-shaped maps; five default chat maps remain incomplete (Duck.ai and AskAI retain partial controls). All seven liveChatVerified flags remain false. Gemma has recorded guest two-turn/cache evidence including an alternate enabled UI model, not full account/cookie/installed-host acceptance. A present map is not a live access test. See the [current per-site audit](docs/SEVEN-SITE-COMPLETION-AUDIT.md).
 
 | Diagnostic | Meaning / next step |
 |---|---|
-| `BROWSER_MAPPING_REQUIRED` | Complete the site's UI selector map using the Persian mapping guide; do not add an API fallback. |
+| `BROWSER_MAPPING_REQUIRED` | Complete the site's reviewed UI selector map using the mapping guide; setup-only browser launch is not a connected session. Do not add an API fallback. |
 | `BROWSER_LAUNCH_FAILED` | Install desktop Chrome/Edge, use a graphical local session, check channel/executable path, close conflicting profile users. |
 | `BROWSER_LOGIN_REQUIRED` | Finish the website's Google sign-in where offered, or guest consent where supported. Never paste a cookie into the host. |
 | `BROWSER_LAYOUT_CHANGED` | A mapped control is absent or ambiguous. Review selectors in the current UI. |
 | `BROWSER_CHAT_NOT_EMPTY` | New Chat did not clear old answers. Stop rather than mixing history. |
-| `BROWSER_CATALOGUE_UNAVAILABLE` / `AMBIGUOUS` | Picker did not expose a usable enabled-only unique list. Review mapping/provider mode. |
-| `BROWSER_MODEL_UNAVAILABLE` | Selected UI model disappeared/changed. Refresh models; no substitute was selected. |
+| `BROWSER_CATALOGUE_UNAVAILABLE` / `AMBIGUOUS` | No reviewed picker, no usable enabled-only list, or ambiguous UI identities. No synthetic current-model placeholder is advertised. Review the map. |
+| `BROWSER_MODEL_UNAVAILABLE` | Selected UI model disappeared/changed, or selection could not be confirmed from reviewed DOM state. No substitute or forced selection was made. |
+| `BROWSER_CONTROL_OBSTRUCTED` | Playwright observed pointer interception. Resolve the website normally; no forced click, unknown-overlay Escape or frame bypass is used. |
+| `BROWSER_CONVERSATION_CONFLICT` | History or model no longer matches, including custom model drift after input. No hidden reselection or dispatch. |
+| `BROWSER_TURN_UNCERTAIN` | A prior potentially submitted request has no confirmed outcome. It is blocked from silent replay, even with a replacement host key. |
 | `BROWSER_SEND_DISABLED` | Finish consent/login, check site quota/plan manually. No extra Send was issued. |
 | `BROWSER_SITE_ERROR` | A mapped error element is visible. Inspect the website yourself; no raw page/account data is logged. |
 | `BROWSER_RESPONSE_TIMEOUT` | Completion was not confirmed; do not blindly retry a turn that may already have been submitted/billed. |
@@ -35,3 +38,9 @@ Doctor is offline and does not read a profile or test an upstream API. Exit 1 is
 Google may refuse an automation-controlled browser. The plugin does not bypass that refusal. Duck.ai must not be forced into invented Google OAuth. The local confirmation page is not Google's callback and contains no credential form.
 
 See [mapping guide](docs/BROWSER-MAPPING.md), [test evidence](docs/TESTING.md), [README](README.md) and [security model](SECURITY.md). The recorded direct sandbox browser navigation to all seven sites failed with `net::ERR_CONNECTION_CLOSED`; local synthetic Chromium tests passed. These are different kinds of evidence.
+
+## External access is not an installation failure
+
+A site returning 403/429, Cloudflare/CloudFront, a login gate or an obstructing overlay does not establish a bad package installation. Preserve mapping/access refusal; do not add guessed selectors, retry rate limits, force consent, rotate profiles or call a backend endpoint. The latest audit separates independently recorded evidence from owner-reported probes and states what has not been retested. Cookie parsing/import alone is not proof of an authenticated usable session.
+
+Installation/replacement and normal restart steps are in [INSTALL-MAGPIE.md](docs/INSTALL-MAGPIE.md). Package import/MCP tests are not installed Magpie acceptance. Runtime memory-only conversation IDs/cache are not restored by a restart, and restarting never authorizes replay of an uncertain website turn.

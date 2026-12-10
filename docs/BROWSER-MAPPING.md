@@ -36,7 +36,7 @@ Allowed selector keys:
 
 A reviewed local `modelSelect` replaces inherited custom-picker fields. A complete reviewed custom picker replaces the inherited native select. Explicitly configuring both mechanisms or an incomplete picker is rejected. This is configuration merging, not automatic selector generation.
 
-Model IDs are stable hashes of current UI identities, not backend IDs or credentials. Identical native options are deduplicated only when both value and full label match. Conflicting identities, duplicate custom options or ambiguous text labels fail closed. Disabled/Upgrade rows are not selectable models. A mapping without a picker exposes only an explicitly labelled current-model placeholder, never an invented catalogue.
+Model IDs are stable hashes of current UI identities, not backend IDs or credentials. Identical native options are deduplicated only when both value and full label match. Conflicting identities, duplicate custom options or ambiguous text labels fail closed. Disabled/Upgrade rows are not selectable models. A mapping without a reviewed picker fails discovery with `BROWSER_CATALOGUE_UNAVAILABLE`; it cannot confirm a session or advertise a synthetic `current` model. A chat-shaped map alone is not model evidence.
 
 ## Review procedure
 
@@ -83,3 +83,7 @@ After native selection, the bridge requires one selected enabled non-hidden opti
 ## Partial defaults are not executable chat maps
 
 Duck.ai retains its reviewed composer, Ask, New Chat, Stop and complete radio picker but no assistant/done/error. AskAI retains only its three observed controls. Their presence does not make either connection ready: requireChatMapping still fails before confirmation/discovery/chat. A future verified answer/lifecycle override can extend these defaults, but a synthetic selector must never be promoted as a live assistant marker. T3/Infinall/Arena remain without guessed defaults; G4F's obstruction must be resolved normally before changing its reviewed map. Gemma's narrow final-answer selector remains unchanged.
+
+## Pre-Send custom-model verification
+
+After filling the composer, verify the selected model again for native and custom pickers using `preserveCurrent`. Text-identity pickers must still show the requested reviewed trigger label; attribute-identity pickers require a unique checked matching option. An attribute alone identifies an option, not the active model: selection without observable checked state is rejected before clicking rather than assumed successful. No forced reselection, hidden dispatch, HTTP lookup or retry occurs. Prior answer history and mapped errors are checked after this read and before the conservative Send boundary. These observations do not prove backend identity or detect every hidden account change or later website race.

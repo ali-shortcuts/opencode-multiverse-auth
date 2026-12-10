@@ -180,3 +180,12 @@ An independent Gemma second-enabled-model guest review is available with an expl
 Local validation: 436 unit tests / 43 files / 2142 assertions and 94 intercepted Chromium tests pass. The full seven-site closure box remains unchecked.
 
 Independent live execution result: run **48462454104**, job **148865963401** passed the narrow alternate-enabled-UI-model guest gate: ten options, different initial/tested UI identities, two exact replies, same tab/ID and cache with two total attempts. No uncertainty/fallback/retry. Google/cookie/host gates and the other six site blockers remain open; liveChatVerified remains false. The live runner must not be rerun to repeat this completed scenario.
+
+## Final owner-criteria follow-up TODOs
+
+- [x] Audit all seven sites separately; publish root cause, changed files, selector/evidence limits, external blocker, feasible/unavailable tests and exact next permitted action in [SEVEN-SITE-COMPLETION-AUDIT.md](SEVEN-SITE-COMPLETION-AUDIT.md).
+- [x] Reproduce missing-picker synthetic catalogue, custom post-input model drift and unprovable attribute selection before fixing them; six regressions failed as expected before the corrections.
+- [x] Remove the synthetic current-model fallback; require observable custom selection before Send without forcing a change, selecting another model or retrying a turn.
+- [x] Pass 436 unit tests / 43 files / 2143 assertions, build/typecheck and 99 intercepted Chromium tests. Keep all production selectors unchanged.
+- [x] Document exact tarball install, targeted removal/replacement and normal host restart without inventing a restart subcommand or certifying an unavailable host CLI.
+- [ ] Required live/account/cookie/host gates remain open as recorded per site. Current environment lacks authorized graphical sessions and installed Magpie/OpenCode; repeated research without a new permitted hypothesis is not completion. No request is made for the owner to repeat diagnostics or export private data.
