@@ -17,6 +17,28 @@ Custom radio selection now dismisses an already checked model without reactivati
 
 **Still not established:** a verified Duck.ai assistant-response selector/completion lifecycle, completed live runtime chat, two-turn continuation, Google login, imported-cookie acceptance or the user's installed Magpie flow. `liveChatVerified` remains false; do not describe the integration as ready.
 
+## BLOCKED — exact live evidence required (2026-12-10, analysis only)
+
+No assistant / done / error selector is proposed here. The lane is
+blocked until the Mac supplies, from an ALREADY completed response
+inspected read-only (see duck/DUCK-COMPLETION.md section 6):
+
+- **B1 assistant:** structural path, role, and state of the
+  final-answer element; match counts for 0, 1, and 2 completed
+  answers; proof it excludes user messages, reasoning, errors,
+  and sidebar titles. No raw chat text.
+- **B2 done:** terminal marker INSIDE the new assistant element,
+  or an explicit "no done marker observed" record with the
+  busy-only completion risk noted.
+- **B3 error:** reviewed visible site-error element, or an
+  explicit "no error marker observed" record for the error
+  states inspected.
+
+Until B1 is supplied, no plugin turn, follow-up, cache test, or
+installed-host acceptance can be attempted for Duck.ai. Do not
+resend the OK / READY / PING scenarios; the PING dispatch count
+is unknown.
+
 Use guest access where the website permits it. Google must be performed manually where actually offered, never invented or forced. Never bypass restrictions, quotas or CAPTCHA. The no-dispatch CI research has its own opt-in and cannot fill/submit a prompt or switch to another model.
 
 See [the per-site guide](docs/BROWSER-MAPPING.md), [public UI evidence](docs/PUBLIC-UI-REVIEW.md), [test record](docs/TESTING.md) and [installation/migration](README.md).

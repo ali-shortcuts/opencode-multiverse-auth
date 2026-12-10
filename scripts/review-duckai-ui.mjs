@@ -12,12 +12,21 @@ import { publicControlMetadata } from "./review-public-ui.mjs"
 // selector is invented to satisfy runtime readiness. This is NOT a chat map.
 export const DUCKAI_UI = siteById("duckai").selectors
 
+// '[data-testid="user-message"]' is NOT a reviewed production selector.
+// It appears only in this research script, not in src/browser/sites.mjs
+// or docs/BROWSER-MAPPING.md. A count of 0 therefore does NOT prove an
+// empty history; it only proves no node with that testid was found.
+// A count > 0 is still a stop (non-empty / busy), never a map.
+// The Mac inspection must confirm the real user-message structure
+// independently (see duck/DUCK-COMPLETION.md section 7, item 1).
+const UNVERIFIED_USER_MESSAGE = '[data-testid="user-message"]'
+
 export async function inspectDuckAIUI(page) {
   const site = siteById("duckai")
   if (!isSitePage(site, page.url())) throw new Error("BROWSER_LOGIN_REQUIRED")
-  const result = { id: "duckai", liveChatVerified: false, dispatchAttempted: false, assistantMappingVerified: false, stage: "catalogue" }
+  const result = { id: "duckai", liveChatVerified: false, dispatchAttempted: false, assistantMappingVerified: false, historyEmptyProven: false, stage: "catalogue" }
   const input = await uniqueVisible(page, DUCKAI_UI.composer)
-  if (!await input.isEditable() || await input.inputValue() || await page.locator('[data-testid="user-message"]').count() || await hasActiveGeneration(page, DUCKAI_UI.busy)) throw new Error("BROWSER_RESEARCH_NOT_EMPTY_IDLE")
+  if (!await input.isEditable() || await input.inputValue() || await page.locator(UNVERIFIED_USER_MESSAGE).count() || await hasActiveGeneration(page, DUCKAI_UI.busy)) throw new Error("BROWSER_RESEARCH_NOT_EMPTY_IDLE")
   const first = await discoverUIModels(page, site, DUCKAI_UI)
   const second = await discoverUIModels(page, site, DUCKAI_UI)
   result.modelCount = first.size
@@ -46,7 +55,7 @@ export async function inspectDuckAIUI(page) {
   await newChat.click({ timeout: 5000 })
   if (!isSitePage(site, page.url())) throw new Error("BROWSER_LOGIN_REQUIRED")
   result.composerEmptyAfterNewChat = await (await uniqueVisible(page, DUCKAI_UI.composer)).inputValue() === ""
-  result.userMessageCount = await page.locator('[data-testid="user-message"]').count()
+  result.userMessageCountUnverified = await page.locator(UNVERIFIED_USER_MESSAGE).count()
   result.activeGeneration = await hasActiveGeneration(page, DUCKAI_UI.busy)
   result.controls = (await page.locator('button, textarea').evaluateAll(publicControlMetadata)).filter((row) => row.visible && (row.tag === "textarea" || /ask|stop|new chat|model/i.test(`${row.text || ""} ${row.attributes["aria-label"] || ""} ${row.attributes["data-testid"] || ""}`))).slice(0, 8)
   result.stage = "catalogue-current-choice-new-chat-no-dispatch"

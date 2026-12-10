@@ -5,6 +5,17 @@ const definitions = [
     id: "duckai", label: "Duck.ai", url: "https://duck.ai/", anonymous: true,
     // Partial reviewed controls only. No final-assistant/lifecycle acceptance:
     // requireChatMapping still refuses connection/chat until assistant is known.
+    // BLOCKED (see duck/DUCK-COMPLETION.md, items B1-B3): the following keys
+    // are ABSENT and must NOT be guessed from the model menu or from a
+    // generic DOM container. Supply them only from live DOM evidence of
+    // an ALREADY completed response, inspected on the Mac:
+    //   assistant — final-answer elements only (B1)
+    //   done      — terminal marker INSIDE the new assistant element (B2),
+    //               or an explicit "no done marker observed" record
+    //   error     — reviewed visible site-error marker (B3), or an explicit
+    //               "no error marker observed" record
+    // Guest-only for this integration: manualGoogleStatus("duckai") is
+    // "not-offered". Never invent Google support for Duck.ai.
     selectors: {
       composer: 'textarea[name="user-prompt"]', send: 'button[type="submit"][aria-label="Ask"]',
       newChat: 'button:has-text("New Chat")', busy: 'button[aria-label="Stop generating"]',
