@@ -1,5 +1,7 @@
 # Unreleased — observed Gemma guest flow and browser stability
 
+- Revalidate response acceptance after asynchronous prior-history checks: observe mapped errors/terminal state again and take a final count/text snapshot before returning or caching. Require late text to settle again; refuse extra responses, resumed generation, new errors or withdrawn explicit completion as stale success. Five reproduced BrowserRuntime regressions preserve same-tab/cache or uncertain no-replay as applicable; production maps and live readiness are unchanged.
+
 - Stop the missing-map cookie loop shown in Duck.ai/T3 setup screenshots: hide cookie uploads and reject import before parsing/browser mutation while confirmation is mapping-blocked; preserve cancellation and mapped own-site import. Explain browser-managed cookies instead of suggesting an extractor or repeated Google login; correct host instructions/method labels. Add unit and intercepted Chromium regressions without changing site maps or live acceptance.
 
 - Fail closed when no model picker is mapped instead of advertising a synthetic current model. Recheck custom text/radio model identity after composer input, refuse drift before Send, and refuse attribute selection with no observable checked state before a click. Add six reproduced Chromium rejection regressions; retain all production selectors and false live-acceptance flags. Record a seven-site completion audit and build-specific installation/replacement/restart instructions without claiming actual Magpie acceptance.

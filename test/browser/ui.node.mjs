@@ -2017,3 +2017,77 @@ for (const id of ["duckai", "t3-chat"]) {
     } finally { await runtime.dispose(); await helperContext.close(); await context.close() }
   })
 }
+
+for (const lateRender of ["text", "duplicate", "busy", "error", "done"]) {
+  test(`final ${lateRender} render during history validation is not returned or cached as a stale success`, async () => {
+    const { context, submissions } = await fixture()
+    if (lateRender === "done") await context.addInitScript(() => {
+      window.addEventListener("DOMContentLoaded", () => document.getElementById('send').addEventListener('click', () => {
+        const answer = document.querySelector('.answer:last-child')
+        setTimeout(() => answer.insertAdjacentHTML('beforeend', '<span class="fixture-done" style="display:inline-block;width:10px;height:10px"></span>'), 450)
+      }))
+    })
+    const runtime = new BrowserRuntime("duckai", { selectors: lateRender === "done" ? { ...selectors, busy: "#unmapped-stop", done: ".fixture-done" } : selectors, timeoutMs: lateRender === "done" ? 2200 : 4000 })
+    runtime.context = async () => context
+    const profile = newProfileId()
+    try {
+      const model = [...(await runtime.models(profile)).keys()][0]
+      const messages = [{ role: "user", content: "first" }]
+      const first = await runtime.chatTurn(profile, { model, messages })
+      const page = runtime.pool(profile).entries.get(first.conversationId).page
+      const locate = page.locator.bind(page)
+      let priorReads = 0, injected = false
+      page.locator = (selector, ...args) => {
+        const raw = locate(selector, ...args)
+        if (selector !== selectors.assistant) return raw
+        return { filter: (options) => {
+          const answers = raw.filter(options)
+          return { count: () => answers.count(), evaluateAll: (...args) => answers.evaluateAll(...args), nth: (index) => {
+            const answer = answers.nth(index)
+            if (index !== 0) return answer
+            return { innerText: async (...args) => {
+              const value = await answer.innerText(...args)
+              // Follow-up validation, pre-Send validation, then the final
+              // history validation. Inject only at that third observation.
+              if (++priorReads === 3) {
+                injected = true
+                await page.evaluate((kind) => {
+                  const current = document.querySelectorAll('.answer')[1]
+                  if (kind === "duplicate") current.after(current.cloneNode(true))
+                  else if (kind === "error") document.getElementById('error').hidden = false
+                  else if (kind === "done") current.querySelector('.fixture-done').remove()
+                  else if (kind === "text") current.textContent = "Late complete final answer"
+                  else {
+                    document.getElementById('busy').hidden = false
+                    current.textContent = "Late partial render"
+                    setTimeout(() => { current.textContent = "Late complete final answer"; document.getElementById('busy').hidden = true }, 250)
+                  }
+                }, lateRender)
+              }
+              return value
+            } }
+          } }
+        } }
+      }
+      messages.push({ role: "assistant", content: first.text }, { role: "user", content: "second" })
+      const request = { model, messages, conversation_id: first.conversationId }
+      if (["duplicate", "error", "done"].includes(lateRender)) {
+        const expectedError = lateRender === "error" ? /BROWSER_SITE_ERROR/ : lateRender === "done" ? /BROWSER_RESPONSE_TIMEOUT/ : /BROWSER_AMBIGUOUS_RESPONSE|BROWSER_CONVERSATION_CONFLICT/
+        await assert.rejects(runtime.chatTurn(profile, request), expectedError)
+        assert.equal(runtime.pool(profile).entries.size, 0)
+        assert.equal(runtime.pool(profile).uncertain.size, 1)
+        await assert.rejects(runtime.chatTurn(profile, { ...request, conversation_id: "replacement-key" }), /BROWSER_TURN_UNCERTAIN/)
+      } else {
+        const next = await runtime.chatTurn(profile, request)
+        assert.equal(next.text, "Late complete final answer")
+        assert.equal(next.conversationId, first.conversationId)
+        assert.equal(runtime.pool(profile).entries.get(next.conversationId).page, page)
+        const cached = await runtime.chatTurn(profile, request)
+        assert.equal(cached.cached, true)
+        assert.equal(cached.text, next.text)
+      }
+      assert.equal(injected, true)
+      assert.equal(submissions.length, 2)
+    } finally { await runtime.dispose(); await context.close() }
+  })
+}

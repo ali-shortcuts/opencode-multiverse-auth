@@ -362,3 +362,17 @@ Two new unit regressions were first reproduced failing: an unmapped helper still
 Two new intercepted Chromium tests reproduce Duck.ai/T3 cookie setup with actual helper DOM, disabled confirmation and no file input. A direct upload is refused with zero cookie mutation, zero provider navigation, no models and safe cancellation. The mapped synthetic cookie-import/model-discovery test still passes. This tests the blocker, not live Google login or real account-cookie acquisition. No extractor, personal-profile attachment, cookie export, retry or bypass was implemented.
 
 Validation: npm ci/build/typecheck, **438 unit tests / 43 files / 2185 assertions**, and **101 intercepted Chromium tests**, all passing. All seven liveChatVerified flags and production selectors are unchanged. Earlier suite counts are historical.
+
+## Final-render acceptance race follow-up
+
+Five full BrowserRuntime follow-up regressions were each reproduced failing against the previous DOM driver before restoring the fix:
+
+- Final text changes during the last prior-history read: return only the new terminal/stable text and cache it, never the earlier candidate.
+- A second answer column appears during that read: fail closed, do not cache, and prevent uncertain replay under a replacement host key.
+- Generation restarts during that read: wait for the observed generation to finish and text to settle again, without another dispatch.
+- A mapped error appears during that read: reject rather than returning/caching the stale candidate, and block uncertain replay.
+- The only explicit done marker disappears during that read: completion times out with no additional Send or silent replay.
+
+The fixture injects each change at the final history check, after follow-up/pre-Send history checks. Successful cases preserve the same tab/ID and use cache with two total dispatches; failed cases retire the uncertain entry and refuse resubmission. Production selectors and browser access restrictions are unchanged. The last count/text observation is one DOM snapshot, following renewed error/terminal checks; it is not a guarantee against arbitrary hidden state or every later website race.
+
+Validation: npm ci/build/typecheck, **438 unit tests / 43 files / 2185 assertions**, and **106 intercepted Chromium tests**, with zero failures/skips. No live website prompt, account login, cookie import or installed-host acceptance was exercised by these fixtures. Earlier counts above are historical.
