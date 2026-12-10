@@ -22,6 +22,12 @@ Repeated same-method Connect requests reuse one pending flow/profile/helper **wi
 
 **Cancel connection** on the helper cancels that pending setup and triggers its normal temporary-profile cleanup. It does not close the default/personal Chrome window, delete saved profiles or revoke website sessions. Cancellation is a nonce-scoped, same-origin empty POST; GETs, foreign origins and request bodies are refused. Cancellation does not provide automatic retry or quota rotation.
 
+### Recovering without another browser setup
+
+A not-ready confirmation, missing-map response or cookie-import rejection keeps a **Back to connection** link and **Cancel connection** control. Back is a same-helper GET: it does not validate again, send a message or open another browser. Fix only the normal website state before an explicit confirmation; a missing map still requires implementation/configuration and cannot be fixed by another sign-in. Cookie mutation failures still require cancellation and an explicitly fresh setup; recovery controls do not permit mixing a second file into an uncertain profile.
+
+Closing the isolated website browser before confirmation cancels its pending flow immediately rather than retaining a dead setup for five minutes. Its existing failure cleanup runs and the pending authorization slot is released; it never opens a replacement browser automatically. The local-helper/personal browser is not closed. Closing an already-confirmed browser is different: it does not retroactively cancel a completed connection. This close listener is removed once authorization settles.
+
 ### Own-site JSON cookie import
 
 This is not an HTTP Cookie transport. The file seeds a **fresh isolated browser**, and all discovery/chat still use UI.

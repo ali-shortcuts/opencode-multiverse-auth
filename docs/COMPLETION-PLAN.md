@@ -153,6 +153,13 @@ The plan/documentation follow-up passed typecheck/build, 413 unit tests (39 file
 - [x] Add protected local cancellation and test that it closes only the pending website setup, not the helper/personal browser.
 - [x] Validate typecheck/build, 426 unit tests (42 files, 2068 assertions) and 87 intercepted Chromium tests. Missing live maps remain open; these UI/lifecycle fixes do not establish site acceptance.
 
+## Recovery and pending-browser closure follow-up
+
+- [x] Reproduce and fix dead-end confirmation/error responses; preserve same-helper Back/Cancel controls without auto-validation or another browser setup.
+- [x] Reproduce and fix pending browser/cookie authorization remaining alive after its website context is closed. Cancel and clean up, release the pending slot, and remove the scoped close listener on settlement.
+- [x] Verify both paths with actual Chromium helper/context fixtures, leaving the helper/personal browser untouched and never opening a replacement automatically.
+- [x] Revalidate 430 unit tests (42 files, 2098 assertions), typecheck/build and 89 intercepted Chromium tests. Live S/A/H requirements remain unchanged.
+
 ## Execution stops and dependencies
 
 Current environment can edit/test/package the implementation and use GitHub CI. Direct outbound access is restricted to the configured code/package hosts; there is no account-authorized graphical website session, installed Magpie session or authenticated Claude Code session here. An isolated installed Claude Code offline health check is now available and passed, as recorded in H4a; it cannot perform the blocked live gates. Existing CI public-review jobs provide narrow research only, not a substitute for account access. Repeating them without a new hypothesis does not complete a missing map.

@@ -80,3 +80,28 @@ test("a disposed runtime cannot open a new Chrome setup from a stale Connect act
     expect(runtime.helpers.size).toBe(0)
   })
 })
+
+for (const mode of ["browser", "cookies"]) {
+  test(`closing the pending ${mode} website browser cancels its helper without waiting five minutes`, async () => {
+    const { EventEmitter } = await import("node:events")
+    await fixture(async (runtime) => {
+      const context = new EventEmitter()
+      let closed = false
+      context.pages = () => closed ? [] : [{ goto: async () => {} }]
+      context.close = async () => { if (!closed) { closed = true; context.emit("close") } }
+      runtime.context = async () => context
+      const flow = await runtime.authorize(mode)
+      try {
+        await context.close()
+        const outcome = await Promise.race([
+          flow.callback().then(() => "unexpected-success", (error) => error.message),
+          new Promise((resolve) => setTimeout(() => resolve("still-pending"), 1000))
+        ])
+        expect(outcome).toBe("BROWSER_SIGN_IN_CANCELLED")
+        expect(runtime.helpers.size).toBe(0)
+        expect(runtime.authorization).toBeNull()
+        expect(context.listenerCount("close")).toBe(0)
+      } finally { await cancel(runtime, flow) }
+    })
+  })
+}

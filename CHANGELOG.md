@@ -1,5 +1,7 @@
 # Unreleased — observed Gemma guest flow and browser stability
 
+- Preserve same-helper Back/Cancel controls on not-ready, missing-map and cookie-import recovery responses without automatic validation retries or new profiles. Cancel a pending authorization when its isolated website browser closes; remove the listener when the flow settles and keep personal/helper browser contexts untouched. Missing live maps remain unchanged.
+
 - Reuse repeated same-method authorization calls in one runtime until the pending flow settles, avoiding duplicate fresh Chrome setups. Refuse method changes while pending and new authorization after disposal; release the slot after failure/cancellation/completion.
 - Clarify the two-window isolated-profile workflow and website login versus Chrome setup. Label unmapped sites setup-only, disable impossible confirmation while retaining server rejection, and describe Duck.ai guest access without implying required Google login. Add a nonce/same-origin empty-POST Cancel connection action that triggers pending-profile cleanup without touching the personal browser. This does not complete missing site mappings.
 

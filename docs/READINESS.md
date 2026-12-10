@@ -2,7 +2,7 @@
 
 Date: 2026-12-09. **This is an experimental build, not a completed seven-site integration.** Browser launch, a model menu, synthetic tests and green CI do not establish a completed live conversation.
 
-**Latest local validation:** 426 unit tests and 87 Chromium synthetic tests pass after pending-authorization reuse and connection-helper clarification. These do not change the live website evidence below.
+**Latest local validation:** 430 unit tests and 89 Chromium synthetic tests pass after helper recovery and pending-browser-close cancellation. These do not change the live website evidence below.
 
 Execution order, remaining TODOs and completion criteria are tracked in [COMPLETION-PLAN.md](COMPLETION-PLAN.md). That checklist does not promote unverified website or host paths to ready.
 
@@ -98,3 +98,9 @@ User-reported local helper screens distinguished missing-map warnings from the s
 Helper instructions now distinguish local confirmation, isolated website login and personal Chrome setup. Duck.ai describes guest access. Unmapped methods explicitly advertise setup-only before launching and disable the impossible confirmation button; server-side mapping rejection remains. A protected Cancel connection POST settles only that pending flow and triggers its existing cleanup. No personal Chrome profile is attached or copied. G4F language/welcome/consent handling remains manual, not an overlay bypass.
 
 Validation: **426 unit tests / 42 files / 2068 assertions**, typecheck/build and **87 intercepted Chromium tests** pass. Browser fixtures cover repeated Connect sharing one helper, successful model confirmation without Send, disabled unmapped confirmation, and cancellation closing only the isolated website context while leaving the helper browser open. No Google login or real website acceptance was tested; all missing-map and live-site limitations above remain.
+
+## Recovery and closed-browser checkpoint
+
+Not-ready/mapping/cookie-import responses now preserve safe same-helper Back and Cancel controls instead of leaving a plain-text dead end. Returning uses a GET and does not repeat validation or create a profile. Closing the isolated browser during pending browser/cookie setup now cancels its helper and releases the pending slot after normal cleanup; the listener is removed on settlement. No replacement browser is opened automatically and the helper/personal browser is not closed.
+
+Four focused new regressions failed before these fixes. Final local validation: **430 unit tests / 42 files / 2098 assertions**, typecheck/build, **89 intercepted Chromium tests**, production dependency audit with zero known vulnerabilities. The two new Chromium fixtures verify actual recovery navigation and real context-close cancellation while leaving the helper browser open. This is local lifecycle/UI evidence, not completion of a missing website map, Google login or live chat acceptance.

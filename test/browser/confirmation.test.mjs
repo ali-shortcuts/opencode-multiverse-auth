@@ -74,3 +74,41 @@ test("a local cancel button settles authorization but rejects cross-origin and n
     await expect(helper.completion).rejects.toThrow("BROWSER_SIGN_IN_CANCELLED")
   } finally { helper.cancel() }
 })
+
+test("failed confirmation keeps a safe Back link and cancellation instead of a dead-end error page", async () => {
+  let ready = false, calls = 0
+  const helper = await confirmationPage({ label: "Gemma AI", validate: async () => { calls++; if (!ready) throw new Error("private-url-token-and-selector") } })
+  const origin = new URL(helper.url).origin
+  try {
+    const response = await fetch(helper.url, { method: "POST", headers: { origin } })
+    expect(response.status).toBe(409)
+    expect(response.headers.get("content-type")).toContain("text/html")
+    const html = await response.text()
+    expect(html).toContain(`href="${new URL(helper.url).pathname}"`)
+    expect(html).toContain("Back to connection")
+    expect(html).toContain("Cancel connection")
+    expect(html).not.toContain("private-url-token-and-selector")
+    expect(calls).toBe(1) // rendering recovery must not retry validation
+    expect((await fetch(helper.url)).status).toBe(200)
+    ready = true
+    expect((await fetch(helper.url, { method: "POST", headers: { origin } })).status).toBe(200)
+    await helper.completion
+    expect(calls).toBe(2)
+  } finally { helper.cancel() }
+})
+
+test("direct unmapped confirmation and missing cookie import remain recoverable but never connect", async () => {
+  for (const options of [{ mappingRequired: true }, { importCookies: async () => {} }]) {
+    let calls = 0
+    const helper = await confirmationPage({ label: "Fixture site", ...options, validate: async () => { calls++ } })
+    try {
+      const response = await fetch(helper.url, { method: "POST", headers: { origin: new URL(helper.url).origin } })
+      expect(response.status).toBe(409)
+      expect(response.headers.get("content-type")).toContain("text/html")
+      const html = await response.text()
+      expect(html).toContain("Back to connection")
+      expect(html).toContain("Cancel connection")
+      expect(calls).toBe(0)
+    } finally { helper.cancel() }
+  }
+})

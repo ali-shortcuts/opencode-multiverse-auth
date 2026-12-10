@@ -1704,3 +1704,56 @@ test("unmapped helper visibly disables impossible confirmation and Cancel closes
     assert.equal(submissions.length, 0)
   } finally { await runtime.dispose(); await helperContext.close(); await context.close() }
 })
+
+test("failed confirmation offers real Back and Cancel controls without opening another setup or auto-retrying", async () => {
+  const { confirmationPage } = await import("../../src/browser/confirmation.mjs")
+  let ready = false, checks = 0
+  const helper = await confirmationPage({ label: "Fixture site", validate: async () => {
+    checks++
+    if (!ready) throw new Error("private-fixture-selector-and-token")
+  } })
+  const context = await browser.newContext()
+  try {
+    const origin = new URL(helper.url).origin
+    await context.route("**/*", (route) => new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
+    const page = await context.newPage()
+    await page.goto(helper.url)
+    await page.getByRole("button", { name: "Confirm session and discover models", exact: true }).click()
+    assert.equal(await page.getByRole("heading", { name: "Connection not ready", exact: true }).count(), 1)
+    assert.equal(await page.getByRole("button", { name: "Cancel connection", exact: true }).count(), 1)
+    assert.ok(!(await page.locator("body").innerText()).includes("private-fixture-selector-and-token"))
+    assert.equal(checks, 1)
+    await page.getByRole("link", { name: "Back to connection", exact: true }).click()
+    assert.equal(page.url(), helper.url)
+    assert.equal(checks, 1)
+    assert.equal(context.pages().length, 1)
+    ready = true
+    await page.getByRole("button", { name: "Confirm session and discover models", exact: true }).click()
+    await helper.completion
+    assert.equal(checks, 2)
+  } finally { helper.cancel(); await context.close() }
+})
+
+test("closing the actual pending website context settles authorization and leaves the helper browser untouched", async () => {
+  const { context, submissions } = await fixture()
+  const runtime = new BrowserRuntime("duckai")
+  let opened = 0, timer
+  runtime.context = async () => { opened++; return context }
+  const helperContext = await browser.newContext()
+  try {
+    const flow = await runtime.authorize()
+    const origin = new URL(flow.url).origin
+    await helperContext.route("**/*", (route) => new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
+    const page = await helperContext.newPage()
+    await page.goto(flow.url)
+    const outcome = flow.callback().then(() => "unexpected-success", (error) => error.message)
+    await context.close()
+    assert.equal(await Promise.race([outcome, new Promise((resolve) => { timer = setTimeout(() => resolve("still-pending"), 2000) })]), "BROWSER_SIGN_IN_CANCELLED")
+    assert.equal(runtime.authorization, null)
+    assert.equal(runtime.helpers.size, 0)
+    assert.equal(page.isClosed(), false)
+    assert.equal(helperContext.pages().length, 1)
+    assert.equal(submissions.length, 0)
+    assert.equal(opened, 1) // closure must never open a replacement browser
+  } finally { clearTimeout(timer); await runtime.dispose(); await helperContext.close(); await context.close() }
+})
