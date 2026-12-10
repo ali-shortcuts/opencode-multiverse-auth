@@ -9,3 +9,5 @@ One new attempt through the observed Ask AI form reached a chat-shaped UI with #
 **Not a live-verified integration.** Use website Google sign-in manually only where actually offered, or guest access where permitted. Never bypass CAPTCHA, access gates, quota, payment or browser restrictions. Never silently resend an uncertain message or switch models to obtain a reply.
 
 See the [current seven-site readiness summary](docs/READINESS.md), [detailed mapping guide](docs/BROWSER-MAPPING.md), [browser evidence](docs/PUBLIC-UI-REVIEW.md) and [tests](docs/TESTING.md). Installation/migration is documented in [README.md](README.md).
+
+The three observed controls are retained as partial production defaults only. No assistant, busy/done, error or model-picker selector is invented; requireChatMapping still refuses confirmation/model discovery/chat, whether or not the public composer appears editable. Trial/login controls are not activated by this change.

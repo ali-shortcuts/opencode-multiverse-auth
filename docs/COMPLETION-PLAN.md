@@ -70,7 +70,7 @@ Work only with reviewed visible UI. For each site: obtain an accessible allowed 
 - [x] Review default final-answer/reasoning separation and the custom model picker.
 - [x] Add a production-selector Chromium regression with ten enabled fixture models, delayed Send, reasoning exclusion, two same-tab turns and exact cache with no third Send. This is synthetic, not another live acceptance result.
 - [x] Observe two exact guest runtime replies in the same tab/conversation, two sends and a cached repeat without a third send (`48361249310`).
-- [ ] Verify a second actually enabled model in a separate authorized scenario.
+- [x] Verify an alternate actually enabled UI model in a separate authorized guest scenario: run 48462454104 / job 148865963401, exact ORCHID twice, same tab/ID, two attempts and cache without a third. This does not independently verify backend identities.
 - [ ] Verify Google where offered and own-site cookie import independently.
 - [ ] Complete installed-host acceptance and remaining Phase 3 gates.
 
@@ -178,3 +178,5 @@ The executable local portions of the owner-supplied plan are implemented: Gemma 
 An independent Gemma second-enabled-model guest review is available with an explicit CI push opt-in, graphical browser and a new non-sensitive ORCHID scenario. It refuses reruns (`GITHUB_RUN_ATTEMPT` must be 1), uses only an alternate actually enabled UI choice, checkpoints possible dispatch before clicking, stops on failure/challenge, never falls back, follows up only on a confirmed exact reply, and reads completed cache without a third attempt. It is not a replay of OK/READY/DONE/PING or an authenticated-host test. Its live result must be recorded separately; implementing or fixture-testing the runner does not check the live gate.
 
 Local validation: 436 unit tests / 43 files / 2142 assertions and 94 intercepted Chromium tests pass. The full seven-site closure box remains unchecked.
+
+Independent live execution result: run **48462454104**, job **148865963401** passed the narrow alternate-enabled-UI-model guest gate: ten options, different initial/tested UI identities, two exact replies, same tab/ID and cache with two total attempts. No uncertainty/fallback/retry. Google/cookie/host gates and the other six site blockers remain open; liveChatVerified remains false. The live runner must not be rerun to repeat this completed scenario.

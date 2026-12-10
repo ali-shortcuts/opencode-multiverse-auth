@@ -10,7 +10,7 @@ Read [READINESS.md](READINESS.md) first. Exactly seven website origins are allow
 | `g4f` | `https://g4f.dev/chat/` | Source-reviewed native-select map. Live catalogue observed; controls later pointer-intercepted. Completed chat unverified. |
 | `askai` | `https://askai.free/` | Partial defaults: #messageInput, #newChatButton, #sendButton only. Trial/email offers, no usable-chat acceptance. |
 | `t3-chat` | `https://t3.chat/` | Incomplete; prior 429 not retried. |
-| `gemma` | `https://gemmaai.online/chat` | Reviewed map; one guest model completed two runtime turns. Google/cookie/second model/installed host remain unverified. |
+| `gemma` | `https://gemmaai.online/chat` | Reviewed final-answer map; recorded initial guest flow and independent alternate-enabled-UI-model two-turn/cache flow. Google/cookie/installed host remain unverified. |
 | `infinall` | `https://app.infinall.ai/` | Incomplete; email gate, no Google observed in that UI. |
 | `arena` | `https://arena.ai/` | Incomplete; Send opened Google/email sign-in. No authenticated chat acceptance. |
 
