@@ -80,7 +80,7 @@
     "name": "Multiverse \u00b7 Browser only",
     "icon": "https://app.infinall.ai/favicon.ico",
     "summary": {
-      "en": "Seven browser-only website connections. Browser/guest or own-site cookie import into isolated profiles, live UI model discovery and bounded conversation-ID tab reuse. Selector setup required."
+      "en": "Seven browser-only website connections. Browser/guest or manual website Google sign-in where offered, isolated profiles, live UI model discovery and bounded conversation-ID tab reuse. Selector setup required."
     },
     "maxConcurrency": 1
   },

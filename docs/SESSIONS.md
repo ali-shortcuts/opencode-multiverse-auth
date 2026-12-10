@@ -10,15 +10,21 @@ The plugin opens a visible browser with an isolated site/account profile. Select
 
 Duck.ai explicitly labels this method Guest (no registration). Guest eligibility does not establish free/unlimited chat. Infinall's observed UI was email-only; do not invent Google availability. Follow each website's normal access requirements.
 
+### Manual Google sign-in (host option two)
+
+The second Magpie/OpenCode method is now **Manual Google sign-in on website**, not cookie import. It opens only the selected site's fixed URL in an isolated browser. Click Google and complete sign-in yourself only if the website actually offers it. The plugin never clicks the Google button, collects passwords, intercepts Google tokens, uploads cookies or falls back to guest/cookies for this method. No Google OAuth client or Google login URL is invented. Confirmation checks usable chat/models, not Google identity.
+
+Duck.ai's guest-only integration reports `BROWSER_GOOGLE_NOT_AVAILABLE`; Infinall reports the same bounded code because Google was not observed in its reviewed UI. Neither starts a cookie/guest fallback or another browser profile. Other sites label availability conditional on the website actually offering Google. Missing chat maps still block confirmation; signing in cannot supply a missing map.
+
 ### Why two browser windows appear
 
 The host opens a short-lived loopback helper in your default browser. The plugin separately opens the selected website in its own isolated Chrome/Edge profile. Those two windows belong to one connection attempt. The helper is neither Google login nor a provider error page, and your personal Chrome session is not imported or attached. Do not sign in to Chrome, enable sync or expect the personal profile's Google session to appear automatically. Website Google login, when offered, happens inside the isolated website window.
 
 A website can show a first-visit language, welcome or consent screen in that clean profile (for example G4F's Language Selection page). Finish normal website setup yourself; the plugin does not remove/force-click overlays or accept consent for you. A mapping warning is different: `BROWSER_MAPPING_REQUIRED` means the adapter's chat map is missing, not that Google rejected your account. Login retries cannot supply that map.
 
-Unmapped methods are labelled **Open website setup (chat map missing)** before launching. Their helper clearly says setup-only and disables confirmation; direct confirmation POSTs still fail closed. Both connection choices remain available as setup-only entries, but when the chat map is missing the helper exposes no cookie-file input, refuses import before parsing/mutation and keeps confirmation disabled. Cookie mode may remain on a blank fresh browser because navigation normally occurs only after import; do not upload a file or sign in again to fix the missing map. Default Duck.ai setup describes guest access, not a required Google login.
+Unmapped methods are labelled **Open website setup (chat map missing)** before launching. Their helper clearly says setup-only and disables confirmation; direct confirmation POSTs still fail closed. The manual-Google entry also labels missing mappings, but is unavailable for the reviewed Duck.ai/Infinall UIs. When a map is missing the helper keeps confirmation disabled; do not upload a file or sign in again to fix the missing map. Default Duck.ai setup describes guest access, not a required Google login.
 
-Repeated same-method Connect requests reuse one pending flow/profile/helper **within the same BrowserRuntime/plugin instance**, including while Chrome starts. Switching between browser and cookie methods while pending is refused with `BROWSER_SIGN_IN_IN_PROGRESS`; finish or cancel the existing flow first. This is not cross-process locking: separate host processes/instances, or an explicit fresh connection after completion/cancellation, can still create separate isolated profiles. Reusing a pending flow does not migrate a previously saved account or reuse a personal browser.
+Repeated same-method Connect requests reuse one pending flow/profile/helper **within the same BrowserRuntime/plugin instance**, including while Chrome starts. Switching between browser, manual-Google and legacy CLI cookie modes while pending is refused with `BROWSER_SIGN_IN_IN_PROGRESS`; finish or cancel the existing flow first. This is not cross-process locking: separate host processes/instances, or an explicit fresh connection after completion/cancellation, can still create separate isolated profiles. Reusing a pending flow does not migrate a previously saved account or reuse a personal browser.
 
 **Cancel connection** on the helper cancels that pending setup and triggers its normal temporary-profile cleanup. It does not close the default/personal Chrome window, delete saved profiles or revoke website sessions. Cancellation is a nonce-scoped, same-origin empty POST; GETs, foreign origins and request bodies are refused. Cancellation does not provide automatic retry or quota rotation.
 
@@ -28,7 +34,7 @@ A not-ready confirmation, missing-map response or cookie-import rejection keeps 
 
 Closing the isolated website browser before confirmation cancels its pending flow immediately rather than retaining a dead setup for five minutes. Its existing failure cleanup runs and the pending authorization slot is released; it never opens a replacement browser automatically. The local-helper/personal browser is not closed. Closing an already-confirmed browser is different: it does not retroactively cancel a completed connection. This close listener is removed once authorization settles.
 
-### Own-site JSON cookie import
+### Legacy explicit CLI own-site JSON cookie import (not host option two)
 
 **Browser sessions do not need a cookie-extraction script.** The isolated website browser manages its own cookies, including cookies not readable by page JavaScript. After normal website sign-in or permitted guest access, the browser uses that session itself. The plugin does not scrape/export personal Chrome or Google cookies, auto-populate a cookie upload, or turn browser cookies into HTTP headers. This does not transfer a personal browser login, bypass a website gate or complete a missing DOM map.
 

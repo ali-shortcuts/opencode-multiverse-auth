@@ -23,10 +23,15 @@ for (const plugin of Object.values(plugins)) {
   const hook = await plugin({})
   try {
     assert.equal(hook.auth.methods.length, 2)
+    assert.match(hook.auth.methods[1].label, /Manual Google sign-in/)
+    assert.doesNotMatch(hook.auth.methods[1].label, /cookie|import/i)
     assert.ok(hook.auth.methods.every((method) => method.type === "oauth" && typeof method.authorize === "function"))
   }
   finally { await hook.dispose() }
 }
+const cliHelp = execFileSync(process.execPath, [resolve(pkgPath, "..", "bin/opencode-multiverse-auth.mjs"), "help"], { encoding: "utf8" })
+assert.match(cliHelp, /--google/)
+assert.match(cliHelp, /manual website Google sign-in/)
 let output
 try {
   output = execFileSync(process.execPath, [resolve(pkgPath, "..", "bin/opencode-multiverse-auth.mjs"), "doctor", "--json"], { encoding: "utf8" })

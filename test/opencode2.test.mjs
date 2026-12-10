@@ -41,6 +41,8 @@ test("2.x registers two methods per provider, routes requests locally, cleans up
     expect(providers).toHaveLength(7)
     expect(sdk).toHaveLength(7)
     expect(methods.every(({ method }) => method.type === "oauth")).toBe(true)
+    expect(methods.filter(({ method }) => method.id === "v1-1").every(({ method }) => method.label.includes("Manual Google sign-in"))).toBe(true)
+    expect(methods.every(({ method }) => !/cookie|import/i.test(method.label))).toBe(true)
     expect(providers.every(({ models }) => models.length === 0)).toBe(true)
     expect(new Set(methods.map(({ integrationID }) => integrationID)).size).toBe(7)
   } finally { await cleanup() }

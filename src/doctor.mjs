@@ -1,6 +1,6 @@
 import { access } from "node:fs/promises"
 import { constants } from "node:fs"
-import { SITES, selectorMap, requireChatMapping } from "./browser/sites.mjs"
+import { SITES, selectorMap, requireChatMapping, manualGoogleStatus } from "./browser/sites.mjs"
 import { readBrowserConfig } from "./browser/config.mjs"
 import { validateOptions } from "./browser/runtime.mjs"
 import { buildInfo } from "./core/version.mjs"
@@ -22,7 +22,7 @@ export async function runDoctor() {
     if (optionsValid && options.executablePath) {
       try { await access(options.executablePath, constants.X_OK); executableFound = true } catch { executableFound = false }
     }
-    sites.push({ id: site.id, url: site.url, authModes: ["browser-or-guest", "cookie-import-to-browser"], guestEligible: site.anonymous, maxConversations: optionsValid ? options.maxConversations ?? 8 : 8, conversationIdleMs: optionsValid ? options.conversationIdleMs ?? 1200000 : 1200000, optionsValid, mappingReady, executableFound, liveChatVerified: false })
+    sites.push({ id: site.id, url: site.url, authModes: ["browser-or-guest", "manual-google-on-website"], manualGoogleStatus: manualGoogleStatus(site.id), guestEligible: site.anonymous, maxConversations: optionsValid ? options.maxConversations ?? 8 : 8, conversationIdleMs: optionsValid ? options.conversationIdleMs ?? 1200000 : 1200000, optionsValid, mappingReady, executableFound, liveChatVerified: false })
     checks.push({ id: site.id, ok: optionsValid && mappingReady && executableFound !== false,
       detail: !optionsValid ? "Invalid site options; check browser.json locally. No raw option value is shown." : mappingReady ? "Mapping present, not live-verified. Browser/site access must be checked locally." : "BROWSER_MAPPING_REQUIRED: follow docs/BROWSER-MAPPING.md" })
   }

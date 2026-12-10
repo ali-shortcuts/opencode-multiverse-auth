@@ -53,6 +53,14 @@ export function siteById(id) {
   if (!site) throw new Error("UNKNOWN_SITE: only the seven browser sites are supported")
   return site
 }
+// Availability of a manual method is not proof of a completed Google login.
+// Do not invent Google support for the reviewed guest-only/email-only UIs.
+export function manualGoogleStatus(id) {
+  siteById(id)
+  if (id === "duckai") return "not-offered"
+  if (id === "infinall") return "not-observed"
+  return "if-offered"
+}
 export function isSitePage(site, url) {
   try { return new URL(url).origin === new URL(site.url).origin } catch { return false }
 }

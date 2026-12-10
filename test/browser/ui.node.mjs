@@ -2163,3 +2163,87 @@ for (const [status, code] of [[403, "BROWSER_ACCESS_DENIED"], [429, "BROWSER_RAT
     } finally { await runtime.dispose(); await helperContext.close(); await context.close() }
   })
 }
+
+test("manual Google host method opens the exact website without clicking Google or exposing cookie import", async () => {
+  const { defineBrowserProvider } = await import("../../src/browser/provider.mjs")
+  const context = await browser.newContext()
+  const helperContext = await browser.newContext()
+  const target = siteById("arena")
+  let visits = 0, googleClicks = 0
+  await context.exposeBinding("recordGoogleClick", () => { googleClicks++ })
+  await context.route("**/*", (route) => {
+    if (route.request().url() !== target.url) return route.abort()
+    visits++
+    return route.fulfill({ contentType: "text/html", body: '<button onclick="window.recordGoogleClick()">Continue with Google</button><p>Fixture only</p>' })
+  })
+  const original = BrowserRuntime.prototype.context
+  BrowserRuntime.prototype.context = async () => context
+  const plugin = await defineBrowserProvider("arena")({})
+  try {
+    const flow = await plugin.auth.methods[1].authorize()
+    const page = await helperContext.newPage()
+    await page.goto(flow.url)
+    assert.equal(await page.getByRole("heading", { name: "Manual Google sign-in", exact: true }).count(), 1)
+    assert.equal(await page.locator('input[type="file"], input[type="password"]').count(), 0)
+    assert.equal(await page.getByRole("button", { name: "Confirm session and discover models", exact: true }).isDisabled(), true)
+    assert.equal(context.pages()[0].url(), target.url)
+    assert.equal(visits, 1)
+    assert.equal(googleClicks, 0)
+    const origin = new URL(flow.url).origin
+    assert.equal((await fetch(`${flow.url}/cookies`, { method: "POST", headers: { origin } })).status, 403)
+    assert.equal((await fetch(flow.url, { method: "POST", headers: { origin } })).status, 409)
+    await page.getByRole("button", { name: "Cancel connection", exact: true }).click()
+    await assert.rejects(flow.callback(), /BROWSER_SIGN_IN_CANCELLED/)
+    assert.equal(googleClicks, 0)
+  } finally {
+    BrowserRuntime.prototype.context = original
+    await plugin.dispose()
+    await helperContext.close()
+    await context.close()
+  }
+})
+
+for (const accept of [false, true]) {
+  test(`manual Google CLI ${accept ? "stores only confirmed DOM-ready profile" : "cancels without saving"} with no chat dispatch`, async () => {
+    const { runConnection } = await import("../../src/browser/connection-command.mjs")
+    const { context, submissions } = await fixture({}, siteById("gemma"))
+    const helperContext = await browser.newContext()
+    const runtime = new BrowserRuntime("gemma", { selectors })
+    runtime.context = async () => context
+    let opened
+    const helperUrl = new Promise((resolve) => { opened = resolve })
+    const saved = [], deleted = [], errors = []
+    let running
+    try {
+      running = runConnection("gemma", "google", {
+        runtimeFactory: () => runtime,
+        saveConnection: async (...args) => { saved.push(args) },
+        deleteProfile: async (...args) => { deleted.push(args) },
+        log: (text) => { if (text.startsWith("Open this short-lived local confirmation page: ")) opened(text.split("page: ")[1]) },
+        reportError: (text) => errors.push(text)
+      })
+      const page = await helperContext.newPage()
+      await page.goto(await helperUrl)
+      assert.equal(saved.length, 0)
+      assert.equal(await page.getByRole("heading", { name: "Manual Google sign-in", exact: true }).count(), 1)
+      assert.equal(await page.locator('input[type="file"], input[type="password"]').count(), 0)
+      await page.getByRole("button", { name: accept ? "Confirm session and discover models" : "Cancel connection", exact: true }).click()
+      assert.equal(await running, accept ? 0 : 1)
+      assert.equal(saved.length, accept ? 1 : 0)
+      if (accept) {
+        assert.equal(saved[0][0], "gemma")
+        assert.match(saved[0][1], /^[0-9a-f-]{36}$/)
+        assert.equal(errors.length, 0)
+      } else assert.match(errors[0], /^BROWSER_SIGN_IN_CANCELLED:/)
+      assert.equal(deleted.length, 0)
+      assert.equal(submissions.length, 0)
+      // Fixture confirmation proves only the local DOM/session contract.
+      // No actual Google account, website sign-in or identity is asserted.
+    } finally {
+      await runtime.dispose()
+      await running?.catch(() => {})
+      await helperContext.close()
+      await context.close()
+    }
+  })
+}
