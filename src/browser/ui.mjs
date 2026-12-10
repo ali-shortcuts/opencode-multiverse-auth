@@ -312,9 +312,23 @@ export async function sendChat(page, site, selectors, { prompt, signal, timeoutM
           // after the loop's initial error check. Do not return it as success.
           if (selectors.error && await page.locator(selectors.error).filter({ visible: true }).count()) throw new Error("BROWSER_SITE_ERROR: inspect the website; no retry was sent")
           if (expectedAnswerHashes) await assertAnswerHistory(page, selectors, expectedAnswerHashes, { additional: 1 })
+          // Prior-history reads yield to the website. It can render new text,
+          // another response column, a resumed generation or an error during
+          // that validation. Never cache the earlier candidate without a fresh
+          // terminal check and one atomic count/text snapshot afterwards.
+          if (selectors.error && await page.locator(selectors.error).filter({ visible: true }).count()) throw new Error("BROWSER_SITE_ERROR: inspect the website; no retry was sent")
+          if (await hasActiveGeneration(page, selectors.busy)
+            || !sawBusy && (!selectors.done || !await answer.locator(selectors.done).filter({ visible: true }).count())) {
+            completionCandidate = null
+            continue
+          }
+          const final = await answers.evaluateAll((nodes) => ({ count: nodes.length, text: (nodes.at(-1)?.innerText || "").trim() }))
+          if (final.count > expectedAnswers + 1) throw new Error("BROWSER_AMBIGUOUS_RESPONSE: more than one answer; refusing to guess")
+          if (final.count !== expectedAnswers + 1) throw new Error("BROWSER_CONVERSATION_CONFLICT")
+          if (final.text !== text) { completionCandidate = null; continue }
           signal?.throwIfAborted()
           assertSite(page, site)
-          return text
+          return final.text
         } else completionCandidate = null
       } else completionCandidate = null
     } else if (await answers.count() > expectedAnswers + 1) {

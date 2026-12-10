@@ -189,3 +189,11 @@ Independent live execution result: run **48462454104**, job **148865963401** pas
 - [x] Pass 436 unit tests / 43 files / 2143 assertions, build/typecheck and 99 intercepted Chromium tests. Keep all production selectors unchanged.
 - [x] Document exact tarball install, targeted removal/replacement and normal host restart without inventing a restart subcommand or certifying an unavailable host CLI.
 - [ ] Required live/account/cookie/host gates remain open as recorded per site. Current environment lacks authorized graphical sessions and installed Magpie/OpenCode; repeated research without a new permitted hypothesis is not completion. No request is made for the owner to repeat diagnostics or export private data.
+
+## Response acceptance follow-up TODOs
+
+- [x] Reproduce five stale-success races during the last prior-history check: changed final text, a second answer, resumed generation, a new error and withdrawn explicit completion.
+- [x] Recheck mapped errors/terminal state after history validation and take a count/text snapshot before acceptance. Require newly changed text to settle; never dispatch again to obtain completion.
+- [x] Verify same-tab/ID follow-up and exact final cache in successful fixtures; reject extra answers/errors/withdrawn completion and block uncertain replay in failure fixtures.
+- [x] Pass 438 unit tests / 43 files / 2185 assertions, build/typecheck and 106 intercepted Chromium tests. No selector changes or new live evidence.
+- [ ] Five incomplete maps and required live/account/cookie/installed-host gates remain open. Existing restricted-environment and no-replay stops above still apply; no site is newly declared ready by this correction.
