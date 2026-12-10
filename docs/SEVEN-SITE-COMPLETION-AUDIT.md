@@ -49,7 +49,7 @@ Doctor is an **offline configuration check**, not a browser access, installed-Ch
 |---|---|---|---|---|
 | Duck.ai | false | false | mapping incomplete | Reviewed controls/picker exist; no verified assistant/final lifecycle. |
 | G4F | true | false | site blocked | Complete-shaped map exists, but independently observed pointer interception prevented acceptance. Current access has not been retested. |
-| AskAI.free | false | false | mapping incomplete | Only three controls observed; usable authorized chat, response lifecycle and picker are unverified. |
+| AskAI.free | false | false | mapping incomplete | No map: stale IDs removed after 2026-12-10 live re-check; usable authorized chat, response lifecycle and picker are unverified. |
 | T3 Chat | false | false | site blocked | Recorded HTTP 429; no retry and no verified map behind it. |
 | Gemma AI | true | false | host unverified | Initial and alternate-UI-model guest flows observed; account/cookie and actual installed-host gates remain open. |
 | Infinall | false | false | site blocked | Independent email-login gate; owner separately reported CloudFront 403. No authorized chat DOM. |
@@ -79,11 +79,11 @@ No row is `ready`. A site's external gate is not a plugin installation failure. 
 
 ## AskAI.free
 
-- **Root cause:** three chat-shaped controls are insufficient evidence of an editable authorized composer, actual answer, completion lifecycle or selectable session models.
+- **Root cause:** no chat composer exists for guests on the live landing page; the three previously observed IDs are absent (count 0 on / and /ai-chat, re-checked 2026-12-10) and were removed from the map.
 - **Files changed:** shared catalogue/selection safeguards/tests only; no AskAI selector changes.
 - **Selectors observed previously:** `#messageInput`, `#newChatButton`, `#sendButton`; no generic textarea, assistant/error/lifecycle/picker guesses.
 - **External blocker/evidence:** run 48359168225 reached the controls and trial/email offers. No trial, sign-up or login was activated; no completed reply was observed.
-- **Tests passed:** editable and noneditable partial-control fixtures remain mapping-blocked without trial/login/Send; duplicate/missing control and missing-picker rejection covered by shared fixtures.
+- **Tests passed:** landing-page fixture (hero form, no stale IDs) remains mapping-blocked without trial/login/Send; duplicate/missing control and missing-picker rejection covered by shared fixtures.
 - **Tests not possible:** permitted usable chat and complete response/model DOM; Google/cookie/second-model and host acceptance.
 - **Exact next action:** inspect an already permitted non-trial session's real message composer, final answer, lifecycle, errors and model picker. Confirm uniqueness among all composers and preserve refusal until the complete map is observed.
 

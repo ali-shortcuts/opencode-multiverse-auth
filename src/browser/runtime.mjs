@@ -84,12 +84,14 @@ export class BrowserRuntime {
       return this.authorization.opening
     }
     if (mode === "google" && manualGoogleStatus(this.site.id) !== "if-offered") {
-      // Duck.ai offers no Continue with Google button at all: this is the
-      // correct fail-closed outcome, not a missing feature. Name the site and
-      // its two real methods so the caller never guesses a Google button.
+      // Duck.ai and G4F offer no Continue with Google button at all: this is
+      // the correct fail-closed outcome, not a missing feature. Name the site
+      // and its two real methods so the caller never guesses a Google button.
       const reason = this.site.id === "duckai"
         ? "Duck.ai does not offer Continue with Google; use guest access or paste own site cookies instead"
-        : "Google sign-in is not available in the reviewed website UI"
+        : this.site.id === "g4f"
+          ? "G4F Chat does not offer Continue with Google; use guest access or paste own site cookies instead"
+          : "Google sign-in is not available in the reviewed website UI"
       throw new Error(`BROWSER_GOOGLE_NOT_AVAILABLE: ${reason}. No fallback was started.`)
     }
     const opening = mode === "cookie-paste" ? this.#authorizeCookiePaste() : this.#authorizeFresh(mode)

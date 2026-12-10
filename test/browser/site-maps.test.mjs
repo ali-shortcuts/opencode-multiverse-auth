@@ -16,11 +16,11 @@ test("Duck.ai exposes the reviewed controls/picker but no invented final-answer 
   expect(() => requireChatMapping(map)).toThrow("BROWSER_MAPPING_REQUIRED: configure assistant;")
 })
 
-test("AskAI retains the three observed controls without inventing chat lifecycle or models", () => {
+test("AskAI has no live map: stale IDs removed, requireChatMapping names every missing key", () => {
   const map = selectorMap(siteById("askai"))
-  expect(map).toEqual({ composer: "#messageInput", newChat: "#newChatButton", send: "#sendButton" })
-  for (const key of ["assistant", "busy", "done", "error", "modelSelect", "modelTrigger", "modelOptions", "modelIdAttribute"]) expect(map[key]).toBeUndefined()
-  expect(() => requireChatMapping(map)).toThrow("BROWSER_MAPPING_REQUIRED")
+  expect(map).toEqual({})
+  for (const key of ["composer", "send", "newChat", "assistant", "busy", "done", "error", "modelSelect", "modelTrigger", "modelOptions", "modelIdAttribute"]) expect(map[key]).toBeUndefined()
+  expect(() => requireChatMapping(map)).toThrow("BROWSER_MAPPING_REQUIRED: configure composer, send, newChat, assistant, busy or done; see docs/BROWSER-MAPPING.md")
 })
 
 test("partial maps remain setup-only and are not counted as completed maps", () => {
@@ -33,7 +33,7 @@ test("partial maps remain setup-only and are not counted as completed maps", () 
     try { expect(() => requireChatMapping(runtime.selectors)).toThrow("BROWSER_MAPPING_REQUIRED") }
     finally { void runtime.dispose() }
   }
-  for (const id of ["t3-chat", "infinall", "arena"]) expect(siteById(id).selectors).toEqual({})
+  for (const id of ["askai", "t3-chat", "infinall", "arena"]) expect(siteById(id).selectors).toEqual({})
 })
 
 test("partial Duck.ai defaults permit a future reviewed answer map but reject invalid/mixed picker overrides", () => {

@@ -27,6 +27,25 @@ const definitions = [
     id: "g4f", label: "G4F Chat", url: "https://g4f.dev/chat/", anonymous: true,
     // Controls inspected in clean CI; sidebar New Chat corrected from live DOM.
     // Catalogue observed; chat still unverified; see docs/PUBLIC-UI-REVIEW.md.
+    // LIVE 2026-12-10, guest-only Playwright, two fresh profiles, 0 sends:
+    // the first-visit gate is a same-origin full-viewport
+    // iframe.hljs-iframe[title="Language selection"]
+    // (src /language-selection.html) holding a "Continue" button and
+    // per-language Load buttons. It does NOT clear on its own: still present
+    // after a 20 s wait, after reload, and on a second fresh profile.
+    // Completing it is a human graphical choice inside the iframe; the plugin
+    // must never click inside it, force a click, or remove it. elementFromPoint
+    // at the New Chat and composer centres hits the iframe; at the Send centre
+    // it hits div#g4f-cake-panel (floating "CAKE BAKER" panel), so Send may
+    // stay covered even after the language choice. No Google button exists
+    // anywhere in the reviewed UI, so manualGoogleStatus("g4f") is
+    // "not-offered". #model DOES populate behind the gate: one empty-value
+    // option at load, 94 enabled options at ~25-27 s (provider 89 options at
+    // ~23 s); discovery reads those live options only, never a hardcoded
+    // catalogue. Assistant/done/error remain UNPROVEN: 0 .message and 0
+    // assistant matches in every snapshot, so the assistant selector below
+    // is the source-reviewed default, not a live-validated answer marker.
+    // Do not invent or remove selectors from this evidence alone.
     selectors: {
       composer: "#userInput", send: "#sendButton", newChat: 'button[aria-label="Start a new conversation"]',
       assistant: ".message:has(> .assistant) .content_inner",
@@ -35,11 +54,45 @@ const definitions = [
   },
   {
     id: "askai", label: "AskAI.free", url: "https://askai.free/", anonymous: true,
-    // Controls observed after the public form; not an editable authorized chat
-    // or a complete map. Never guess assistant/completion/picker selectors.
-    selectors: { composer: "#messageInput", newChat: "#newChatButton", send: "#sendButton" }
+    // No map. Live guest DOM re-checked 2026-12-10 (Playwright, guest only,
+    // no login/trial/cookie, 0 sends) on https://askai.free/ AND
+    // https://askai.free/ai-chat — HTTP 200, no CAPTCHA, body class
+    // "landing". The stale IDs #messageInput, #sendButton and #newChatButton
+    // are ABSENT (count 0 on both pages) and were REMOVED here; do not
+    // re-add them without live DOM evidence from a permitted usable chat
+    // session. The only textarea is the landing hero form
+    // textarea#heroTextarea.lp-textarea (name="initialQuery") inside
+    // form#heroForm (GET /chatgpt-4o) — NOT a chat composer; never submit
+    // it as chat. No model picker exists for guests (no select, no picker
+    // trigger; the /ai-chat headings only name models in landing links —
+    // never hardcode them). No assistant/busy/done/error marker exists.
+    // Google IS offered in the DOM as a hidden link
+    // a.btn.btn-google[href="/auth/google"] ("Sign In with Google") inside
+    // the login modal: manual user click only, plugin never clicks or
+    // captures; manualGoogleStatus stays "if-offered". Confirmation stays
+    // disabled (BROWSER_MAPPING_REQUIRED) until a reviewed map exists, so
+    // a guest session can never confirm a Google connection. Cookie import
+    // likewise stays unavailable while the map is missing.
+    selectors: {}
   },
-  { id: "t3-chat", label: "T3 Chat", url: "https://t3.chat/", anonymous: true },
+  {
+    id: "t3-chat", label: "T3 Chat", url: "https://t3.chat/", anonymous: true,
+    // NO MAP. Every selector field is ABSENT and must NOT be guessed.
+    // requireChatMapping fails closed with:
+    //   BROWSER_MAPPING_REQUIRED: configure composer, send, newChat,
+    //   assistant, busy or done; see docs/BROWSER-MAPPING.md
+    // BLOCKED: supply each field only from live DOM evidence inspected
+    // on Windows after normal access is restored. Live re-check
+    // 2026-12-10 18:31 Asia/Kabul: ONE guest page load of
+    // https://t3.chat/ returned HTTP 429 again (BROWSER_RATE_LIMITED,
+    // no retry, no second load) — access is still denied from this
+    // VM, so no DOM could be inspected. The owner-reported
+    // textarea#chat-input[aria-label="Message input"] among two
+    // textareas is a candidate only, NOT a reviewed selector.
+    // Terms/Privacy acceptance is not automated. Google status is
+    // "if-offered" by default fallthrough — unobserved, not proof
+    // that Google is offered. No generic "textarea" default.
+  },
   {
     id: "gemma", label: "Gemma AI", url: "https://gemmaai.online/chat", anonymous: true,
     // Guest runtime two-turn/same-tab flow observed in CI 48361249310.
@@ -69,6 +122,10 @@ export function siteById(id) {
 export function manualGoogleStatus(id) {
   siteById(id)
   if (id === "duckai") return "not-offered"
+  // Live 2026-12-10, guest-only Playwright, two fresh profiles: no button or
+  // link mentioning Google anywhere in the reviewed g4f.dev/chat UI (four
+  // snapshots plus timed samples), so Google sign-in is not offered for G4F.
+  if (id === "g4f") return "not-offered"
   if (id === "infinall") return "not-observed"
   return "if-offered"
 }

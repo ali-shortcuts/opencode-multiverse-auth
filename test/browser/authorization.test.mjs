@@ -125,7 +125,7 @@ test("manual Google opens only the website, reuses pending setup and exposes no 
   }, "gemma")
 })
 
-for (const id of ["duckai", "infinall"]) {
+for (const id of ["duckai", "g4f", "infinall"]) {
   test(`${id} manual Google does not invent support or open a replacement cookie flow`, async () => {
     await fixture(async (runtime, seen) => {
       await expect(runtime.authorize("google")).rejects.toThrow("BROWSER_GOOGLE_NOT_AVAILABLE")
@@ -143,6 +143,16 @@ test("duckai manual Google names the site and its two real methods, before any l
     expect(runtime.helpers.size).toBe(0)
     expect(runtime.authorization).toBeUndefined()
   }, "duckai")
+})
+
+test("g4f manual Google names the site and its two real methods, before any launch", async () => {
+  await fixture(async (runtime, seen) => {
+    await expect(runtime.authorize("google")).rejects.toThrow("BROWSER_GOOGLE_NOT_AVAILABLE: G4F Chat does not offer Continue with Google; use guest access or paste own site cookies instead")
+    expect(seen.opened).toBe(0)
+    expect(seen.navigations).toEqual([])
+    expect(runtime.helpers.size).toBe(0)
+    expect(runtime.authorization).toBeUndefined()
+  }, "g4f")
 })
 
 test("duckai cookie entry states the map gate in its instructions and refuses import before launch", async () => {

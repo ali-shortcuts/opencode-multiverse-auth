@@ -652,6 +652,53 @@ test("native disabled or permanently loading catalogue fails closed without fake
   } finally { await context.close() }
 })
 
+// G4F live shape 2026-12-10 (LOCAL fixture, not a live-provider claim): a
+// gated fresh load shows #model with a single empty-value "Model: Default"
+// option, and the catalogue populates behind the language gate only after
+// ~25-27 s. Discovery must read live options only and fail closed on the
+// gated shape instead of inventing a model.
+async function g4fFixture() {
+  const g4f = siteById("g4f")
+  const context = await browser.newContext()
+  await context.route("**/*", (route) => {
+    if (route.request().url() === g4f.url) return route.fulfill({ contentType: "text/html", body: `<!doctype html><meta charset="utf-8">
+  <button aria-label="Start a new conversation">New Conversation</button>
+  <textarea id="userInput"></textarea><button id="sendButton">Send</button>
+  <select id="model"><option value="">Model: Default</option></select>
+  <div class="stop_generating stop_generating-hidden" role="region">Stop Generating</div>
+  <section id="messages"></section>` })
+    return route.abort()
+  })
+  const page = await context.newPage()
+  await page.goto(g4f.url)
+  return { context, page }
+}
+
+test("g4f gated-load catalogue (single empty-value option) fails closed without inventing a model", async () => {
+  const { context, page } = await g4fFixture()
+  const g4f = siteById("g4f")
+  try {
+    // Waits the full bounded catalogue observation window (~30 s) before
+    // failing closed; the gated load never populates inside this fixture.
+    await assert.rejects(discoverModels(page, g4f, g4f.selectors), /BROWSER_CATALOGUE_UNAVAILABLE/)
+  } finally { await context.close() }
+})
+
+test("g4f discovery reads populated live native options only, excluding disabled rows", async () => {
+  const { context, page } = await g4fFixture()
+  const g4f = siteById("g4f")
+  try {
+    await page.locator("#model").evaluate((select) => {
+      setTimeout(() => {
+        select.innerHTML = '<option value="auto">Auto (random public server) (default)</option><option value="srv_fixture:openai/gpt-oss-120b">groq:openai/gpt-oss-120b (743+)</option><option value="locked" disabled>Locked model</option>'
+      }, 250)
+    })
+    const models = await discoverModels(page, g4f, g4f.selectors)
+    assert.deepEqual([...models.values()].map((row) => row.name), ["Auto (random public server) (default)", "groq:openai/gpt-oss-120b (743+)"])
+    assert.deepEqual([...models.values()].map((row) => row.value), ["auto", "srv_fixture:openai/gpt-oss-120b"])
+  } finally { await context.close() }
+})
+
 test("text-identity model picker reads real labels, excludes mapped upgrade rows and avoids reselecting current choice", async () => {
   const { context, page, submissions } = await fixture()
   const custom = { ...selectors, modelSelect: undefined, modelTrigger: "#text-picker", modelOptions: '[role="menuitem"]:not(:has-text("Upgrade"))', modelIdAttribute: "text" }
@@ -1865,21 +1912,29 @@ test("Duck.ai partial production map reads enabled checked models but still bloc
   } finally { await runtime.dispose(); await context.close() }
 })
 
-test("AskAI partial production controls do not bypass trial, noneditable composer or absent lifecycle", async () => {
+test("AskAI has no live map: landing hero form is not a chat composer and nothing is sent", async () => {
   const target = siteById("askai"), context = await browser.newContext()
   const runtime = new BrowserRuntime("askai")
   runtime.context = async () => context
   try {
+    // Live landing DOM re-checked 2026-12-10 (guest only, 0 sends): the
+    // stale #messageInput/#sendButton/#newChatButton are absent; the only
+    // textarea is the hero form, and Google is a hidden modal link.
     await context.route("**/*", (route) => route.request().url() === target.url ? route.fulfill({ contentType: "text/html", body: `<!doctype html>
-      <div id="messageInput" contenteditable="false"></div><button id="newChatButton">New Chat</button><button id="sendButton">Send</button>
-      <button id="trial">Start free trial</button><button>Login</button><script>window.actions=0;document.querySelectorAll('button').forEach(button=>button.onclick=()=>window.actions++)</script>` }) : route.abort())
+      <body class="landing"><form id="heroForm" action="/chatgpt-4o" method="GET"><textarea id="heroTextarea" class="lp-textarea" name="initialQuery" placeholder="Ask AI anything…"></textarea><button id="clearBtn" class="lp-clear-btn" type="button"></button></form>
+      <div id="upgradeModal" class="modal-overlay" style="display:none"><a class="btn btn-google" href="/auth/google">Sign In with Google</a></div>
+      <button id="trial">Start free trial</button><button>Login</button><script>window.actions=0;document.querySelectorAll('button, a').forEach(el=>el.addEventListener('click',()=>window.actions++))</script>` }) : route.abort())
     const page = await context.newPage()
     await page.goto(target.url)
-    assert.equal(await page.locator(target.selectors.composer).evaluate((input) => input.isContentEditable), false)
+    assert.equal(await page.locator("#messageInput").count(), 0)
+    assert.equal(await page.locator("#sendButton").count(), 0)
+    assert.equal(await page.locator("#newChatButton").count(), 0)
+    assert.equal(target.selectors.composer, undefined)
     const profile = newProfileId()
-    await assert.rejects(runtime.models(profile), /BROWSER_MAPPING_REQUIRED/)
+    await assert.rejects(runtime.models(profile), /BROWSER_MAPPING_REQUIRED: configure composer, send, newChat, assistant, busy or done/)
     await assert.rejects(runtime.chatTurn(profile, { model: "current", messages: [{ role: "user", content: "must not send" }] }), /BROWSER_MAPPING_REQUIRED/)
-    await page.locator("#messageInput").evaluate((input) => input.setAttribute("contenteditable", "true"))
+    // Even filling the hero textarea must not bypass the missing map.
+    await page.locator("#heroTextarea").fill("must not send")
     await assert.rejects(runtime.models(profile), /BROWSER_MAPPING_REQUIRED/)
     assert.equal(await page.evaluate(() => window.actions), 0)
     assert.equal(context.pages().length, 1)

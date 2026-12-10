@@ -77,7 +77,11 @@ export async function discoverUIModels(page, site, selectors) {
     if (await select.count() !== 1) throw new Error("BROWSER_LAYOUT_CHANGED: model select is missing or ambiguous")
     // Catalogue population can finish after DOMContentLoaded. Observe the same
     // DOM for a bounded interval; never reload, query an API, or invent a model.
-    const deadline = Date.now() + 10_000
+    // Measured 2026-12-10 on a gated G4F guest load (two fresh profiles):
+    // #provider populated at ~23 s, #model at ~25-27 s, so the bound must
+    // cover that slow population. A load that never populates still fails
+    // closed with BROWSER_CATALOGUE_UNAVAILABLE.
+    const deadline = Date.now() + 30_000
     do {
       rows = await select.isEnabled() && await select.getAttribute("aria-busy") !== "true"
         ? await select.locator("option").evaluateAll((options) => options
