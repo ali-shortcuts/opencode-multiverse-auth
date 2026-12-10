@@ -2242,11 +2242,10 @@ test("cookie entry starts no site browser until valid paste, applies before navi
   const target = siteById("gemma")
   const context = await browser.newContext()
   const helperContext = await browser.newContext()
-  let launches = 0, visits = 0, googleVisits = 0
+  let launches = 0, visits = 0, unexpectedVisits = 0
   await context.route("**/*", async (route) => {
     const url = route.request().url()
-    if (url.includes("google.com")) googleVisits++
-    if (url !== target.url) return route.abort()
+    if (url !== target.url) { unexpectedVisits++; return route.abort() }
     visits++
     assert.equal((await context.cookies(target.url)).some((row) => row.name === "session" && row.value === "fixture-only"), true)
     return route.fulfill({ contentType: "text/html", body: html() })
@@ -2271,7 +2270,7 @@ test("cookie entry starts no site browser until valid paste, applies before navi
     await page.getByRole("link", { name: "Back to confirmation", exact: true }).waitFor()
     assert.equal(launches, 1)
     assert.equal(visits, 1)
-    assert.equal(googleVisits, 0)
+    assert.equal(unexpectedVisits, 0)
     assert.equal(await page.locator("textarea").count(), 0)
     await page.getByRole("link", { name: "Back to confirmation", exact: true }).click()
     assert.equal(await page.locator("textarea").inputValue(), "")
