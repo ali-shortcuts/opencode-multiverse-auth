@@ -124,6 +124,68 @@ test("missing or duplicate composer is caught before any message is sent", async
     assert.equal(submissions.length, 0)
   } finally { await context.close() }
 })
+// Round 3 (2026-12-10, Magpie on Windows after PR #37): Duck.ai failed 6/6
+// with 502 BROWSER_LAYOUT_CHANGED although discovery worked. uniqueVisible
+// read a single instantaneous count(), so a SPA remount that briefly
+// duplicated or detached a control failed the turn even though the layout
+// was fine a moment later. A transient duplicate/absence must now settle;
+// a permanent one must still fail closed with no submit.
+test("transient duplicate composer settles and sends exactly once", async () => {
+  const { context, page, submissions } = await fixture()
+  try {
+    await page.locator("body").evaluate((body) => {
+      const extra = document.createElement("textarea")
+      extra.id = "prompt"
+      body.append(extra)
+      setTimeout(() => extra.remove(), 500)
+    })
+    const text = await sendChat(page, site, selectors, { prompt: "hello", timeoutMs: 5000 })
+    assert.equal(text, "Fixture answer")
+    assert.equal(submissions.length, 1)
+  } finally { await context.close() }
+})
+test("transient missing composer is re-read and sends exactly once", async () => {
+  const { context, page, submissions } = await fixture()
+  try {
+    await page.locator("body").evaluate((body) => {
+      const node = document.getElementById("prompt")
+      node.remove()
+      setTimeout(() => document.getElementById("send").before(node), 500)
+    })
+    const text = await sendChat(page, site, selectors, { prompt: "hello", timeoutMs: 5000 })
+    assert.equal(text, "Fixture answer")
+    assert.equal(submissions.length, 1)
+  } finally { await context.close() }
+})
+// Round 3: Gemma failed 10/10 with 502 BROWSER_UI_TIMEOUT, and the bridge
+// returned only the bare code, so no one could tell which wait expired.
+// A click that never becomes actionable must now name its bounded stage.
+test("unactionable control fails with its staged UI timeout, not a bare code", async () => {
+  const { context, page } = await fixture()
+  try {
+    await page.locator("#send").evaluate((node) => { node.disabled = true })
+    await assert.rejects(clickUIControl(page.locator("#send"), { timeoutMs: 100, stage: "probe-stage" }), /BROWSER_UI_TIMEOUT: probe-stage/)
+    await assert.rejects(clickUIControl(page.locator("#send"), { timeoutMs: 100 }), /BROWSER_UI_TIMEOUT: control-click/)
+  } finally { await context.close() }
+})
+// Gemma needs ~10 s after load before typing works (see sites.mjs), but the
+// submit path probed composer actionability with a 2 s trial click while
+// the fill right after it waits 10 s. A composer covered for 3 s must now
+// send; with the old 2 s probe it timed out before the fill was reached.
+test("composer covered for 3 s still sends (trial click tolerates slow hydration)", async () => {
+  const { context, page, submissions } = await fixture()
+  try {
+    await page.locator("body").evaluate((body) => {
+      const veil = document.createElement("div")
+      veil.style.cssText = "position:fixed;inset:0;z-index:9999"
+      body.append(veil)
+      setTimeout(() => veil.remove(), 3000)
+    })
+    const text = await sendChat(page, site, selectors, { prompt: "hello", timeoutMs: 15000 })
+    assert.equal(text, "Fixture answer")
+    assert.equal(submissions.length, 1)
+  } finally { await context.close() }
+})
 test("old answer must be cleared by new-chat control before sending", async () => {
   const { context, page, submissions } = await fixture()
   try {
@@ -496,6 +558,48 @@ test("Magpie Test-models probe shape (max_tokens: 16) reaches the browser instea
   } finally {
     await hooks.dispose()
     BrowserRuntime.prototype.context = original
+    await context.close()
+  }
+})
+
+test("loader surfaces the staged UI wait and runtime stage, and never leaks raw browser text", async () => {
+  // Round 3: Gemma's 502 carried only "BROWSER_UI_TIMEOUT. Check the
+  // browser window..." so the failing wait was unidentifiable from Magpie.
+  // A staged error must now name its wait and its runtime stage; an
+  // unstaged Playwright TimeoutError must stay generic and must not leak
+  // the selector/URL text it carries.
+  const { context, submissions } = await fixture()
+  const originalContext = BrowserRuntime.prototype.context
+  const originalSendTurn = BrowserRuntime.prototype.sendTurn
+  BrowserRuntime.prototype.context = async () => context
+  const { defineBrowserProvider } = await import("../../src/browser/provider.mjs")
+  const hooks = await defineBrowserProvider("duckai")({}, { selectors, timeoutMs: 2000 })
+  const auth = { type: "oauth", access: newProfileId(), refresh: "browser:duckai" }
+  try {
+    const model = Object.keys(await hooks.provider.models({}, { auth }))[0]
+    const loader = await hooks.auth.loader(async () => auth)
+    const probe = (body) => loader.fetch("https://multiverse-browser.invalid/v1/chat/completions", { method: "POST", body: JSON.stringify(body) })
+    BrowserRuntime.prototype.sendTurn = async () => { throw new Error("BROWSER_UI_TIMEOUT: composer-fill") }
+    const staged = await probe({ model, messages: [{ role: "user", content: "hi" }], max_tokens: 16 })
+    assert.equal(staged.status, 502)
+    const stagedBody = await staged.json()
+    assert.equal(stagedBody.error.code, "BROWSER_UI_TIMEOUT")
+    assert.match(stagedBody.error.message, /BROWSER_UI_TIMEOUT: composer-fill stage send-and-wait\./)
+    assert.equal(submissions.length, 0)
+    const raw = new Error("TimeoutError: locator('textarea#secret-selector') timed out at https://private.example/token")
+    raw.name = "TimeoutError"
+    BrowserRuntime.prototype.sendTurn = async () => { throw raw }
+    const unstaged = await probe({ model, messages: [{ role: "user", content: "hi" }] })
+    assert.equal(unstaged.status, 502)
+    const unstagedBody = await unstaged.json()
+    assert.equal(unstagedBody.error.code, "BROWSER_UI_TIMEOUT")
+    assert.equal(unstagedBody.error.message, "BROWSER_UI_TIMEOUT: stage send-and-wait. Check the browser window and selector mapping; no automatic retry was sent.")
+    assert.ok(!JSON.stringify(unstagedBody).includes("secret-selector"))
+    assert.ok(!JSON.stringify(unstagedBody).includes("private.example"))
+  } finally {
+    BrowserRuntime.prototype.sendTurn = originalSendTurn
+    await hooks.dispose()
+    BrowserRuntime.prototype.context = originalContext
     await context.close()
   }
 })
