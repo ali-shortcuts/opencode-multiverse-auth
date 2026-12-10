@@ -2,7 +2,7 @@
 
 Date: 2026-12-09. **This is an experimental build, not a completed seven-site integration.** Browser launch, a model menu, synthetic tests and green CI do not establish a completed live conversation.
 
-**Latest local validation:** 450 unit tests / 44 files / 2274 assertions and **114 intercepted Chromium tests** cover browser-document access guards, final-render acceptance, missing-map cookie-import protection and model-selection fail-closed corrections. These do not change the live website evidence below. The [completion audit](SEVEN-SITE-COMPLETION-AUDIT.md) records each site's root cause, evidence limits, unavailable tests and next permitted action.
+**Latest local validation:** 467 unit tests / 45 files / 2372 assertions and **117 intercepted Chromium tests** pass, including manual website Google sign-in in the second host method and explicit local CLI/agent authorization. Browser-document, final-render, missing-map and model-selection guards remain covered. These do not change the live website evidence below. The [completion audit](SEVEN-SITE-COMPLETION-AUDIT.md) records each site's root cause, evidence limits, unavailable tests and next permitted action.
 
 Execution order, remaining TODOs and completion criteria are tracked in [COMPLETION-PLAN.md](COMPLETION-PLAN.md). That checklist does not promote unverified website or host paths to ready.
 
@@ -136,3 +136,11 @@ The runtime no longer accepts a stale final-answer candidate when the website re
 ## Browser-document access guard follow-up
 
 Programmatic browser navigations no longer treat HTTP error documents as usable pages merely because they contain chat-shaped controls. Document 403/429 are preserved as BROWSER_ACCESS_DENIED/BROWSER_RATE_LIMITED; 401, other HTTP errors, network errors and timeouts have bounded failure paths. Setup cannot falsely connect, catalogue reads cannot turn the same denied DOM into models, and new-chat Send is not reached after access failure. Cookie navigation failures keep the one-mutation/fresh-profile boundary and show a sanitized access reason. No new live probe or access retry was made; these are implementation fixtures, not current website availability evidence. HTTP 200 is not chat acceptance, and later manual/SPA access changes still rely on the reviewed origin/DOM gates. All seven liveChatVerified flags remain false.
+
+## Owner-revised second host method
+
+Host option two is now manual Google sign-in on the website, conditional on real website availability, not cookie import. The plugin opens the fixed site root and does not click Google or receive Google passwords/tokens/cookie files. Duck.ai (guest-only integration) and Infinall (Google not observed in reviewed UI) report BROWSER_GOOGLE_NOT_AVAILABLE before opening a fallback. The existing CLI-only explicit cookie compatibility mode remains separate. Neither manual Google selection nor DOM confirmation proves Google identity or completes a missing chat map; all liveChatVerified flags remain false. Earlier descriptions of a second host cookie method are historical.
+
+## Explicit CLI manual Google follow-up
+
+The local CLI now accepts `connect <site> --google` without rerouting to cookie import. Pending/cancelled/unavailable manual sign-in is not saved; bounded errors are preserved and cleanup is redacted. Intercepted fixtures test DOM-ready confirmation/cancellation with zero chat sends, not a real Google identity or installed-host login. The interactive desktop requirement, conditional Google availability, missing-map guards and all false liveChatVerified flags remain unchanged.

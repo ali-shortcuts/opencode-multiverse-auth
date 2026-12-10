@@ -142,7 +142,8 @@ test("every website exposes exactly two browser methods without promising unavai
     try {
       expect(plugin.auth.methods).toHaveLength(2)
       expect(plugin.auth.methods.every((method) => method.type === "oauth")).toBe(true)
-      expect(plugin.auth.methods[1].label).toContain("Import own site cookies")
+      expect(plugin.auth.methods[1].label).toContain("Manual Google sign-in")
+      expect(plugin.auth.methods[1].label).not.toMatch(/cookie|import/i)
       if (site.id === "duckai") expect(plugin.auth.methods[0].label).toContain("Guest (no registration)")
       else expect(plugin.auth.methods[0].label).toContain("isolated browser")
       expect(plugin.auth.methods[0].label).not.toContain("Google")
@@ -218,4 +219,19 @@ test("failed fresh browser authorization removes its new profile but does not re
     else process.env.MULTIVERSE_BROWSER_DIR = previous
     await rm(root, { recursive: true, force: true })
   }
+})
+
+
+test("host option two invokes manual Google, never the cookie importer", async () => {
+  const original = BrowserRuntime.prototype.authorize
+  const modes = []
+  BrowserRuntime.prototype.authorize = async function (mode) { modes.push([this.site.id, mode]); return { method: "auto", instructions: "fixture" } }
+  try {
+    for (const id of ["arena", "gemma", "askai", "g4f", "t3-chat"]) {
+      const plugin = await defineBrowserProvider(id)({})
+      try { await plugin.auth.methods[1].authorize() }
+      finally { await plugin.dispose() }
+    }
+    expect(modes).toEqual(["arena", "gemma", "askai", "g4f", "t3-chat"].map((id) => [id, "google"]))
+  } finally { BrowserRuntime.prototype.authorize = original }
 })

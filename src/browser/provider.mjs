@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto"
 import { BrowserRuntime, profileOf } from "./runtime.mjs"
-import { siteById, requireChatMapping } from "./sites.mjs"
+import { siteById, requireChatMapping, manualGoogleStatus } from "./sites.mjs"
 import { readBridgeBody } from "./request-body.mjs"
 import { optionsForSite } from "./config.mjs"
 import { conversationScope, CONVERSATION_HEADER, AGENT_HEADER, validConversationKey, digest } from "./conversations.mjs"
 
 const DUMMY_BASE = "https://multiverse-browser.invalid/v1"
 const CODES = new Set([
+  "BROWSER_SIGN_IN_CANCELLED", "BROWSER_SIGN_IN_TIMEOUT", "BROWSER_LAUNCH_FAILED", "BROWSER_SIGN_IN_FAILED", "BROWSER_CONNECTIONS_BUSY",
+  "BROWSER_GOOGLE_NOT_AVAILABLE",
   "BROWSER_ACCESS_DENIED", "BROWSER_RATE_LIMITED", "BROWSER_SITE_UNAVAILABLE", "BROWSER_NAVIGATION_TIMEOUT", "BROWSER_NAVIGATION_FAILED",
   "BROWSER_RUNTIME_CLOSED", "BROWSER_SIGN_IN_IN_PROGRESS", "BROWSER_PROFILE_UNAVAILABLE", "BROWSER_MAPPING_REQUIRED", "BROWSER_LAYOUT_CHANGED", "BROWSER_UI_TIMEOUT", "BROWSER_CONTROL_OBSTRUCTED", "BROWSER_LOGIN_REQUIRED", "BROWSER_TEXT_ONLY",
   "BROWSER_SEND_DISABLED", "BROWSER_CHAT_NOT_EMPTY", "BROWSER_SITE_ERROR", "BROWSER_AMBIGUOUS_RESPONSE",
@@ -91,8 +93,8 @@ export function defineBrowserProvider(siteId) {
           label: `${mappingRequired ? "Open website setup (chat map missing)" : "Connect website"} · ${site.id === "duckai" ? "Guest (no registration)" : "isolated browser"}`,
           authorize: () => runtime.authorize("browser")
         }, {
-          type: "oauth", label: `Import own site cookies → local browser${mappingRequired ? " · unavailable (chat map missing)" : ""}`,
-          authorize: () => runtime.authorize("cookies")
+          type: "oauth", label: `Manual Google sign-in on website · ${manualGoogleStatus(siteId) === "if-offered" ? "only if offered" : "unavailable in reviewed UI"}${mappingRequired ? " · chat map missing" : ""}`,
+          authorize: () => runtime.authorize("google")
         }],
         async loader(getAuth) {
           return {

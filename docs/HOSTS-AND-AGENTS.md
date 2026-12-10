@@ -6,7 +6,7 @@ All website operations stay browser-only. Host protocols below are **local compa
 
 | Host / use | Implemented surface | Tested here | Not claimed |
 |---|---|---|---|
-| Magpie / OpenCode 1.x | Seven named plugin exports; browser/cookie confirmation; model discovery; local fetch bridge; session/agent headers; host actions where available | Hook contracts, installed-package imports and synthetic browser flows | Installed Magpie end-to-end acceptance, every site's authentication/chat |
+| Magpie / OpenCode 1.x | Seven named plugin exports; browser/guest and manual website Google confirmation; model discovery; local fetch bridge; session/agent headers; host actions where available | Hook contracts, installed-package imports and synthetic browser flows | Installed Magpie end-to-end acceptance, every site's authentication/chat |
 | OpenCode 2.x | Package-root `setup`; integration methods; live-account local fetch; model refresh; cleanup | Synthetic setup, streamed requests, two turns, account switching, cache and disconnect | Features absent from the 2.x host contract, native website tool calls |
 | Claude Code | **Stdio MCP tool server** exposing browser text advice, model discovery and scoped conversations | Standard MCP SDK handshake/tools/cancellation, installed stdio process, synthetic browser agent flow; installed Claude Code 2.1.337 stdio health check | Replacement of Claude Code's primary Anthropic model, an Anthropic HTTP endpoint, or an actual installed Claude Code session |
 | Other MCP-capable agents | Same local stdio tools | Standard SDK client/server protocol | Every third-party MCP client's behavior/version |
@@ -29,9 +29,13 @@ Use a graphical desktop with Node.js 20+ and Chrome/Edge. Do not run browser log
 
 ```sh
 opencode-multiverse-auth connect gemma
-# Alternative explicit import of your own site's cookie file:
+# Manual Google sign-in only where actually offered by the website:
+opencode-multiverse-auth connect gemma --google
+# Separate legacy compatibility path, not host option two: explicit import of your own site's cookie file:
 opencode-multiverse-auth connect gemma --cookies
 ```
+
+The CLI accepts at most one of `--google` and `--cookies`; mixed/unknown flags are rejected before browser setup. Manual Google is user-performed on the website: no automatic button click, password/token collection, cookie import or fallback. Its registration is saved only after explicit confirmation of usable chat/models, not as proof of Google identity. While confirmation is pending or cancelled, no connection reference is saved. Bounded Google-unavailable, access, rate-limit, launch and cancellation codes remain visible without raw browser details. Cleanup cannot overwrite a more useful failure or delete an already saved profile. A failed registry write removes only the newly confirmed profile; it is not retried.
 
 The CLI opens the same website/loopback confirmation flow as the plugin. It never asks for passwords or upstream API keys. It writes only a site/profile UUID reference after successful confirmation to `connections.json` next to `browser.json`, under `MULTIVERSE_CONFIG_DIR` or the default private config directory. New files use mode 0600 on Unix and atomic replacement with a single-writer lock. Concurrent writers fail closed instead of losing another connection update. An interrupted writer can leave a lock file; do not remove it while another authorization process is active. Protect that directory and browser profiles locally; the reference is not a remote bearer token, but local profile access is sensitive.
 

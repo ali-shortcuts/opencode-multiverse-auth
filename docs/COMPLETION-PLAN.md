@@ -206,3 +206,19 @@ Independent live execution result: run **48462454104**, job **148865963401** pas
 - [x] Test cookie navigation failure with no false connection or second mutation; explain cancellation and wait for restored normal access before any explicit new setup.
 - [x] Validate build/typecheck, 450 unit tests / 44 files / 2274 assertions and 114 intercepted Chromium tests. Production selectors and site readiness remain unchanged.
 - [ ] Missing maps, authorized account/cookie tests and actual installed-host acceptance remain blocked as documented above. No challenge/quota/access failure was retried in a live browser for this change.
+
+## Owner revision: second host option is manual Google
+
+- [x] Replace the second host cookie entry with manual Google sign-in on the website; no automatic button click, password/token capture, cookie endpoint or guest/cookie fallback.
+- [x] Keep explicit reviewed-unavailable behavior for Duck.ai/Infinall and conditional wording elsewhere; never invent website Google support.
+- [x] Cover host routing/labels, isolated website navigation, pending flow/cancel behavior, blocked missing-map confirmation and no cookie upload in unit/Chromium/installed-package smoke.
+- [x] Build/typecheck; 455 unit tests /44 files /2309 assertions and 115 intercepted Chromium tests pass.
+- [ ] Actual permitted Google login and installed-host acceptance remain unverified. Earlier cookie-as-second-host-method descriptions refer to the previous requirement; the explicit CLI compatibility path remains separate.
+
+## Manual Google local CLI/agent follow-up
+
+- [x] Add the explicit local --google connection flag and reject mixed/unknown modes before browser creation; keep CLI cookie compatibility separate from host option two.
+- [x] Save a site/profile reference only after confirmation; preserve Google-unavailable/access/cancellation codes without raw error leakage or cookie fallback.
+- [x] Handle cleanup without replacing the primary failure or deleting a saved profile. A failed registry write is not retried and cleans only the new confirmed profile.
+- [x] Verify twelve command tests, two actual BrowserRuntime/CLI intercepted flows with zero chat sends, 467 unit tests /45 files /2372 assertions and 117 Chromium tests.
+- [ ] Real manual Google identity, desktop host acceptance and incomplete website maps remain unverified; CLI fixture success does not complete them.

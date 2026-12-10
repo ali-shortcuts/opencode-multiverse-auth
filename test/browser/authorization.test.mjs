@@ -4,8 +4,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { BrowserRuntime } from "../../src/browser/runtime.mjs"
 
-async function fixture(check) {
-  const runtime = new BrowserRuntime("duckai")
+async function fixture(check, siteId = "duckai") {
+  const runtime = new BrowserRuntime(siteId)
   const previous = process.env.MULTIVERSE_BROWSER_DIR
   const root = await realpath(await mkdtemp(join(tmpdir(), "multiverse-auth-reuse-")))
   process.env.MULTIVERSE_BROWSER_DIR = root
@@ -103,5 +103,34 @@ for (const mode of ["browser", "cookies"]) {
         expect(context.listenerCount("close")).toBe(0)
       } finally { await cancel(runtime, flow) }
     })
+  })
+}
+
+
+test("manual Google opens only the website, reuses pending setup and exposes no cookie import", async () => {
+  await fixture(async (runtime, seen) => {
+    const flow = await runtime.authorize("google")
+    expect(seen.navigations).toEqual(["https://gemmaai.online/chat"])
+    expect((await runtime.authorize("google")).url).toBe(flow.url)
+    await expect(runtime.authorize("browser")).rejects.toThrow("BROWSER_SIGN_IN_IN_PROGRESS")
+    expect(seen.opened).toBe(1)
+    expect(flow.instructions).toContain("manually")
+    const html = await (await fetch(flow.url)).text()
+    expect(html).toContain("Manual Google sign-in")
+    expect(html).not.toContain('type="file"')
+    expect(html).not.toContain('type="password"')
+    const response = await fetch(`${flow.url}/cookies`, { method: "POST", headers: { origin: new URL(flow.url).origin } })
+    expect(response.status).toBe(403)
+    await cancel(runtime, flow)
+  }, "gemma")
+})
+
+for (const id of ["duckai", "infinall"]) {
+  test(`${id} manual Google does not invent support or open a replacement cookie flow`, async () => {
+    await fixture(async (runtime, seen) => {
+      await expect(runtime.authorize("google")).rejects.toThrow("BROWSER_GOOGLE_NOT_AVAILABLE")
+      expect(seen.opened).toBe(0)
+      expect(runtime.helpers.size).toBe(0)
+    }, id)
   })
 }

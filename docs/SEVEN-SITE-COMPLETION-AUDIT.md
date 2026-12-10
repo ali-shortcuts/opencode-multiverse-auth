@@ -1,5 +1,7 @@
 # Seven-site completion audit
 
+**Later owner revision:** host option two is now manual Google sign-in on the website where offered, not cookie import. Earlier cookie-method descriptions below describe that audit's baseline; the explicit legacy CLI cookie path remains separate. See [SESSIONS](SESSIONS.md) for the current host methods. No live acceptance flag changed.
+
 This audit records the owner-directed completion pass on the existing 6.0.1 build. **No site is promoted to full live acceptance.** Implementation fixes and local tests are distinguished from earlier live browser evidence. See [READINESS](READINESS.md), [the live evidence ledger](PUBLIC-UI-REVIEW.md), [the execution checklist](COMPLETION-PLAN.md) and [installation](INSTALL-MAGPIE.md).
 
 ## Scope and evidence limits

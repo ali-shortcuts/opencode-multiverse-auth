@@ -1,5 +1,9 @@
 # Unreleased — observed Gemma guest flow and browser stability
 
+- Expose explicit manual website Google authorization through the local --google CLI flag for harness/MCP setup; reject mixed mode flags, save only after confirmation, preserve bounded access/cancellation errors and redact cleanup failures. Never retry, fall back to cookies or delete a successfully saved profile during cleanup; add command and intercepted CLI/runtime regressions without claiming Google identity acceptance.
+
+- Replace the second Magpie/OpenCode host method with manual website Google sign-in where offered, not cookie import. Add a separate browser mode with no automatic Google click, credential/token handling, cookie upload or guest fallback; report reviewed Duck.ai/Infinall unavailability. Preserve missing-map refusal, cancellation, isolated profiles and the separate explicit legacy CLI cookie path.
+
 - Guard browser document navigation at setup/catalogue/new-chat/cookie import: preserve bounded 403/429/other document/network/timeout failures without false connection, model discovery or Send. Keep denied DOM inspection blocked without automatic navigation; explain cookie access failures while retaining single-mutation cleanup. Add six reproduced access regressions, two cookie Chromium cases and unit coverage; no endpoint replay, body/header inspection, selector changes or live access retry.
 
 - Revalidate response acceptance after asynchronous prior-history checks: observe mapped errors/terminal state again and take a final count/text snapshot before returning or caching. Require late text to settle again; refuse extra responses, resumed generation, new errors or withdrawn explicit completion as stale success. Five reproduced BrowserRuntime regressions preserve same-tab/cache or uncertain no-replay as applicable; production maps and live readiness are unchanged.

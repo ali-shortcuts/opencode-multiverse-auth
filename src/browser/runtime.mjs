@@ -1,5 +1,5 @@
 import { chromium } from "playwright-core"
-import { siteById, selectorMap, requireChatMapping } from "./sites.mjs"
+import { siteById, selectorMap, requireChatMapping, manualGoogleStatus } from "./sites.mjs"
 import { navigateSite, navigationFailureCode } from "./navigation.mjs"
 import { newProfileId, profilePath, validProfileId, removeProfile } from "./profiles.mjs"
 import { assertReady, freshChat, discoverModels, selectModel, sendChat, transcriptOf, assertAnswerHistory } from "./ui.mjs"
@@ -77,12 +77,13 @@ export class BrowserRuntime {
     return opening
   }
   async authorize(mode = "browser") {
-    if (!["browser", "cookies"].includes(mode)) throw new Error("INVALID_BROWSER_AUTH_MODE")
+    if (!["browser", "cookies", "google"].includes(mode)) throw new Error("INVALID_BROWSER_AUTH_MODE")
     if (this.disposed) throw new Error("BROWSER_RUNTIME_CLOSED")
     if (this.authorization) {
       if (this.authorization.mode !== mode) throw new Error("BROWSER_SIGN_IN_IN_PROGRESS: finish or cancel the existing browser connection before changing methods")
       return this.authorization.opening
     }
+    if (mode === "google" && manualGoogleStatus(this.site.id) !== "if-offered") throw new Error("BROWSER_GOOGLE_NOT_AVAILABLE: Google sign-in is not available in the reviewed website UI; no cookie or guest fallback was started")
     const opening = this.#authorizeFresh(mode)
     const pending = this.authorization = { mode, opening }
     const release = () => { if (this.authorization === pending) this.authorization = null }
@@ -110,10 +111,10 @@ export class BrowserRuntime {
       const page = context.pages()[0] || await context.newPage()
       // Cookie mode imports before navigating the provider; no pre-import
       // anonymous session is silently combined with the supplied session.
-      if (mode === "browser") await navigateSite(page, this.site)
+      if (mode !== "cookies") await navigateSite(page, this.site)
       if (this.disposed) throw new Error("BROWSER_RUNTIME_CLOSED")
       const helper = await confirmationPage({
-        label: this.site.label, mappingRequired, guestOnly: this.site.id === "duckai",
+        label: this.site.label, mappingRequired, guestOnly: this.site.id === "duckai", manualGoogle: mode === "google",
         ...(mode === "cookies" ? { importCookies: createSiteCookieImporter(context, page, this.site) } : {}),
         validate: async () => {
           for (const candidate of context.pages()) {
@@ -151,11 +152,13 @@ export class BrowserRuntime {
       completed.catch(() => {})
       return {
         url: helper.url, method: "auto",
-        instructions: mappingRequired
+        instructions: (mode === "google" ? "Manual Google sign-in: open the website's Google option yourself, only if offered, and complete sign-in manually in the isolated website browser. The plugin never clicks Google, handles Google tokens or imports cookies for this method. If the website does not offer Google, cancel rather than using a different method silently. Confirmation checks usable chat/models, not Google identity. " : "") + (mappingRequired
           ? "Chat integration is not configured for this site. This is setup/inspection only, not a Google sign-in error. Confirmation and cookie import are unavailable until a reviewed chat map is implemented. Do not extract cookies, select a file or repeat sign-in to repair this missing map. Cancel this setup; see docs/BROWSER-MAPPING.md."
           : mode === "cookies"
             ? "Select your own site's JSON cookie file on the local helper page. The fresh website browser may stay blank until import. It is imported only into that separate browser, never into host credentials or an API client. Check the website, then confirm to discover models. Never provide Google cookies or share this file in chat."
-            : (this.site.id === "duckai" ? "Guest access: no Google sign-in is required. " : "Sign in on the website where required; use its Google option only if offered, or guest access where allowed. ") + "The isolated website browser manages its own session cookies; no cookie extraction or re-import is needed. It is not your personal Chrome profile. Do not sign in to Chrome or enable browser sync. Keep the helper page open and finish website welcome/language/consent screens in the separate window before confirming. Repeated connection clicks reuse this pending setup; use Cancel connection on the helper to abandon it.",
+            : mode === "google"
+              ? "Keep the local helper open while you complete the website's manual Google sign-in. Open a usable text chat on the original website and return to confirm models. Cancel if Google is unavailable; no sign-in button is clicked automatically and no cookie file is requested."
+            : (this.site.id === "duckai" ? "Guest access: no Google sign-in is required. " : "Sign in on the website where required; use its Google option only if offered, or guest access where allowed. ") + "The isolated website browser manages its own session cookies; no cookie extraction or re-import is needed. It is not your personal Chrome profile. Do not sign in to Chrome or enable browser sync. Keep the helper page open and finish website welcome/language/consent screens in the separate window before confirming. Repeated connection clicks reuse this pending setup; use Cancel connection on the helper to abandon it."),
         callback: () => completed
       }
     } catch (error) {

@@ -123,3 +123,17 @@ test("browser connection explains browser-managed session without suggesting coo
     expect(html).not.toContain("document.cookie")
   } finally { helper.cancel() }
 })
+
+
+test("manual Google helper explains user-only sign-in and never accepts a cookie upload", async () => {
+  const helper = await confirmationPage({ label: "Arena", manualGoogle: true, mappingRequired: true, validate: async () => { throw new Error("must not confirm missing map") } })
+  try {
+    const html = await (await fetch(helper.url)).text()
+    expect(html).toContain("Manual Google sign-in")
+    expect(html).toContain("Click the website's Google option yourself")
+    expect(html).toContain("BROWSER_MAPPING_REQUIRED")
+    expect(html).not.toContain('type="file"')
+    expect((await fetch(`${helper.url}/cookies`, { method: "POST", headers: { origin: new URL(helper.url).origin } })).status).toBe(403)
+    expect((await fetch(helper.url, { method: "POST", headers: { origin: new URL(helper.url).origin } })).status).toBe(409)
+  } finally { helper.cancel() }
+})
