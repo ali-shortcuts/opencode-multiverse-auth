@@ -30,8 +30,9 @@ export async function runConnection(siteId, mode, {
     log(`Open this short-lived local confirmation page: ${flow.url}`)
     const result = await flow.callback()
     connectedProfile = result.access
-    await saveConnection(siteId, connectedProfile)
+    const saveResult = await saveConnection(siteId, connectedProfile)
     saved = true
+    if (saveResult?.cleanupPending) throw new Error("BROWSER_CONNECTIONS_CLEANUP_PENDING")
   } catch (error) { failure = error }
   // Cleanup failures must not escape as raw browser errors or replace a more
   // useful access/cancellation code. Never retry sign-in or saving here.
@@ -41,7 +42,12 @@ export async function runConnection(siteId, mode, {
   }
   if (failure) {
     const code = safeFailure(failure)
-    reportError(`${code === "BROWSER_OPERATION_FAILED" ? "BROWSER_CONNECT_FAILED" : code}: ${saved ? "Connection reference was saved, but cleanup did not finish; close the existing browser process before reuse." : "Connection setup did not finish; check the selected website method, access and reviewed mapping."} No automatic retry was attempted. No raw error or credential is shown.`)
+    const message = saved
+      ? code === "BROWSER_CONNECTIONS_CLEANUP_PENDING"
+        ? "Connection reference was saved, but registry lock cleanup did not finish; do not delete the referenced profile or bypass the registry lock."
+        : "Connection reference was saved, but cleanup did not finish; close the existing browser process before reuse."
+      : "Connection setup did not finish; check the selected website method, access and reviewed mapping."
+    reportError(`${code === "BROWSER_OPERATION_FAILED" ? "BROWSER_CONNECT_FAILED" : code}: ${message} No automatic retry was attempted. No raw error or credential is shown.`)
     return 1
   }
   log("Local harness connection saved. Close other hosts using this profile before starting the MCP bridge. No upstream credential was saved in configuration.")

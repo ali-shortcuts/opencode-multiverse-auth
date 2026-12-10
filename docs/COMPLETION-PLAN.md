@@ -222,3 +222,10 @@ Independent live execution result: run **48462454104**, job **148865963401** pas
 - [x] Handle cleanup without replacing the primary failure or deleting a saved profile. A failed registry write is not retried and cleans only the new confirmed profile.
 - [x] Verify twelve command tests, two actual BrowserRuntime/CLI intercepted flows with zero chat sends, 467 unit tests /45 files /2372 assertions and 117 Chromium tests.
 - [ ] Real manual Google identity, desktop host acceptance and incomplete website maps remain unverified; CLI fixture success does not complete them.
+
+## Registry commit-boundary follow-up
+
+- [x] Distinguish committed rename with pending cleanup from failed save; retain referenced profiles and expose a bounded CLI status.
+- [x] Preserve the original pre-commit error and old registry even if cleanup also fails; do not retry writes or bypass uncertain locks.
+- [x] Cover real-file injected cleanup/rename failures, concurrent writes and actual CLI save handling; 475 unit tests /46 files /2406 assertions and 117 intercepted Chromium tests pass.
+- [ ] Live Google, installed desktop host acceptance and missing website maps remain unchanged/unverified.

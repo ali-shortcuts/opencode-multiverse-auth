@@ -1,5 +1,7 @@
 # Unreleased — observed Gemma guest flow and browser stability
 
+- Preserve a committed connection/profile when registry-lock cleanup fails after atomic rename. Return typed cleanupPending status, report a bounded CLI warning, retain uncertain locks and preserve primary pre-commit errors; never delete an already referenced profile or retry the write as cleanup.
+
 - Expose explicit manual website Google authorization through the local --google CLI flag for harness/MCP setup; reject mixed mode flags, save only after confirmation, preserve bounded access/cancellation errors and redact cleanup failures. Never retry, fall back to cookies or delete a successfully saved profile during cleanup; add command and intercepted CLI/runtime regressions without claiming Google identity acceptance.
 
 - Replace the second Magpie/OpenCode host method with manual website Google sign-in where offered, not cookie import. Add a separate browser mode with no automatic Google click, credential/token handling, cookie upload or guest fallback; report reviewed Duck.ai/Infinall unavailability. Preserve missing-map refusal, cancellation, isolated profiles and the separate explicit legacy CLI cookie path.

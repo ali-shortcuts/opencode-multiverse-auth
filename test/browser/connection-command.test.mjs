@@ -118,3 +118,13 @@ test("CLI never saves a connection while manual sign-in/confirmation is still pe
   expect(await running).toBe(0)
   expect(f.calls.filter(([action]) => action === "save")).toHaveLength(1)
 })
+
+test("a committed registry update with pending cleanup never deletes the referenced profile", async () => {
+  const { runConnection } = await commandModule()
+  const f = fixture()
+  f.dependencies.saveConnection = async (...args) => { f.calls.push(["save", ...args]); return { cleanupPending: true } }
+  expect(await runConnection("gemma", "google", f.dependencies)).toBe(1)
+  expect(f.calls.some(([action]) => action === "delete")).toBe(false)
+  expect(f.errors[0]).toStartWith("BROWSER_CONNECTIONS_CLEANUP_PENDING:")
+  expect(f.errors[0]).toContain("Connection reference was saved")
+})

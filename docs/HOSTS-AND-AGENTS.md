@@ -121,3 +121,7 @@ try {
 ```
 
 Optional AbortSignal arguments are accepted by `models`, `chat` and `closeConversation`. The browser runtime retains its existing text-only validation, completion checks, profile queues, history hashes, cache, tab bounds and fail-closed maps. No host adapter upgrades unverified website access into readiness.
+
+## Registry cleanup versus committed authorization
+
+rememberConnection resolves with a ConnectionSaveResult containing cleanupPending. A successful rename has committed the profile reference even if closing/unlinking the writer lock fails later. Callers must preserve that profile in this case, not treat it as an uncommitted authorization and delete it. The CLI reports BROWSER_CONNECTIONS_CLEANUP_PENDING without raw paths/descriptor errors. An uncertain lock close keeps the lock fail-closed; closing a browser or repeating login does not repair the registry lock. Never delete profiles or bypass locks as an automatic recovery. Failures before rename retain their original error and leave the old registry intact. No save or sign-in is automatically retried.

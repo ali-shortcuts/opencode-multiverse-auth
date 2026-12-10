@@ -1,8 +1,7 @@
 // Local agent adapter over the same browser runtime. No second transport.
-import { mkdir, writeFile, rename, unlink, open } from "node:fs/promises"
 import { dirname, join } from "node:path"
-import { randomUUID } from "node:crypto"
 import { configFile, optionsForSite } from "./config.mjs"
+import { persistConnections } from "./connection-store.mjs"
 import { validProfileId } from "./profiles.mjs"
 import { readBoundedLocalText } from "./local-text.mjs"
 import { BrowserRuntime } from "./runtime.mjs"
@@ -31,20 +30,7 @@ export function readHarnessConnections(file = connectionsFile()) {
 }
 export async function rememberConnection(site, profile, file = connectionsFile()) {
   checkedConnections({ [site]: profile })
-  await mkdir(dirname(file), { recursive: true, mode: 0o700 })
-  const temporary = `${file}.${randomUUID()}.tmp`
-  let lock
-  try { lock = await open(`${file}.lock`, "wx", 0o600) }
-  catch { throw new Error("BROWSER_CONNECTIONS_BUSY") }
-  try {
-    const connections = { ...readHarnessConnections(file), [site]: profile }
-    await writeFile(temporary, JSON.stringify({ connections }, null, 2) + "\n", { flag: "wx", mode: 0o600 })
-    await rename(temporary, file)
-  } finally {
-    await unlink(temporary).catch(() => {})
-    await lock.close()
-    await unlink(`${file}.lock`).catch(() => {})
-  }
+  return persistConnections(file, () => ({ ...readHarnessConnections(file), [site]: profile }))
 }
 function agentScope(agent) {
   if (typeof agent !== "string" || !agent.trim() || agent.length > 256) throw new Error("BROWSER_INVALID_CONVERSATION")
