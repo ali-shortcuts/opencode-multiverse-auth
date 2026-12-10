@@ -101,7 +101,7 @@ The sandbox has restricted outbound connectivity. These failures do **not** esta
 - Website quota errors rendered as normal assistant text without a dedicated error selector. The driver cannot reliably identify them from content alone.
 - All providers/models within G4F's provider selector or virtualized/lazy-loaded pickers. The generic driver reads the mapped picker for its current UI provider only.
 
-Use the per-site evidence, selector contract and **Done checklist** in [BROWSER-MAPPING.fa.md](BROWSER-MAPPING.fa.md) before marking a site live-verified. Tests passing is not permission to change that status automatically.
+Use the per-site evidence, selector contract and **Done checklist** in [BROWSER-MAPPING.md](BROWSER-MAPPING.md) before marking a site live-verified. Tests passing is not permission to change that status automatically.
 
 ## 6.0.1 setup regression
 
@@ -130,7 +130,7 @@ Fresh local results: `npm run typecheck` passed; **348 unit tests / 30 files pas
 
 ## Seven-site clean CI browser research
 
-See [the per-site evidence and limitations](PUBLIC-UI-REVIEW.fa.md). The earlier direct-sandbox network failure is no longer the only available evidence: a clean headed Chromium in GitHub Actions loaded six public origins with HTTP 200; T3 returned HTTP 429 and was not retried in later reviews. Model menus were opened only for previously observed Duck.ai/Gemma/Arena triggers. No account was used. The G4F New Chat control was corrected from this live DOM evidence; catalogue discovery then stopped with `BROWSER_CATALOGUE_UNAVAILABLE`, before the independently opted-in guest message could be sent. Therefore no successful live chat is claimed for G4F or any other site. Current local code checks: 352 unit tests in 31 files, 32 real-browser synthetic tests, and typecheck passed. All seven still have live acceptance outstanding. Optional review-job success is explicitly not an acceptance check.
+See [the per-site evidence and limitations](PUBLIC-UI-REVIEW.md). The earlier direct-sandbox network failure is no longer the only available evidence: a clean headed Chromium in GitHub Actions loaded six public origins with HTTP 200; T3 returned HTTP 429 and was not retried in later reviews. Model menus were opened only for previously observed Duck.ai/Gemma/Arena triggers. No account was used. The G4F New Chat control was corrected from this live DOM evidence; catalogue discovery then stopped with `BROWSER_CATALOGUE_UNAVAILABLE`, before the independently opted-in guest message could be sent. Therefore no successful live chat is claimed for G4F or any other site. Current local code checks: 352 unit tests in 31 files, 32 real-browser synthetic tests, and typecheck passed. All seven still have live acceptance outstanding. Optional review-job success is explicitly not an acceptance check.
 
 ## 2026-12-09 guest DOM and catalogue follow-up
 
@@ -176,7 +176,7 @@ Final full validation: **49 Chromium synthetic tests passed**, alongside the 357
 
 ## Latest: real Gemma runtime continuation and default-map promotion
 
-The current readiness summary is [READINESS.fa.md](READINESS.fa.md). Earlier counts and six-unmapped-site statements above are historical; **five** default maps remain incomplete after this follow-up.
+The current readiness summary is [READINESS.md](READINESS.md). Earlier counts and six-unmapped-site statements above are historical; **five** default maps remain incomplete after this follow-up.
 
 ### Live evidence
 
@@ -210,3 +210,72 @@ Production dependency audit found zero vulnerabilities. A packed tarball was ins
 - Local typecheck, **366 unit tests / 33 files / 1626 assertions** and **62 Chromium synthetic tests** pass after selection confirmation and owned-menu cleanup. Synthetic regressions reject ignored model clicks and multiple checked radios before sending, and never dismiss an unrelated gate with Escape.
 
 The same preparation-only check passed again after the shared selection-confirmation fix: run [48370063669](https://github.com/ali-shortcuts/opencode-multiverse-auth/actions/runs/48370063669), job `148539554055`, confirmed Mistral Small 4 with zero dispatches. Build and package dry-run passed; installed-tarball CI smoke also passed on this code.
+
+## 2026-12-09 — pre-dispatch gates and uninterrupted completion evidence
+
+The shared browser driver rechecks its mapped error selector and assistant-answer count after filling/debounce and before marking a turn submitted. Composer input revealing a website error or restoring old history now produces zero sends, including when Send was already enabled. An explicit Done marker disappearing resets the stable-terminal observation window; earlier stable text cannot be reused to prematurely finish when that marker reappears.
+
+Three local Chromium regressions were each verified to fail with these changes temporarily removed, then pass with the fixes restored. Final full checks: **366 unit tests / 33 files / 1626 assertions**, typecheck/build and **65 Chromium synthetic tests**, all passing. A freshly packed tarball was installed into a separate temporary consumer; all public entry points, seven two-method providers, declarations and offline diagnostics passed `scripts/package-smoke.mjs`. Tool/browser binaries and the tarball remain outside tracked source; no dependency changes were required.
+
+The initial local Chromium launch lacked `libnspr4.so`; supplying the test browser's bundled libraries resolved that environment failure before the successful runs. No live-provider messages were sent, no uncertain scenario was replayed, and no new live-chat acceptance is inferred. No release or merge was performed.
+
+## 2026-12-09 — all prior assistant answers guarded on continuation
+
+The conversation pool now retains an ordered array of hashes for previously accepted final assistant answers, in memory only. Retirement clears this array. Runtime validates the whole visible mapped answer prefix before continuation; the send driver rechecks it after composer input before dispatch and immediately before accepting completion. This detects an older answer being edited while the last answer and count stay unchanged, and same-count thread replacement during input or generation. This is not verification of hidden website state or unmapped user-message DOM.
+
+Three negative Chromium regressions each fail when runtime is temporarily reverted to the prior last-answer-only check; all pass with the fix. A fourth positive regression proves three turns keep the same tab/ID, send only the new user turn and cache the third exact retry without a fourth send. A generation-time mismatch retires the tab, marks the turn uncertain, returns no cached success, and refuses both same-ID and no-ID replays.
+
+Validation: **367 unit tests / 33 files / 1631 assertions**, typecheck/build, **69 full-suite Chromium synthetic tests**, then the four focused history tests again after adding the no-ID replay assertion. A newly packed tarball installed into a separate temporary consumer passed all entry-point/declaration/seven-provider offline smoke checks. No live-provider request was submitted, no new live-chat readiness claim, merge or publication.
+
+## 2026-12-09 — connection, cookie isolation, configuration and SDK bridge
+
+- Cookie import validates before mutation; parser errors can be corrected, but any attempted browser mutation locks out additional files. Both addCookies and subsequent navigation failures are covered, with a safe fresh-profile message and no leaked browser error/cookie value. Confirmation remains blocked after failed import.
+- Fresh authorization launch failure removes its new profile and leaves an existing sibling profile intact.
+- Reviewed local mappings can replace a default custom picker with native select or vice versa. Explicitly mixed or incomplete mechanisms are rejected, default site definitions remain immutable, and unrelated selectors are preserved.
+- Local SDK input is limited to **512,000 UTF-8 bytes**, including streamed Request bodies. Tests cover multibyte Persian input, UTF-8 code points split across chunks, overflow cancellation, pending-read abort and safe HTTP 400 before chatTurn for oversized input.
+- Each of the **seven site IDs/origins** now runs the same synthetic browser-confirmation/model-discovery/refresh/two-turn/same-tab/cache regression. All website requests in those tests are intercepted; no Google, cookie entitlement, quota or live chat success is implied.
+- The first full Chromium pass exposed a genuine Stop race: count() saw one visible indicator, then isEnabled() waited 30 seconds after it disappeared. Replaced that split read with a single visible-DOM snapshot, including native disabled controls and inherited ARIA state. Added a deterministic regression that fails if the split count path returns.
+
+Final checks: **377 unit tests / 34 files / 1687 assertions**, typecheck/build, **77 Chromium synthetic tests all pass** on the full rerun after the Stop-race fix. Fresh tarball installation/public entry-point/declaration/offline seven-provider smoke passed. Production dependency audit: **zero vulnerabilities**. No live-provider prompt was sent, no uncertain scenario replayed, no PR merge or npm publication.
+
+## 2026-12-09 — OpenCode 2.x streaming input, fail-closed transport and cleanup
+
+The 2.x wrapper previously called `req.text()` before delegating to the bounded local bridge. It now forwards the original body stream directly. Constructing a Request by cloning the previous Request initially failed the cancellation tests under Bun (a tee could keep the original producer alive); forwarding the original stream as the new request body passes in Bun and the Node/Chromium host fixture. Method/body/header overrides and caller signals survive forwarding, including local base-URL rewriting. Missing local loader fetch now returns BROWSER_ONLY_POLICY without invoking SDK/global fetch. A partial host registration failure disposes already-created hooks, and healthy providers can still start.
+
+Five new unit regressions cover missing loader, streamed overflow, overrides/rewrite, pending-read cancellation and partial-registration cleanup. Overflow fixtures have a finite producer ceiling even if a future size guard regresses. One new Node/Chromium integration regression uses the real 2.x setup and browser-only provider against intercepted local fixtures: two turns reuse one account's tab/ID, a second account gets a different ID, switching back retrieves the exact cache without another send, and disconnect returns 401. The previously configured SDK network-fetch spy is never called.
+
+Final validation: **382 unit tests / 34 files / 1710 assertions**, typecheck/build and **78 Chromium synthetic tests all pass**. No live-provider prompt or Google sign-in was attempted. Host fixtures are not an installed-Magpie acceptance claim; site readiness is unchanged.
+
+## 2026-12-09 — English project, typed agent harness and local MCP tools
+
+- Converted five guides/reports to English filenames/content and updated all project-owned links, CLI/UI copy and package metadata. Preserved the chronological live-evidence ledger, including all uncertain dispatch outcomes. Escaped localized website-label/UTF-8 fixtures rather than dropping locale coverage. Added source/report language and local-document-link checks.
+- Added a typed BrowserHarness sharing BrowserRuntime, fixed-site configured UUID references, explicit CLI authorization, single-writer atomic connection saves, hashed logical agent scopes, cancellation, at most 32 pending browser operations and awaited idempotent disposal. Unknown sites, credential fields, invalid references and missing profiles fail closed; missing saved profiles are not recreated as guest sessions.
+- Added four stdio MCP tools using the standard MCP SDK: sites, actual UI models, text chat and scoped close. Tests use the official in-memory protocol pair for initialization/list/call, cancellation, sanitized errors and the stdio-only production entry. No website HTTP transport, MCP HTTP serving, token collection or model-primary impersonation was introduced.
+- Added a Chromium integration through the actual MCP server/harness/runtime: model discovery sends nothing, two agents get distinct conversations, cross-agent conv-ID reuse fails, a follow-up submits only its new turn, exact retry uses cache and scoped close cannot close the other agent's tab. All seven harness identities also have profile-routing coverage; existing seven-site runtime fixtures remain.
+- Added an installed-tarball test that starts the actual MCP CLI over stdio and lists its four tools/seven offline site statuses. Strict TypeScript consumer testing found and fixed an existing untyped configuration re-export; the harness declarations now resolve without allowJs/skipLibCheck. CI's runtime-dependency allowlist now explicitly includes only Playwright and the local MCP protocol SDK.
+
+Unit checkpoint: **398 tests / 37 files / 1811 assertions**, typecheck/build and dependency audit pass (zero known production vulnerabilities). The installed package imports, actual MCP stdio process and strict typed consumer pass. Claude Code itself and any specifically named DeepSeek harness are not installed-host acceptance results. The MCP tools support text advice within an agent's own orchestration; they do not provide native website tools or replace Claude Code's primary model. No live-provider prompt, uncertain-turn replay, PR merge or npm publication occurred.
+
+Final full Chromium rerun after the harness shutdown fix: **79 synthetic browser tests pass, zero failures**. These are intercepted local fixtures, not live website acceptance.
+
+## 2026-12-09 — agent-scoped uncertainty and consistent conversation identity
+
+Four new negative unit regressions failed before the fixes: replacement host ID/model replay of an uncertain turn, cross-agent closed-request contamination, shadowed/conflicting identity aliases, and ordinary conv-prefixed host session keys. An additional positive regression preserves completed explicit-ID cache reads after matching uncertainty elsewhere.
+
+Uncertain fingerprints now include agent identity but exclude host key/model; new-key/model attempts fail before context preparation or new tabs. Closed no-ID fingerprints are also agent-scoped. All supplied primary/alias/body IDs are individually checked and must agree. Only the generated conv-v4-UUID format is reserved; normal conv-host-session keys remain valid host namespaces. The runtime records its actual agent scope when marking uncertainty.
+
+A local bridge regression verifies conflicting/shadowed IDs return safe HTTP 400 before chatTurn. A Chromium regression dispatches one synthetic non-completing turn, then attempts new-key/model requests: both are rejected, submission count stays one, and only the catalogue tab remains. No live-provider request was sent or uncertain real scenario replayed.
+
+Final full checks: **404 unit tests / 37 files / 1838 assertions**, typecheck/build and **80 Chromium synthetic tests** passed. Installed-package/MCP/type smoke is rerun for the final package. Website readiness is unchanged; no merge or npm publication.
+
+## 2026-12-09 — queued close cancellation, retained queue bounds and strict configuration
+
+Four regressions were verified to fail before fixes: cancellation omitted by runtime close, cancellation omitted by the harness, malformed selector/override shapes silently merging into defaults, and doctor accepting null site options/echoing malformed values. Shared validation now runs before merging and direct browser construction. Undefined optional values still work; invalid null/array/scalar selectors and falsy browser channels fail closed.
+
+Close cancellation now propagates through MCP/harness to serial queue checks. Unit tests prove an aborted queued close does not execute after a blocker releases; a Chromium regression confirms the actual fixture tab stays open and the next exact follow-up reuses its ID/tab with only one new Send. Once a close has started, it cannot be undone by cancellation.
+
+Runtime queue limits are 32 per profile and 64 across a site runtime. Aborted waiting calls keep their slots until their underlying callback drains, rather than allowing unbounded retained chains. Tests cover abort saturation, skipped cancelled callbacks, independent-profile progress, total capacity and post-drain recovery.
+
+Browser and connection JSON readers now use bounded regular-file reads (128,000 and 32,768 UTF-8 bytes), including preallocation size checks and at most one extra byte for growth detection. Tests cover exact bounds, multibyte overflow, absent/empty files and sanitized rejection of non-regular paths.
+
+Final validation: **413 unit tests / 39 files / 1918 assertions**, typecheck/build and **81 Chromium synthetic tests pass**. Installed-package entry-point, stdio MCP and strict TypeScript smoke are rerun for the final package. No live-provider prompt or uncertain real scenario was replayed. Website readiness remains unchanged; no merge or npm publication.

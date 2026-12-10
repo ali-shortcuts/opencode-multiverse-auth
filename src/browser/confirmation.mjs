@@ -28,7 +28,7 @@ export async function confirmationPage({ label, timeoutMs = 300_000, validate, i
     }
     if (req.method === "GET" && !isImport) {
       res.setHeader("Content-Type", "text/html; charset=utf-8")
-      const mappingNotice = mappingRequired ? `<h2>Chat integration not configured / نگاشت چت تنظیم نشده است</h2><p>BROWSER_MAPPING_REQUIRED: The website browser is open for sign-in and inspection only. This is not a successful plugin connection. Configure a selector map using docs/BROWSER-MAPPING.fa.md, then cancel and restart the connection. Repeated sign-in or cookie import will not fix the missing map.</p>` : ""
+      const mappingNotice = mappingRequired ? `<h2>Chat integration not configured</h2><p>BROWSER_MAPPING_REQUIRED: The website browser is open for sign-in and inspection only. This is not a successful plugin connection. Configure a selector map using docs/BROWSER-MAPPING.md, then cancel and restart the connection. Repeated sign-in or cookie import will not fix the missing map.</p>` : ""
       const cookieForm = importCookies ? `<h2>Import your own site-session cookies</h2><p>Choose a JSON cookie export for this site only. Never upload Google cookies or another person's session. The file is imported only into the local isolated browser, not saved in host credentials or sent to a remote API. Prefer browser sign-in if unsure.</p><form method="post" action="${route}/cookies" enctype="multipart/form-data"><input type="file" name="cookies" accept=".json,application/json" required><button>Import into local browser</button></form>` : ""
       res.end(`<!doctype html><meta charset="utf-8"><title>Browser connection</title><h1>${label}: connect browser</h1>${mappingNotice}<p>Use the separate browser window opened by the plugin. Choose Google on the site if offered, or guest access where allowed. Never provide passwords here.</p>${cookieForm}<p>Complete consent and open a text chat in that window.</p><form method="post" action="${route}"><button>Confirm session and discover models</button></form><p>Confirmation reads the model picker but sends no chat message. A verified selector map is required. This page expires after five minutes.</p>`)
       return
@@ -64,7 +64,7 @@ export async function confirmationPage({ label, timeoutMs = 300_000, validate, i
         res.end(`<!doctype html><meta charset="utf-8"><p>Imported into the local browser. Check the website, finish any required consent, then confirm. Import alone does not verify login.</p><a href="${route}">Back to confirmation</a>`)
       } else {
         if (mappingRequired) {
-          res.writeHead(409, { "Content-Type": "text/plain; charset=utf-8" }).end("BROWSER_MAPPING_REQUIRED: The browser was opened for sign-in/inspection, but chat/model integration is not configured. Configure selectors using docs/BROWSER-MAPPING.fa.md, then cancel and restart this connection. Signing in again or importing cookies cannot fix a missing map.")
+          res.writeHead(409, { "Content-Type": "text/plain; charset=utf-8" }).end("BROWSER_MAPPING_REQUIRED: The browser was opened for sign-in/inspection, but chat/model integration is not configured. Configure selectors using docs/BROWSER-MAPPING.md, then cancel and restart this connection. Signing in again or importing cookies cannot fix a missing map.")
           return
         }
         if (importCookies && !imported) { res.writeHead(409).end("Import your site cookie file first, or choose the browser/guest connection method."); return }
@@ -72,9 +72,12 @@ export async function confirmationPage({ label, timeoutMs = 300_000, validate, i
         res.end("Browser connected and models discovered. Return to Magpie / OpenCode.")
         finish()
       }
-    } catch {
+    } catch (error) {
       // Never echo a parser, browser error, filename, cookie or imported value.
-      res.writeHead(409, { "Content-Type": "text/plain; charset=utf-8" }).end("Not ready. Check the selected site's cookie file, session, consent and selector mapping locally, then try confirmation again. No raw error or credential is shown.")
+      const message = error?.message === "COOKIE_IMPORT_RESTART_REQUIRED"
+        ? "Cookie import could not finish safely. Cancel and start a new connection with a fresh profile; no second file can be applied to this profile. No raw error or credential is shown."
+        : "Not ready. Check the selected site's cookie file, session, consent and selector mapping locally, then try confirmation again. No raw error or credential is shown."
+      res.writeHead(409, { "Content-Type": "text/plain; charset=utf-8" }).end(message)
     } finally { checking = false }
   })
   server.headersTimeout = 5_000

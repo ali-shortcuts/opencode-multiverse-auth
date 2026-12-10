@@ -46,3 +46,50 @@ test("configuration rejects old APIs and unknown providers instead of silently e
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test("malformed saved selectors and malformed override records never silently use site defaults", async () => {
+  const previous = process.env.MULTIVERSE_CONFIG_DIR
+  const root = await mkdtemp(join(tmpdir(), "multiverse-strict-config-"))
+  process.env.MULTIVERSE_CONFIG_DIR = root
+  try {
+    for (const selectors of [null, [], "", "textarea", 0, false]) {
+      await writeFile(join(root, "browser.json"), JSON.stringify({ sites: { gemma: { selectors } } }))
+      expect(() => optionsForSite("gemma")).toThrow()
+    }
+    await writeFile(join(root, "browser.json"), JSON.stringify({ sites: {} }))
+    for (const overrides of [null, [], "", false]) expect(() => optionsForSite("gemma", overrides)).toThrow()
+    for (const selectors of [null, [], "", false]) expect(() => optionsForSite("gemma", { selectors })).toThrow()
+    expect(optionsForSite("gemma", { selectors: undefined }).selectors).toEqual({})
+  } finally {
+    if (previous === undefined) delete process.env.MULTIVERSE_CONFIG_DIR
+    else process.env.MULTIVERSE_CONFIG_DIR = previous
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("doctor marks null site options invalid without echoing malformed option values", async () => {
+  const previous = process.env.MULTIVERSE_CONFIG_DIR
+  const root = await mkdtemp(join(tmpdir(), "multiverse-doctor-invalid-"))
+  process.env.MULTIVERSE_CONFIG_DIR = root
+  try {
+    await writeFile(join(root, "browser.json"), JSON.stringify({ sites: { gemma: null } }))
+    const first = await runDoctor()
+    expect(first.sites.find((site) => site.id === "gemma").optionsValid).toBe(false)
+    expect(first.sites.find((site) => site.id === "gemma").mappingReady).toBe(false)
+    await writeFile(join(root, "browser.json"), JSON.stringify({ sites: { gemma: { maxConversations: "private-invalid-value" } } }))
+    const second = await runDoctor()
+    expect(JSON.stringify(second)).not.toContain("private-invalid-value")
+    expect(second.checks.find((check) => check.id === "gemma").detail).toContain("Invalid site options")
+  } finally {
+    if (previous === undefined) delete process.env.MULTIVERSE_CONFIG_DIR
+    else process.env.MULTIVERSE_CONFIG_DIR = previous
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("invalid channel values fail closed instead of selecting the default browser", async () => {
+  const { validateOptions } = await import("../src/browser/runtime.mjs")
+  for (const channel of [null, "", false, 0]) expect(() => validateOptions({ channel })).toThrow("INVALID_BROWSER_CHANNEL")
+  for (const selectors of [null, [], "", false]) expect(() => validateOptions({ selectors })).toThrow("INVALID_SELECTORS")
+  expect(() => validateOptions({ channel: undefined, selectors: undefined })).not.toThrow()
+})

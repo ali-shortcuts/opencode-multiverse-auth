@@ -112,3 +112,107 @@ test("host chat headers scope conversations by session, provider and agent", asy
     expect(unrelated.headers).toEqual({})
   } finally { await hooks.dispose() }
 })
+
+test("2.x wrapper never falls back to SDK fetch when the local loader fetch is missing", async () => {
+  let network = 0
+  const wrapped = wrapFetch(async () => { network++; throw new Error("must-not-use-network") }, "https://multiverse-browser.invalid/v1", async () => ({}))
+  const response = await wrapped("https://api.unrelated.test/v1/chat/completions", { method: "POST", body: "{}" })
+  expect(response.status).toBe(400)
+  expect((await response.json()).error.code).toBe("BROWSER_ONLY_POLICY")
+  expect(network).toBe(0)
+})
+
+test("2.x wrapper forwards Request streams without reading their entire body before local validation", async () => {
+  const { readBridgeBody } = await import("../src/browser/request-body.mjs")
+  let cancelled = false, pulls = 0, local = 0
+  const stream = new ReadableStream({ pull(controller) {
+    pulls++
+    // Finite safety ceiling even if the reader's overflow guard regresses.
+    if (pulls <= 16) controller.enqueue(new Uint8Array(128_000))
+    else controller.close()
+  }, cancel() { cancelled = true } })
+  const wrapped = wrapFetch(() => { throw new Error("network fallback") }, "https://multiverse-browser.invalid/v1", async () => ({ fetch: async (request) => {
+    local++
+    expect(request instanceof Request).toBe(true)
+    await expect(readBridgeBody(request)).rejects.toThrow("INVALID_MESSAGES")
+    return Response.json({ local: true }, { status: 400 })
+  } }))
+  const response = await wrapped(new Request("https://multiverse-browser.invalid/v1/chat/completions", { method: "POST", duplex: "half", body: stream }))
+  expect(response.status).toBe(400)
+  expect(local).toBe(1)
+  expect(cancelled).toBe(true)
+  expect(pulls).toBeLessThanOrEqual(7)
+})
+
+test("2.x Request forwarding preserves method/body/header overrides and rewritten URL", async () => {
+  let calls = 0
+  const wrapped = wrapFetch(undefined, "https://configured.invalid/v1", async () => ({ baseURL: "https://multiverse-browser.invalid/v1", headers: { "x-local-loader": "yes" }, fetch: async (request) => {
+    calls++
+    expect(request.url).toBe("https://multiverse-browser.invalid/v1/chat/completions")
+    expect(request.method).toBe("PATCH")
+    expect(request.headers.get("x-original")).toBeNull()
+    expect(request.headers.get("x-override")).toBe("yes")
+    expect(request.headers.get("x-local-loader")).toBe("yes")
+    expect(await request.text()).toBe("replacement body")
+    return new Response("local")
+  } }))
+  const input = new Request("https://configured.invalid/v1/chat/completions", { method: "POST", headers: { "x-original": "yes" }, body: "old body" })
+  expect(await (await wrapped(input, { method: "PATCH", headers: { "x-override": "yes" }, body: "replacement body" })).text()).toBe("local")
+  expect(calls).toBe(1)
+})
+
+test("2.x caller cancellation reaches a pending streamed body read in the local bridge", async () => {
+  const { readBridgeBody } = await import("../src/browser/request-body.mjs")
+  let entered
+  const ready = new Promise((resolve) => { entered = resolve })
+  let cancelled = false
+  const abort = new AbortController()
+  const wrapped = wrapFetch(undefined, "https://multiverse-browser.invalid/v1", async () => ({ fetch: async (request) => {
+    const reading = readBridgeBody(request, undefined, request.signal)
+    entered()
+    await reading
+    throw new Error("must-not-complete")
+  } }))
+  const request = new Request("https://multiverse-browser.invalid/v1/chat/completions", { method: "POST", body: new ReadableStream({ cancel() { cancelled = true } }), duplex: "half" })
+  const result = wrapped(request, { signal: abort.signal })
+  await ready
+  abort.abort()
+  await expect(result).rejects.toHaveProperty("name", "AbortError")
+  expect(cancelled).toBe(true)
+})
+
+test("2.x partial registration failure disposes its created hooks and allows other providers to start", async () => {
+  let failedDisposed = 0, healthyDisposed = 0
+  const mod = {
+    Broken: async () => ({ auth: { provider: "duckai", methods: [{ type: "oauth", label: "browser", authorize() {} }] }, dispose() { failedDisposed++ } }),
+    Healthy: async () => ({ dispose() { healthyDisposed++ } })
+  }
+  const cleanup = await setup({ integration: { transform() { throw new Error("private-host-error") } } }, mod)
+  expect(failedDisposed).toBe(1)
+  expect(healthyDisposed).toBe(0)
+  await cleanup()
+  expect(failedDisposed).toBe(1)
+  expect(healthyDisposed).toBe(1)
+})
+
+test("bridge refuses conflicting identity aliases and invalid shadowed body IDs before chatTurn", async () => {
+  const { BrowserRuntime } = await import("../src/browser/runtime.mjs")
+  const original = BrowserRuntime.prototype.chatTurn
+  let calls = 0
+  BrowserRuntime.prototype.chatTurn = async () => { calls++; throw new Error("must-not-dispatch") }
+  const hooks = await plugins.DuckAIPlugin({})
+  try {
+    const loader = await hooks.auth.loader(async () => ({ type: "oauth", access: newProfileId(), refresh: "browser:duckai" }))
+    for (const [headers, conversation_id] of [
+      [{ "x-multiverse-conversation-id": "one", "x-opencode-session": "two" }, undefined],
+      [{ "x-multiverse-conversation-id": "one" }, false],
+      [{ "x-multiverse-conversation-id": "one" }, 0],
+      [{ "x-multiverse-conversation-id": "one" }, ""]
+    ]) {
+      const response = await loader.fetch("https://multiverse-browser.invalid/v1/chat/completions", { method: "POST", headers, body: JSON.stringify({ model: "current", messages: [{ role: "user", content: "fixture question" }], conversation_id }) })
+      expect(response.status).toBe(400)
+      expect((await response.json()).error.code).toBe("BROWSER_INVALID_CONVERSATION")
+    }
+    expect(calls).toBe(0)
+  } finally { BrowserRuntime.prototype.chatTurn = original; await hooks.dispose() }
+})

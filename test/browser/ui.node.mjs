@@ -50,16 +50,16 @@ function html({ neverDone = false, siteError = false, ambiguous = false } = {}) 
   };
   </script>`
 }
-async function fixture(options = {}) {
+async function fixture(options = {}, targetSite = site) {
   const context = await browser.newContext()
   const submissions = []
   await context.exposeBinding("recordSubmit", (_source, entry) => submissions.push(entry))
   await context.route("**/*", (route) => {
-    if (route.request().url() === site.url) return route.fulfill({ contentType: "text/html", body: html(options) })
+    if (route.request().url() === targetSite.url) return route.fulfill({ contentType: "text/html", body: html(options) })
     return route.abort()
   })
   const page = await context.newPage()
-  await page.goto(site.url)
+  await page.goto(targetSite.url)
   return { context, page, submissions }
 }
 
@@ -1143,4 +1143,409 @@ test("two checked model radios are rejected as ambiguous before any model activa
     assert.equal(await page.locator("textarea").inputValue(), "")
     assert.equal(submissions.length, 0)
   } finally { await context.close() }
+})
+
+test("composer input revealing a site error stops before Send even if Send is already enabled", async () => {
+  const { context, page, submissions } = await fixture()
+  let attempted = 0
+  try {
+    await page.locator("#prompt").evaluate((input) => input.addEventListener("input", () => { document.getElementById("error").hidden = false }))
+    await assert.rejects(sendChat(page, site, selectors, { prompt: "one turn", onSubmit: () => attempted++ }), /BROWSER_SITE_ERROR/)
+    assert.equal(attempted, 0)
+    assert.equal(submissions.length, 0)
+  } finally { await context.close() }
+})
+
+test("history restored by composer input stops before Send instead of appending to a changed thread", async () => {
+  const { context, page, submissions } = await fixture()
+  let attempted = 0
+  try {
+    await page.locator("#prompt").evaluate((input) => input.addEventListener("input", () => { document.getElementById("answers").innerHTML = '<div class="answer">Restored old answer</div>' }))
+    await assert.rejects(sendChat(page, site, selectors, { prompt: "one turn", onSubmit: () => attempted++ }), /BROWSER_CHAT_NOT_EMPTY/)
+    assert.equal(attempted, 0)
+    assert.equal(submissions.length, 0)
+  } finally { await context.close() }
+})
+
+test("disappearing explicit Done resets completion settling even without a busy indicator", async () => {
+  const { context, page, submissions } = await fixture()
+  try {
+    await page.locator("#send").evaluate((send) => {
+      send.onclick = () => {
+        window.recordSubmit({ prompt: document.getElementById("prompt").value })
+        const answer = document.createElement("div")
+        answer.className = "answer"
+        answer.innerHTML = '<span class="text">Partial answer</span><span class="done" aria-label="Done"></span>'
+        document.getElementById("answers").append(answer)
+        const done = answer.querySelector(".done")
+        done.style.cssText = "display:inline-block;width:10px;height:10px"
+        setTimeout(() => { done.hidden = true; done.style.display = "none" }, 150)
+        setTimeout(() => { done.hidden = false; done.style.display = "inline-block" }, 650)
+        setTimeout(() => { answer.querySelector(".text").textContent = "Complete final answer" }, 800)
+      }
+    })
+    const text = await sendChat(page, site, { ...selectors, busy: undefined, done: ".done" }, { prompt: "one turn", timeoutMs: 3000 })
+    assert.equal(text, "Complete final answer")
+    assert.equal(submissions.length, 1)
+  } finally { await context.close() }
+})
+
+test("editing an older answer while preserving the last answer and count blocks a third turn", async () => {
+  const { context, submissions } = await fixture()
+  const runtime = new BrowserRuntime("duckai", { selectors, timeoutMs: 3000 })
+  runtime.context = async () => context
+  const profile = newProfileId()
+  try {
+    const model = [...(await runtime.models(profile)).keys()][0]
+    const messages = [{ role: "user", content: "first" }]
+    const first = await runtime.chatTurn(profile, { model, messages, conversation_id: "history-chain" })
+    messages.push({ role: "assistant", content: first.text }, { role: "user", content: "second" })
+    const second = await runtime.chatTurn(profile, { model, messages, conversation_id: first.conversationId })
+    const entry = runtime.pool(profile).entries.get(first.conversationId)
+    await entry.page.locator(".answer").first().evaluate((node) => { node.textContent = "Edited older answer" })
+    messages.push({ role: "assistant", content: second.text }, { role: "user", content: "third" })
+    await assert.rejects(runtime.chatTurn(profile, { model, messages, conversation_id: first.conversationId }), /BROWSER_CONVERSATION_CONFLICT/)
+    assert.equal(submissions.length, 2)
+    assert.equal(entry.page.isClosed(), true)
+  } finally { await runtime.dispose(); await context.close() }
+})
+
+test("same-count history replacement during input stops a follow-up before its Send", async () => {
+  const { context, submissions } = await fixture()
+  const runtime = new BrowserRuntime("duckai", { selectors, timeoutMs: 3000 })
+  runtime.context = async () => context
+  const profile = newProfileId()
+  try {
+    const model = [...(await runtime.models(profile)).keys()][0]
+    const messages = [{ role: "user", content: "first" }]
+    const first = await runtime.chatTurn(profile, { model, messages, conversation_id: "input-history" })
+    const entry = runtime.pool(profile).entries.get(first.conversationId)
+    await entry.page.locator("#prompt").evaluate((input) => input.addEventListener("input", () => { document.querySelector(".answer").textContent = "Different thread, same count" }))
+    messages.push({ role: "assistant", content: first.text }, { role: "user", content: "second" })
+    await assert.rejects(runtime.chatTurn(profile, { model, messages, conversation_id: first.conversationId }), (error) => {
+      assert.match(error.message, /BROWSER_CONVERSATION_CONFLICT/)
+      assert.equal(error.dispatchAttempted, false)
+      return true
+    })
+    assert.equal(submissions.length, 1)
+    assert.equal(entry.page.isClosed(), true)
+  } finally { await runtime.dispose(); await context.close() }
+})
+
+test("history changed during generation is not accepted or cached, and uncertain follow-up is not replayed", async () => {
+  const { context, submissions } = await fixture()
+  const runtime = new BrowserRuntime("duckai", { selectors, timeoutMs: 3000 })
+  runtime.context = async () => context
+  const profile = newProfileId()
+  try {
+    const model = [...(await runtime.models(profile)).keys()][0]
+    const messages = [{ role: "user", content: "first" }]
+    const first = await runtime.chatTurn(profile, { model, messages, conversation_id: "generation-history" })
+    const entry = runtime.pool(profile).entries.get(first.conversationId)
+    await entry.page.locator("#send").evaluate((send) => send.addEventListener("click", () => { document.querySelector(".answer").textContent = "Different prior answer" }))
+    messages.push({ role: "assistant", content: first.text }, { role: "user", content: "second" })
+    const request = { model, messages, conversation_id: first.conversationId }
+    await assert.rejects(runtime.chatTurn(profile, request), (error) => {
+      assert.match(error.message, /BROWSER_CONVERSATION_CONFLICT/)
+      assert.equal(error.dispatchAttempted, true)
+      return true
+    })
+    assert.equal(submissions.length, 2)
+    assert.equal(entry.page.isClosed(), true)
+    assert.equal(runtime.pool(profile).entries.size, 0)
+    assert.equal(runtime.pool(profile).uncertain.size, 1)
+    await assert.rejects(runtime.chatTurn(profile, request), /BROWSER_CONVERSATION_CLOSED/)
+    await assert.rejects(runtime.chatTurn(profile, { ...request, conversation_id: undefined }), /BROWSER_TURN_UNCERTAIN/)
+    assert.equal(submissions.length, 2)
+  } finally { await runtime.dispose(); await context.close() }
+})
+
+test("unchanged three-turn history keeps one tab and ID, sends only new turns, and caches the third retry", async () => {
+  const { context, submissions } = await fixture()
+  const runtime = new BrowserRuntime("duckai", { selectors, timeoutMs: 3000 })
+  runtime.context = async () => context
+  const profile = newProfileId()
+  try {
+    const model = [...(await runtime.models(profile)).keys()][0]
+    const messages = [{ role: "user", content: "first question" }]
+    const first = await runtime.chatTurn(profile, { model, messages, conversation_id: "three-turn-history" })
+    const originalPage = runtime.pool(profile).entries.get(first.conversationId).page
+    let previous = first
+    for (const question of ["second question", "third question"]) {
+      messages.push({ role: "assistant", content: previous.text }, { role: "user", content: question })
+      previous = await runtime.chatTurn(profile, { model, messages, conversation_id: first.conversationId })
+      assert.equal(previous.conversationId, first.conversationId)
+    }
+    const entry = runtime.pool(profile).entries.get(first.conversationId)
+    assert.equal(entry.page, originalPage)
+    assert.equal(entry.answerHashes.length, 3)
+    assert.equal(submissions.length, 3)
+    assert.equal(context.pages().length, 2)
+    assert.ok(submissions[2].prompt.includes("third question"))
+    assert.ok(!submissions[2].prompt.includes("first question"))
+    assert.ok(!submissions[2].prompt.includes("second question"))
+    const retry = await runtime.chatTurn(profile, { model, messages, conversation_id: first.conversationId })
+    assert.equal(retry.cached, true)
+    assert.equal(retry.text, previous.text)
+    assert.equal(submissions.length, 3)
+  } finally { await runtime.dispose(); await context.close() }
+})
+
+
+// The fixtures below exercise each provider's registration/origin/config path,
+// not its live website or real sign-in. All outbound requests stay intercepted.
+for (const siteId of ["duckai", "g4f", "askai", "t3-chat", "gemma", "infinall", "arena"]) {
+  test(`${siteId}: synthetic browser confirmation, model refresh and exact two-turn runtime flow`, async () => {
+    const targetSite = siteById(siteId)
+    const { context, submissions } = await fixture({}, targetSite)
+    const runtime = new BrowserRuntime(siteId, { selectors, timeoutMs: 3000 })
+    runtime.context = async () => context
+    try {
+      const flow = await runtime.authorize("browser")
+      const origin = new URL(flow.url).origin
+      assert.equal((await fetch(flow.url, { method: "POST", headers: { origin } })).status, 200)
+      const credential = await flow.callback()
+      assert.equal(credential.refresh, `browser:${siteId}`)
+      const models = await runtime.models(credential.access)
+      assert.equal(models.size, 2)
+      assert.equal(submissions.length, 0) // confirmation/discovery never sends
+      const model = [...models.keys()][0]
+      const messages = [{ role: "user", content: "first question" }]
+      const first = await runtime.chatTurn(credential.access, { model, messages, conversation_id: "per-site-fixture" })
+      const page = runtime.pool(credential.access).entries.get(first.conversationId).page
+      messages.push({ role: "assistant", content: first.text }, { role: "user", content: "next question" })
+      const second = await runtime.chatTurn(credential.access, { model, messages, conversation_id: first.conversationId })
+      assert.equal(second.conversationId, first.conversationId)
+      assert.equal(runtime.pool(credential.access).entries.get(first.conversationId).page, page)
+      assert.equal(submissions.length, 2)
+      assert.ok(submissions[1].prompt.includes("next question"))
+      assert.ok(!submissions[1].prompt.includes("first question"))
+      assert.deepEqual([...await runtime.models(credential.access)].map(([id]) => id), [...models.keys()])
+      const retry = await runtime.chatTurn(credential.access, { model, messages, conversation_id: first.conversationId })
+      assert.equal(retry.cached, true)
+      assert.equal(submissions.length, 2)
+      assert.equal(context.pages().length, 2)
+    } finally { await runtime.dispose(); await context.close() }
+  })
+}
+
+test("generation observation snapshots transient Stop without waiting on a vanished visible locator", async () => {
+  const { hasActiveGeneration } = await import("../../src/browser/ui.mjs")
+  const { context, page } = await fixture()
+  try {
+    // If the observer used the former count/isEnabled sequence, hide Stop
+    // immediately after counting it. The snapshot path does not perform that
+    // split read and must also correctly observe the later hidden state.
+    await page.locator("#busy").evaluate((node) => { node.hidden = false })
+    const locate = page.locator.bind(page)
+    let splitReads = 0
+    page.locator = (selector) => {
+      const locator = locate(selector)
+      if (selector !== "#busy") return locator
+      const filter = locator.filter.bind(locator)
+      locator.filter = (options) => {
+        const visible = filter(options)
+        const count = visible.count.bind(visible)
+        visible.count = async () => {
+          splitReads++
+          const result = await count()
+          await locate("#busy").evaluate((node) => { node.hidden = true })
+          return result
+        }
+        return visible
+      }
+      return locator
+    }
+    assert.equal(await hasActiveGeneration(page, "#busy"), true)
+    assert.equal(splitReads, 0)
+    await locate("#busy").evaluate((node) => { node.hidden = true })
+    assert.equal(await hasActiveGeneration(page, "#busy"), false)
+    await locate("body").evaluate((body) => { body.insertAdjacentHTML("beforeend", '<fieldset disabled><button class="stop">Stop</button></fieldset><div aria-disabled="true"><button class="stop">Stop</button></div>') })
+    assert.equal(await hasActiveGeneration(page, ".stop"), false)
+    await locate("body").evaluate((body) => { body.insertAdjacentHTML("beforeend", '<div aria-disabled="true"><button class="stop" aria-disabled="false">Stop</button></div>') })
+    assert.equal(await hasActiveGeneration(page, ".stop"), true)
+  } finally { await context.close() }
+})
+
+test("OpenCode 2 setup routes streamed Requests locally, reuses conversations and isolates account switches", async () => {
+  const { setup } = await import("../../opencode2.mjs")
+  const { defineBrowserProvider } = await import("../../src/browser/provider.mjs")
+  const original = BrowserRuntime.prototype.context
+  const fixtures = new Map()
+  BrowserRuntime.prototype.context = async function (profile) {
+    if (!fixtures.has(profile)) fixtures.set(profile, fixture())
+    return (await fixtures.get(profile)).context
+  }
+  const methods = [], sdk = []
+  let active, hooks, cleanup
+  try {
+    cleanup = await setup({
+      integration: {
+        transform: async (fn) => fn({ method: { update: (entry) => methods.push(entry) } }),
+        connection: { active: async () => active }
+      },
+      provider: { transform: async (fn) => fn({ add() {} }) },
+      aisdk: { hook: async (_name, fn) => sdk.push(fn) }
+    }, { Duck: async () => (hooks = await defineBrowserProvider("duckai")({}, { selectors, timeoutMs: 3000 })) })
+    const connect = async () => {
+      const flow = await methods[0].authorize({})
+      assert.equal(flow.mode, "auto")
+      assert.equal((await fetch(flow.url, { method: "POST", headers: { origin: new URL(flow.url).origin } })).status, 200)
+      active = await flow.callback
+      return active
+    }
+    const a = await connect()
+    const models = await hooks.provider.models({}, { auth: active.metadata.v1 })
+    const model = Object.keys(models)[0]
+    assert.ok(model)
+    let network = 0
+    const options = { baseURL: "https://multiverse-browser.invalid/v1", fetch() { network++; throw new Error("must-not-fallback") } }
+    await sdk[0]({ options })
+    const send = (messages) => {
+      const bytes = new TextEncoder().encode(JSON.stringify({ model, messages }))
+      let offset = 0
+      const body = new ReadableStream({ pull(controller) {
+        if (offset < bytes.length) {
+          controller.enqueue(bytes.slice(offset, offset + 17))
+          offset += 17
+        } else controller.close()
+      } })
+      return options.fetch(new Request(`${options.baseURL}/chat/completions`, {
+        method: "POST", headers: { "x-multiverse-conversation-id": "opencode2-account-session" }, body, duplex: "half"
+      }))
+    }
+    const firstMessages = [{ role: "user", content: "first account question" }]
+    const firstResponse = await send(firstMessages)
+    assert.equal(firstResponse.status, 200, await firstResponse.clone().text())
+    const first = await firstResponse.json()
+    const nextMessages = [...firstMessages, first.choices[0].message, { role: "user", content: "follow-up question" }]
+    const secondResponse = await send(nextMessages)
+    assert.equal(secondResponse.status, 200, await secondResponse.clone().text())
+    const second = await secondResponse.json()
+    assert.equal(second.conversation_id, first.conversation_id)
+    const fa = await fixtures.get(a.access)
+    assert.equal(fa.submissions.length, 2)
+    assert.ok(!fa.submissions[1].prompt.includes("first account question"))
+    const b = await connect()
+    const otherResponse = await send(firstMessages)
+    assert.equal(otherResponse.status, 200, await otherResponse.clone().text())
+    const other = await otherResponse.json()
+    assert.notEqual(other.conversation_id, first.conversation_id)
+    const fb = await fixtures.get(b.access)
+    assert.equal(fb.submissions.length, 1)
+    assert.equal(fa.submissions.length, 2)
+    active = a
+    const retry = await send(nextMessages)
+    assert.equal(retry.status, 200)
+    assert.equal((await retry.json()).conversation_id, first.conversation_id)
+    assert.equal(fa.submissions.length, 2)
+    active = undefined
+    assert.equal((await send(firstMessages)).status, 401)
+    assert.equal(fa.submissions.length, 2)
+    assert.equal(fb.submissions.length, 1)
+    assert.equal(options.maxRetries, 0)
+    assert.equal(network, 0)
+  } finally {
+    await cleanup?.()
+    BrowserRuntime.prototype.context = original
+    for (const pending of fixtures.values()) await (await pending).context.close()
+  }
+})
+
+test("MCP agent tools use actual browser runtime, isolate agent conversations and preserve cached follow-up", async () => {
+  const { BrowserHarness } = await import("../../src/browser/harness.mjs")
+  const { createMcpServer } = await import("../../src/browser/mcp.mjs")
+  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js")
+  const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js")
+  const { context, submissions } = await fixture({}, siteById("gemma"))
+  const runtime = new BrowserRuntime("gemma", { selectors, timeoutMs: 3000 })
+  runtime.context = async () => context
+  const harness = new BrowserHarness({ connections: { gemma: newProfileId() }, runtimeFactory: () => runtime })
+  const [a, b] = InMemoryTransport.createLinkedPair()
+  const server = createMcpServer(harness)
+  const client = new Client({ name: "chromium-agent-fixture", version: "1.0.0" })
+  const call = async (name, args) => {
+    const result = await client.callTool({ name, arguments: args })
+    assert.notEqual(result.isError, true, result.content[0].text)
+    return JSON.parse(result.content[0].text)
+  }
+  try {
+    await server.connect(a)
+    await client.connect(b)
+    const { models } = await call("multiverse_models", { site: "gemma" })
+    assert.equal(models.length, 2)
+    assert.equal(submissions.length, 0)
+    const messages = [{ role: "user", content: "planner first turn" }]
+    const input = { site: "gemma", model: models[0].id, messages, agent: "planner", conversationId: "shared-host-session" }
+    const first = await call("multiverse_chat", input)
+    const other = await call("multiverse_chat", { ...input, agent: "reviewer" })
+    assert.notEqual(other.conversationId, first.conversationId)
+    const crossAgent = await client.callTool({ name: "multiverse_chat", arguments: { ...input, agent: "reviewer", conversationId: first.conversationId } })
+    assert.equal(crossAgent.isError, true)
+    assert.equal(JSON.parse(crossAgent.content[0].text).error, "BROWSER_CONVERSATION_CONFLICT")
+    messages.push({ role: "assistant", content: first.text }, { role: "user", content: "planner follow-up" })
+    const second = await call("multiverse_chat", { ...input, conversationId: first.conversationId })
+    assert.equal(second.conversationId, first.conversationId)
+    assert.equal(submissions.length, 3)
+    assert.ok(submissions[2].prompt.includes("planner follow-up"))
+    assert.ok(!submissions[2].prompt.includes("planner first turn"))
+    assert.equal((await call("multiverse_chat", { ...input, conversationId: first.conversationId })).cached, true)
+    assert.equal(submissions.length, 3)
+    assert.equal((await call("multiverse_close_conversation", { site: "gemma", conversationId: first.conversationId, agent: "reviewer" })).closed, false)
+    assert.equal((await call("multiverse_close_conversation", { site: "gemma", conversationId: first.conversationId, agent: "planner" })).closed, true)
+    assert.equal(context.pages().length, 2) // catalogue + the other agent's tab
+  } finally {
+    await client.close(); await server.close(); await harness.dispose(); await context.close()
+  }
+})
+
+test("uncertain agent turn cannot be resent by changing host ID or UI model and creates no replacement tab", async () => {
+  const { context, submissions } = await fixture({ neverDone: true })
+  const runtime = new BrowserRuntime("duckai", { selectors, timeoutMs: 1000 })
+  runtime.context = async () => context
+  const profile = newProfileId()
+  const agent = "a".repeat(64)
+  try {
+    const models = [...(await runtime.models(profile)).keys()]
+    const messages = [{ role: "user", content: "one uncertain fixture turn" }]
+    await assert.rejects(runtime.chatTurn(profile, { model: models[0], messages }, undefined, { key: "original-host-id", agent }), /BROWSER_RESPONSE_TIMEOUT/)
+    assert.equal(submissions.length, 1)
+    assert.equal(context.pages().length, 1) // catalogue only; uncertain tab retired
+    for (const model of models) {
+      await assert.rejects(runtime.chatTurn(profile, { model, messages }, undefined, { key: "replacement-host-id", agent }), /BROWSER_TURN_UNCERTAIN/)
+    }
+    assert.equal(submissions.length, 1)
+    assert.equal(context.pages().length, 1)
+    assert.equal(runtime.pool(profile).entries.size, 0)
+  } finally { await runtime.dispose(); await context.close() }
+})
+
+test("cancelled queued close preserves the real fixture tab and its next exact continuation", async () => {
+  const { context, submissions } = await fixture()
+  const runtime = new BrowserRuntime("duckai", { selectors, timeoutMs: 3000 })
+  runtime.context = async () => context
+  const profile = newProfileId()
+  let release
+  try {
+    const model = [...(await runtime.models(profile)).keys()][0]
+    const messages = [{ role: "user", content: "first question" }]
+    const first = await runtime.chatTurn(profile, { model, messages, conversation_id: "cancel-close-session" })
+    const entry = runtime.pool(profile).entries.get(first.conversationId)
+    const gate = new Promise((resolve) => { release = resolve })
+    const blocked = runtime.serial(profile, () => gate)
+    const abort = new AbortController()
+    const closing = runtime.closeConversation(profile, first.conversationId, "", abort.signal)
+    abort.abort()
+    release()
+    await blocked
+    await assert.rejects(closing, { name: "AbortError" })
+    await runtime.serial(profile, async () => {})
+    assert.equal(entry.page.isClosed(), false)
+    assert.equal(context.pages().length, 2)
+    messages.push({ role: "assistant", content: first.text }, { role: "user", content: "follow-up after cancelled close" })
+    const next = await runtime.chatTurn(profile, { model, messages, conversation_id: first.conversationId })
+    assert.equal(next.conversationId, first.conversationId)
+    assert.equal(runtime.pool(profile).entries.get(next.conversationId).page, entry.page)
+    assert.equal(submissions.length, 2)
+  } finally { release?.(); await runtime.dispose(); await context.close() }
 })

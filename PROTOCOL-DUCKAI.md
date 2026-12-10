@@ -19,7 +19,7 @@ Custom radio selection now dismisses an already checked model without reactivati
 
 Use guest access where the website permits it. Google must be performed manually where actually offered, never invented or forced. Never bypass restrictions, quotas or CAPTCHA. The no-dispatch CI research has its own opt-in and cannot fill/submit a prompt or switch to another model.
 
-See [the per-site guide](docs/BROWSER-MAPPING.fa.md), [public UI evidence](docs/PUBLIC-UI-REVIEW.fa.md), [test record](docs/TESTING.md) and [installation/migration](README.md).
+See [the per-site guide](docs/BROWSER-MAPPING.md), [public UI evidence](docs/PUBLIC-UI-REVIEW.md), [test record](docs/TESTING.md) and [installation/migration](README.md).
 
 ## Focused diagnostic update (2026-12-09)
 

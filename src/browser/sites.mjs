@@ -5,7 +5,7 @@ const definitions = [
   {
     id: "g4f", label: "G4F Chat", url: "https://g4f.dev/chat/", anonymous: true,
     // Controls inspected in clean CI; sidebar New Chat corrected from live DOM.
-    // Catalogue observed; chat still unverified; see docs/PUBLIC-UI-REVIEW.fa.md.
+    // Catalogue observed; chat still unverified; see docs/PUBLIC-UI-REVIEW.md.
     selectors: {
       composer: "#userInput", send: "#sendButton", newChat: 'button[aria-label="Start a new conversation"]',
       assistant: ".message:has(> .assistant) .content_inner",
@@ -51,13 +51,20 @@ export function selectorMap(site, custom = {}) {
     }
   }
   if (custom.modelIdAttribute && custom.modelIdAttribute !== "text" && !/^(?:data-[a-z0-9-]+|value|id)$/.test(custom.modelIdAttribute)) throw new Error("INVALID_MODEL_ATTRIBUTE")
+  const pickerKeys = ["modelTrigger", "modelOptions", "modelIdAttribute"]
+  if (custom.modelSelect && pickerKeys.some((key) => custom[key])) throw new Error("INVALID_MODEL_PICKER: configure one model selection mechanism")
   const merged = { ...site.selectors, ...custom }
-  const picker = ["modelTrigger", "modelOptions", "modelIdAttribute"].filter((key) => merged[key])
+  // A reviewed local mapping may replace the site's default picker type.
+  // Do not accidentally retain the opposite default mechanism. Partial
+  // custom pickers still fail below unless completed by same-type defaults.
+  if (custom.modelSelect) for (const key of pickerKeys) delete merged[key]
+  else if (pickerKeys.some((key) => custom[key])) delete merged.modelSelect
+  const picker = pickerKeys.filter((key) => merged[key])
   if (picker.length && (picker.length !== 3 || merged.modelSelect)) throw new Error("INVALID_MODEL_PICKER: configure either modelSelect or the complete custom picker")
   return Object.freeze(merged)
 }
 export function requireChatMapping(selectors) {
   const missing = ["composer", "send", "newChat", "assistant"].filter((key) => !selectors[key])
   if (!selectors.busy && !selectors.done) missing.push("busy or done")
-  if (missing.length) throw new Error(`BROWSER_MAPPING_REQUIRED: configure ${missing.join(", ")}; see docs/BROWSER-MAPPING.fa.md`)
+  if (missing.length) throw new Error(`BROWSER_MAPPING_REQUIRED: configure ${missing.join(", ")}; see docs/BROWSER-MAPPING.md`)
 }

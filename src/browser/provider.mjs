@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto"
 import { BrowserRuntime, profileOf } from "./runtime.mjs"
 import { siteById } from "./sites.mjs"
+import { readBridgeBody } from "./request-body.mjs"
 import { optionsForSite } from "./config.mjs"
 import { conversationScope, CONVERSATION_HEADER, AGENT_HEADER, validConversationKey, digest } from "./conversations.mjs"
 
 const DUMMY_BASE = "https://multiverse-browser.invalid/v1"
 const CODES = new Set([
-  "BROWSER_MAPPING_REQUIRED", "BROWSER_LAYOUT_CHANGED", "BROWSER_UI_TIMEOUT", "BROWSER_CONTROL_OBSTRUCTED", "BROWSER_LOGIN_REQUIRED", "BROWSER_TEXT_ONLY",
+  "BROWSER_RUNTIME_CLOSED", "BROWSER_PROFILE_UNAVAILABLE", "BROWSER_MAPPING_REQUIRED", "BROWSER_LAYOUT_CHANGED", "BROWSER_UI_TIMEOUT", "BROWSER_CONTROL_OBSTRUCTED", "BROWSER_LOGIN_REQUIRED", "BROWSER_TEXT_ONLY",
   "BROWSER_SEND_DISABLED", "BROWSER_CHAT_NOT_EMPTY", "BROWSER_SITE_ERROR", "BROWSER_AMBIGUOUS_RESPONSE",
   "BROWSER_RESPONSE_TIMEOUT", "BROWSER_MODEL_UNAVAILABLE", "BROWSER_CATALOGUE_UNAVAILABLE",
   "BROWSER_CATALOGUE_AMBIGUOUS", "BROWSER_TRANSCRIPT_TOO_LARGE", "BROWSER_USER_TURN_REQUIRED",
@@ -105,12 +106,11 @@ export function defineBrowserProvider(siteId) {
                 const liveAuth = await getAuth()
                 const profile = profileOf(liveAuth, siteId)
                 if (!profile) throw new Error("BROWSER_LOGIN_REQUIRED")
-                const raw = init.body ?? (request ? await request.text() : "")
-                if (typeof raw !== "string" || raw.length > 512_000) return Response.json({ error: { code: "INVALID_MESSAGES" } }, { status: 400 })
+                const signal = init.signal ?? request?.signal
+                const raw = await readBridgeBody(request, init.body, signal)
                 let body
                 try { body = JSON.parse(raw) } catch { throw new Error("INVALID_MESSAGES") }
                 if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("INVALID_MESSAGES")
-                const signal = init.signal ?? request?.signal
                 const headers = new Headers(init.headers ?? request?.headers)
                 const scope = conversationScope(headers, body)
                 const result = await runtime.chatTurn(profile, body, signal, scope)

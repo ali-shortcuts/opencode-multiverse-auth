@@ -23,5 +23,10 @@ export interface BrowserSiteOptions {
   conversationIdleMs?: number;
 }
 export interface BrowserConfig { sites: Partial<Record<SiteId, BrowserSiteOptions>> }
-// @ts-ignore The runtime is shared with both ESM plugin entry points.
-export { configFile, readBrowserConfig, optionsForSite } from "../src/browser/config.mjs";
+// @ts-ignore The JavaScript runtime is shared with the host and harness entries.
+import * as browserRuntime from "../src/browser/config.mjs";
+// Explicit signatures keep emitted declarations independent of an untyped .mjs
+// re-export, so strict TypeScript consumers do not require allowJs/skipLibCheck.
+export const configFile: () => string = browserRuntime.configFile;
+export const readBrowserConfig: () => BrowserConfig = browserRuntime.readBrowserConfig;
+export const optionsForSite: (site: SiteId, overrides?: BrowserSiteOptions) => BrowserSiteOptions = browserRuntime.optionsForSite;

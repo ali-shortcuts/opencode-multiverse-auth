@@ -118,7 +118,7 @@ describe("honest text-only compatibility", () => {
 
 test("disabled Stop controls are not active generation evidence", async () => {
   let enabled = []
-  const page = { locator: () => ({ filter: () => ({ count: async () => enabled.length, nth: (index) => ({ isEnabled: async () => enabled[index] }) }) }) }
+  const page = { locator: () => ({ filter: () => ({ evaluateAll: async (read) => read(enabled.map((value) => ({ matches: () => !value, getAttribute: () => null, getRootNode: () => ({}) }))) }) }) }
   expect(await hasActiveGeneration(page)).toBe(false)
   enabled = [false, false]
   expect(await hasActiveGeneration(page, ".stop")).toBe(false)
@@ -162,4 +162,46 @@ test("blocked model-picker opening never sends Escape to an unrelated website ga
   const page = { url: () => "https://duck.ai/", locator: (selector) => ({ "#input": input, "#trigger": trigger, "#options": options })[selector], keyboard: { press: async (key) => keys.push(key) } }
   await expect(discoverUIModels(page, siteById("duckai"), { composer: "#input", modelTrigger: "#trigger", modelOptions: "#options", modelIdAttribute: "data-testid" })).rejects.toThrow("BROWSER_CONTROL_OBSTRUCTED")
   expect(keys).toEqual([])
+})
+
+test("reviewed local mappings can replace the default model-picker mechanism without combining mechanisms", () => {
+  const gemma = siteById("gemma"), g4f = siteById("g4f")
+  const native = selectorMap(gemma, { modelSelect: "#reviewed-models" })
+  expect(native.modelSelect).toBe("#reviewed-models")
+  for (const key of ["modelTrigger", "modelOptions", "modelIdAttribute"]) expect(native[key]).toBeUndefined()
+  expect(native.assistant).toBe(gemma.selectors.assistant)
+  const picker = { modelTrigger: "#reviewed-picker", modelOptions: '[role="menuitemradio"]', modelIdAttribute: "data-model" }
+  const custom = selectorMap(g4f, picker)
+  expect(custom.modelSelect).toBeUndefined()
+  expect(custom.modelOptions).toBe(picker.modelOptions)
+  expect(custom.composer).toBe(g4f.selectors.composer)
+  expect(Object.isFrozen(custom)).toBe(true)
+  expect(() => selectorMap(g4f, { modelTrigger: "#incomplete" })).toThrow("INVALID_MODEL_PICKER")
+  expect(() => selectorMap(gemma, { modelSelect: "#models", ...picker })).toThrow("INVALID_MODEL_PICKER")
+  expect(g4f.selectors.modelSelect).toBe("#model")
+  expect(gemma.selectors.modelTrigger).toBeDefined()
+})
+
+test("failed fresh browser authorization removes its new profile but does not remove an existing profile", async () => {
+  const root = await mkdtemp(join(tmpdir(), "multiverse-launch-cleanup-"))
+  const previous = process.env.MULTIVERSE_BROWSER_DIR
+  process.env.MULTIVERSE_BROWSER_DIR = root
+  const runtime = new BrowserRuntime("duckai")
+  const existing = newProfileId()
+  let failedPath
+  try {
+    const existingPath = await profilePath("duckai", existing)
+    runtime.context = async (profile) => {
+      failedPath = await profilePath("duckai", profile)
+      throw new Error("BROWSER_LAUNCH_FAILED")
+    }
+    await expect(runtime.authorize()).rejects.toThrow("BROWSER_LAUNCH_FAILED")
+    await expect(stat(failedPath)).rejects.toThrow()
+    expect((await stat(existingPath)).isDirectory()).toBe(true)
+  } finally {
+    await runtime.dispose()
+    if (previous === undefined) delete process.env.MULTIVERSE_BROWSER_DIR
+    else process.env.MULTIVERSE_BROWSER_DIR = previous
+    await rm(root, { recursive: true, force: true })
+  }
 })

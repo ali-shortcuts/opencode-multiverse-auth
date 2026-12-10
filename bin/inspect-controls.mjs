@@ -12,11 +12,11 @@ import { newProfileId, removeProfile } from "../src/browser/profiles.mjs"
 // Exact known UI labels are reduced to constant hints. Never export raw labels:
 // buttons in a sidebar can contain a user's name or conversation title.
 export const ACTION_LABELS = Object.freeze({
-  send: ["send", "send message", "send prompt", "submit", "submit message", "ارسال", "ارسال پیام"],
-  newChat: ["new chat", "start new chat", "start a new chat", "new conversation", "گفتگوی جدید", "گفت‌وگوی جدید"],
-  model: ["model", "models", "select model", "select a model", "choose model", "choose a model", "change model", "انتخاب مدل"],
-  stop: ["stop", "stop generating", "stop generation", "stop response", "توقف", "توقف تولید"],
-  copy: ["copy", "copy response", "copy message", "کپی", "کپی پاسخ"]
+  send: ["send", "send message", "send prompt", "submit", "submit message", "\u0627\u0631\u0633\u0627\u0644", "\u0627\u0631\u0633\u0627\u0644 \u067e\u06cc\u0627\u0645"],
+  newChat: ["new chat", "start new chat", "start a new chat", "new conversation", "\u06af\u0641\u062a\u06af\u0648\u06cc \u062c\u062f\u06cc\u062f", "\u06af\u0641\u062a\u200c\u0648\u06af\u0648\u06cc \u062c\u062f\u06cc\u062f"],
+  model: ["model", "models", "select model", "select a model", "choose model", "choose a model", "change model", "\u0627\u0646\u062a\u062e\u0627\u0628 \u0645\u062f\u0644"],
+  stop: ["stop", "stop generating", "stop generation", "stop response", "\u062a\u0648\u0642\u0641", "\u062a\u0648\u0642\u0641 \u062a\u0648\u0644\u06cc\u062f"],
+  copy: ["copy", "copy response", "copy message", "\u06a9\u067e\u06cc", "\u06a9\u067e\u06cc \u067e\u0627\u0633\u062e"]
 })
 export const CONTROL_SELECTOR = 'input[type="radio"], label, [tabindex], textarea, [contenteditable="true"], button, select, [role="button"], [role="option"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="listbox"], [role="menu"], [role="radio"], [role="combobox"]'
 
@@ -107,15 +107,15 @@ export async function runInspection(siteId) {
   const profile = newProfileId()
   const terminal = createInterface({ input: stdin, output: stdout })
   try {
-    const context = await runtime.context(profile)
+    const context = await runtime.context(profile, { create: true })
     const page = context.pages()[0] || await context.newPage()
     await page.goto(site.url, { waitUntil: "domcontentloaded", timeout: 45_000 })
-    console.log("Temporary browser / مرورگر موقت. Do not sign in or enter real messages. No clicks or messages are automated. No cookies, values, raw labels, IDs, classes or chat text are exported.")
+    console.log("Temporary browser. Do not sign in or enter real messages. No clicks or messages are automated. No cookies, values, raw labels, IDs, classes or chat text are exported.")
     console.log("For focus-sensitive menus: type 10 and Enter here, then switch to the browser and open the model menu. Stay in the browser until capture finishes; return here after 10 seconds. No menu is opened/clicked by the tool.")
     console.log("First show the empty composer. After the first report, open the model menu on the site and take another report. Reports contain structural paths and fixed action hints only, NOT a verified chat map.")
     let snapshot = 0
     while (true) {
-      const answer = await terminal.question("Enter = report now; 1-30 = delayed report / ثبت با تأخیر; q = close / بستن: ")
+      const answer = await terminal.question("Enter = report now; 1-30 = delayed report; q = close: ")
       const command = inspectionCommand(answer)
       if (!command) { console.log("Use Enter, q, or a whole number from 1 to 30."); continue }
       if (command.close) break

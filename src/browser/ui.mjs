@@ -209,13 +209,33 @@ export function transcriptOf(messages) {
 // count an idle disabled control as evidence that generation has happened.
 export async function hasActiveGeneration(page, selector) {
   if (!selector) return false
-  const indicators = page.locator(selector).filter({ visible: true })
-  for (let index = 0; index < await indicators.count(); index++) {
-    if (await indicators.nth(index).isEnabled()) return true
-  }
-  return false
+  // Read the matched visible DOM in one snapshot. A live count() followed by
+  // nth().isEnabled() can wait for the entire action timeout when Stop hides
+  // between those calls, instead of simply observing the generation finish.
+  return page.locator(selector).filter({ visible: true }).evaluateAll((nodes) => nodes.some((node) => {
+    if (node.matches(":disabled")) return false
+    // Honour explicit ARIA state and inherited disabled groups, including an
+    // explicit false override. Walk shadow hosts as well as light-DOM parents.
+    for (let parent = node; parent; parent = parent.parentElement || parent.getRootNode()?.host) {
+      const state = parent.getAttribute("aria-disabled")
+      if (state === "true") return false
+      if (state === "false") break
+    }
+    return true
+  }))
 }
-export async function sendChat(page, site, selectors, { prompt, signal, timeoutMs = 120_000, expectedAnswers = 0, onSubmit }) {
+// Hash every prior visible final answer, not just the last one. Same-count
+// history replacement must not turn a follow-up into an unrelated website chat.
+// Read text locally only; never return it in a diagnostic or persist it.
+export async function assertAnswerHistory(page, selectors, hashes, { additional = 0 } = {}) {
+  const answers = page.locator(selectors.assistant).filter({ visible: true })
+  if (await answers.count() !== hashes.length + additional) throw new Error("BROWSER_CONVERSATION_CONFLICT")
+  for (let index = 0; index < hashes.length; index++) {
+    const hash = createHash("sha256").update((await answers.nth(index).innerText({ timeout: 5_000 })).trim()).digest("hex")
+    if (hash !== hashes[index]) throw new Error("BROWSER_CONVERSATION_CONFLICT")
+  }
+}
+export async function sendChat(page, site, selectors, { prompt, signal, timeoutMs = 120_000, expectedAnswers = 0, expectedAnswerHashes, onSubmit }) {
   signal?.throwIfAborted()
   await assertReady(page, site, selectors)
   if (await hasActiveGeneration(page, selectors.busy)) throw new Error("BROWSER_CONVERSATION_BUSY")
@@ -235,6 +255,12 @@ export async function sendChat(page, site, selectors, { prompt, signal, timeoutM
   }
   if (!await send.isEnabled()) throw new Error("BROWSER_SEND_DISABLED: finish site consent or sign-in manually")
   if (await hasActiveGeneration(page, selectors.busy)) throw new Error("BROWSER_CONVERSATION_BUSY")
+  // Filling a reactive composer may synchronously reveal a gate or restore an
+  // old thread, even when Send was already enabled. Recheck before marking the
+  // turn submitted; the debounce loop alone does not cover that path.
+  if (selectors.error && await page.locator(selectors.error).filter({ visible: true }).count()) throw new Error("BROWSER_SITE_ERROR")
+  if (await page.locator(selectors.assistant).filter({ visible: true }).count() !== expectedAnswers) throw new Error("BROWSER_CHAT_NOT_EMPTY")
+  if (expectedAnswerHashes) await assertAnswerHistory(page, selectors, expectedAnswerHashes)
   assertSite(page, site)
   signal?.throwIfAborted()
   // Exactly one submit. No retries or alternate provider fallback after a click.
@@ -265,9 +291,12 @@ export async function sendChat(page, site, selectors, { prompt, signal, timeoutM
           // The site may expose its error in the same render that hides Stop,
           // after the loop's initial error check. Do not return it as success.
           if (selectors.error && await page.locator(selectors.error).filter({ visible: true }).count()) throw new Error("BROWSER_SITE_ERROR: inspect the website; no retry was sent")
+          if (expectedAnswerHashes) await assertAnswerHistory(page, selectors, expectedAnswerHashes, { additional: 1 })
+          signal?.throwIfAborted()
+          assertSite(page, site)
           return text
         } else completionCandidate = null
-      }
+      } else completionCandidate = null
     } else if (await answers.count() > expectedAnswers + 1) {
       throw new Error("BROWSER_AMBIGUOUS_RESPONSE: more than one answer; refusing to guess")
     } else completionCandidate = null

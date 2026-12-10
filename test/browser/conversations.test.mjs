@@ -77,3 +77,60 @@ test("even no-ID repeats of a closed initial turn cannot silently create extra c
   expect(() => pool.find(identity(first, null))).toThrow("BROWSER_CONVERSATION_CLOSED")
   expect(pool.closedRequests.size).toBe(1)
 })
+
+test("conversation retains ordered answer hashes only, and clears them on retirement", async () => {
+  const { digest } = await import("../../src/browser/conversations.mjs")
+  const pool = new ConversationPool()
+  const entry = await completed(pool)
+  pool.complete(entry, messageKeys(follow), "second answer")
+  expect(entry.answerHashes).toEqual([digest("answer"), digest("second answer")])
+  expect(entry.answerHashes.length).toBe(entry.answers)
+  expect(entry.answerHash).toBe(entry.answerHashes.at(-1))
+  await pool.retire(entry)
+  expect(entry.answerHashes).toEqual([])
+  expect(entry.answer).toBe("")
+})
+
+test("a changed host ID or model cannot replay the same agent's uncertain turn", () => {
+  const pool = new ConversationPool()
+  const agent = "a".repeat(64)
+  pool.markUncertain(messageKeys(first), { agent })
+  for (const key of [null, "replacement-host-id"]) {
+    for (const model of ["model", "other-model"]) {
+      expect(() => pool.find({ ...identity(first, key), agent, model })).toThrow("BROWSER_TURN_UNCERTAIN")
+    }
+  }
+  expect(pool.find({ ...identity(first, "independent-host-id"), agent: "b".repeat(64) })).toBeNull()
+})
+
+test("closed no-ID request guards do not contaminate an independent agent namespace", async () => {
+  const pool = new ConversationPool()
+  const entry = await completed(pool, null)
+  await pool.retire(entry)
+  expect(() => pool.find(identity(first, null))).toThrow("BROWSER_CONVERSATION_CLOSED")
+  expect(pool.find({ ...identity(first, null), agent: "b".repeat(64) })).toBeNull()
+})
+
+test("all supplied conversation aliases must be independently valid and agree", () => {
+  const primary = { [CONVERSATION_HEADER]: "session-one" }
+  expect(() => conversationScope(new Headers({ ...primary, "x-opencode-session": "session-two" }))).toThrow("BROWSER_INVALID_CONVERSATION")
+  expect(() => conversationScope(new Headers({ ...primary, "x-opencode-session": "" }))).toThrow("BROWSER_INVALID_CONVERSATION")
+  for (const conversation_id of ["", false, 0, {}, "different"]) {
+    expect(() => conversationScope(new Headers(primary), { conversation_id })).toThrow("BROWSER_INVALID_CONVERSATION")
+  }
+  expect(conversationScope(new Headers({ ...primary, "x-opencode-session": "session-one" }), { conversation_id: "session-one" }).key).toBe("session-one")
+})
+
+test("ordinary host keys beginning conv- work without impersonating generated UUID conversation IDs", async () => {
+  const pool = new ConversationPool()
+  const entry = await completed(pool, "conv-host-session")
+  expect(pool.find(identity(follow, "conv-host-session")).entry).toBe(entry)
+  expect(() => pool.find(identity(first, "conv-11111111-1111-4111-8111-111111111111"))).toThrow("BROWSER_CONVERSATION_CLOSED")
+})
+
+test("an already completed explicit-ID cache can still be read without dispatch after uncertainty elsewhere", async () => {
+  const pool = new ConversationPool()
+  const entry = await completed(pool)
+  pool.markUncertain(messageKeys(first))
+  expect(pool.find(identity(first, entry.id)).cached).toBe(true)
+})

@@ -38,3 +38,21 @@ export function parseSiteCookies(text, site, now = Date.now() / 1000) {
     return { name: row.name, value: row.value, domain: row.domain, path, secure, httpOnly: row.httpOnly ?? false, sameSite, ...(expires === undefined ? {} : { expires }) }
   })
 }
+
+// A failed browser mutation/navigation can leave cookies or site storage
+// partially applied. Never combine a second file with that uncertain profile.
+// Parsing failures are safe to correct because no browser mutation occurred.
+export function createSiteCookieImporter(context, page, site) {
+  let attempted = false
+  return async (text) => {
+    if (attempted) throw new Error("COOKIE_IMPORT_RESTART_REQUIRED")
+    const cookies = parseSiteCookies(text, site)
+    attempted = true
+    try {
+      await context.addCookies(cookies)
+      await page.goto(site.url, { waitUntil: "domcontentloaded", timeout: 45_000 })
+    } catch {
+      throw new Error("COOKIE_IMPORT_RESTART_REQUIRED")
+    }
+  }
+}

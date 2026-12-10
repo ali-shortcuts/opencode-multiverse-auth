@@ -11,7 +11,11 @@
     "./index.mjs": "./index.mjs",
     "./plugin": "./dist/plugin.js",
     "./gateway": "./dist/gateway/server.js",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./harness": {
+      "types": "./src/browser/harness.d.mts",
+      "default": "./src/browser/harness.mjs"
+    }
   },
   "files": [
     "dist",
@@ -33,7 +37,8 @@
     "PROTOCOL-GEMMA.md",
     "PROTOCOL-T3.md",
     "docs",
-    "AGENTS.md"
+    "AGENTS.md",
+    "bin/multiverse-mcp.mjs"
   ],
   "keywords": [
     "opencode",
@@ -72,23 +77,24 @@
     "test:browser": "node --test test/browser/*.node.mjs"
   },
   "magpie": {
-    "name": "Multiverse · Browser only",
+    "name": "Multiverse \u00b7 Browser only",
     "icon": "https://app.infinall.ai/favicon.ico",
     "summary": {
-      "en": "Seven browser-only website connections. Browser/guest or own-site cookie import into isolated profiles, live UI model discovery and bounded conversation-ID tab reuse. Selector setup required.",
-      "fa": "هفت سایت فقط از طریق مرورگر: حالت مهمان/ورود یا واردکردن کوکی خود سایت به پروفایل جدا، کشف مدل UI و شناسه ثابت گفتگو با سقف تب. نیازمند نقشه رابط."
+      "en": "Seven browser-only website connections. Browser/guest or own-site cookie import into isolated profiles, live UI model discovery and bounded conversation-ID tab reuse. Selector setup required."
     },
     "maxConcurrency": 1
   },
   "bin": {
     "opencode-multiverse-auth": "./bin/opencode-multiverse-auth.mjs",
-    "opencode-multiverse-auth-doctor": "./bin/opencode-multiverse-auth.mjs"
+    "opencode-multiverse-auth-doctor": "./bin/opencode-multiverse-auth.mjs",
+    "opencode-multiverse-mcp": "./bin/multiverse-mcp.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.19.4",
     "typescript": "^5.9.3"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "playwright-core": "^1.65.2"
   }
 }
