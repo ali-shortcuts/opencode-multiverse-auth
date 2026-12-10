@@ -7,7 +7,8 @@ export type HarnessConnections = Partial<Record<SiteId, string>>;
 export const MAX_HARNESS_CALLS: 32;
 export function connectionsFile(): string;
 export function readHarnessConnections(file?: string): Readonly<HarnessConnections>;
-export function rememberConnection(site: SiteId, profile: string, file?: string): Promise<void>;
+export interface ConnectionSaveResult { cleanupPending: boolean }
+export function rememberConnection(site: SiteId, profile: string, file?: string): Promise<ConnectionSaveResult>;
 export class BrowserHarness {
   constructor(options?: { connections?: HarnessConnections });
   listSites(): Array<{ id: SiteId; name: string; connectionConfigured: boolean; mappingReady: boolean; liveChatVerified: false }>;

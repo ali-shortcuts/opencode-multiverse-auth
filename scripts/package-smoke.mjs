@@ -69,8 +69,10 @@ try {
 }
 
 const typeSmoke = resolve(consumer, "multiverse-harness-types.mts")
-await writeFile(typeSmoke, `import { BrowserHarness, type HarnessChat, MAX_HARNESS_CALLS } from "opencode-multiverse-auth/harness"
+await writeFile(typeSmoke, `import { BrowserHarness, type HarnessChat, MAX_HARNESS_CALLS, rememberConnection, type ConnectionSaveResult } from "opencode-multiverse-auth/harness"
 const harness = new BrowserHarness({ connections: {} })
+const save: Promise<ConnectionSaveResult> = rememberConnection("gemma", "11111111-1111-4111-8111-111111111111")
+void save.then(result => { const pending: boolean = result.cleanupPending; void pending })
 const call: HarnessChat = { site: "gemma", model: "ui-observed", agent: "reviewer", conversationId: "session", messages: [{ role: "user", content: "fixture" }] }
 const bound: 32 = MAX_HARNESS_CALLS
 void harness.chat(call)

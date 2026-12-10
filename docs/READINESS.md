@@ -2,7 +2,7 @@
 
 Date: 2026-12-09. **This is an experimental build, not a completed seven-site integration.** Browser launch, a model menu, synthetic tests and green CI do not establish a completed live conversation.
 
-**Latest local validation:** 467 unit tests / 45 files / 2372 assertions and **117 intercepted Chromium tests** pass, including manual website Google sign-in in the second host method and explicit local CLI/agent authorization. Browser-document, final-render, missing-map and model-selection guards remain covered. These do not change the live website evidence below. The [completion audit](SEVEN-SITE-COMPLETION-AUDIT.md) records each site's root cause, evidence limits, unavailable tests and next permitted action.
+**Latest local validation:** 475 unit tests / 46 files / 2406 assertions and **117 intercepted Chromium tests** pass, including manual website Google sign-in in the second host method and explicit local CLI/agent authorization. Browser-document, final-render, missing-map and model-selection guards remain covered. These do not change the live website evidence below. The [completion audit](SEVEN-SITE-COMPLETION-AUDIT.md) records each site's root cause, evidence limits, unavailable tests and next permitted action.
 
 Execution order, remaining TODOs and completion criteria are tracked in [COMPLETION-PLAN.md](COMPLETION-PLAN.md). That checklist does not promote unverified website or host paths to ready.
 
@@ -144,3 +144,7 @@ Host option two is now manual Google sign-in on the website, conditional on real
 ## Explicit CLI manual Google follow-up
 
 The local CLI now accepts `connect <site> --google` without rerouting to cookie import. Pending/cancelled/unavailable manual sign-in is not saved; bounded errors are preserved and cleanup is redacted. Intercepted fixtures test DOM-ready confirmation/cancellation with zero chat sends, not a real Google identity or installed-host login. The interactive desktop requirement, conditional Google availability, missing-map guards and all false liveChatVerified flags remain unchanged.
+
+## Connection registry commit/cleanup boundary
+
+A successful atomic rename is now kept distinct from registry cleanup. If lock release fails after the rename, the save returns cleanupPending, the CLI reports bounded BROWSER_CONNECTIONS_CLEANUP_PENDING and preserves the referenced profile. An uncertain close retains the lock rather than permitting concurrent writers. Rename/validation failures still preserve the prior registry and primary error without retry. This fixes a local persistence hazard; it adds no site selectors, login automation, live Google evidence or installed-host acceptance.

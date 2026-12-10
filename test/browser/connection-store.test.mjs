@@ -1,0 +1,112 @@
+import { test, expect } from "bun:test"
+import * as fs from "node:fs/promises"
+import { join } from "node:path"
+import { tmpdir } from "node:os"
+import { persistConnections } from "../../src/browser/connection-store.mjs"
+import { readHarnessConnections, rememberConnection } from "../../src/browser/harness.mjs"
+import { runConnection } from "../../src/browser/connection-command.mjs"
+
+const profile = "11111111-1111-4111-8111-111111111111"
+const other = "22222222-2222-4222-8222-222222222222"
+async function withFile(run) {
+  const root = await fs.mkdtemp(join(tmpdir(), "multiverse-store-"))
+  try { await run(join(root, "connections.json")) }
+  finally { await fs.rm(root, { recursive: true, force: true }) }
+}
+function closeFailureIO() {
+  return { ...fs, open: async (...args) => {
+    const handle = await fs.open(...args)
+    return { close: async () => { await handle.close(); throw new Error("private-descriptor-detail") } }
+  } }
+}
+
+test("registry returns a committed outcome after a successful atomic write and releases its lock", async () => {
+  await withFile(async (file) => {
+    expect(await rememberConnection("gemma", profile, file)).toEqual({ cleanupPending: false })
+    expect(readHarnessConnections(file).gemma).toBe(profile)
+    await expect(fs.stat(`${file}.lock`)).rejects.toHaveProperty("code", "ENOENT")
+    expect(await fs.readdir(join(file, ".."))).toEqual(["connections.json"])
+  })
+})
+
+test("post-commit close failure retains both the saved reference and a fail-closed lock", async () => {
+  await withFile(async (file) => {
+    const result = await persistConnections(file, () => ({ gemma: profile }), closeFailureIO())
+    expect(result).toEqual({ cleanupPending: true })
+    expect(readHarnessConnections(file).gemma).toBe(profile)
+    expect((await fs.stat(`${file}.lock`)).isFile()).toBe(true)
+    await expect(rememberConnection("duckai", other, file)).rejects.toThrow("BROWSER_CONNECTIONS_BUSY")
+    expect(readHarnessConnections(file).duckai).toBeUndefined()
+  })
+})
+
+test("post-commit lock-unlink failure is reported as pending cleanup, not a failed save", async () => {
+  await withFile(async (file) => {
+    const io = { ...fs, unlink: async (path) => {
+      if (path === `${file}.lock`) throw new Error("private-lock-path")
+      return fs.unlink(path)
+    } }
+    expect(await persistConnections(file, () => ({ gemma: profile }), io)).toEqual({ cleanupPending: true })
+    expect(readHarnessConnections(file).gemma).toBe(profile)
+    expect((await fs.stat(`${file}.lock`)).isFile()).toBe(true)
+  })
+})
+
+test("failed rename preserves the old registry and primary failure even when close also fails", async () => {
+  await withFile(async (file) => {
+    await rememberConnection("duckai", other, file)
+    const primary = new Error("fixture-rename-failed")
+    const io = { ...closeFailureIO(), rename: async () => { throw primary } }
+    let caught
+    try { await persistConnections(file, () => ({ gemma: profile }), io) } catch (error) { caught = error }
+    expect(caught).toBe(primary)
+    expect({ ...readHarnessConnections(file) }).toEqual({ duckai: other })
+    expect((await fs.readdir(join(file, ".."))).sort()).toEqual(["connections.json", "connections.json.lock"])
+  })
+})
+
+test("failed serialization does not overwrite the registry or strand a normally releasable lock", async () => {
+  await withFile(async (file) => {
+    await rememberConnection("duckai", other, file)
+    const cycle = {}; cycle.self = cycle
+    await expect(persistConnections(file, () => cycle)).rejects.toThrow()
+    expect({ ...readHarnessConnections(file) }).toEqual({ duckai: other })
+    expect(await fs.readdir(join(file, ".."))).toEqual(["connections.json"])
+  })
+})
+
+test("two concurrent registry saves merge under the lock or reject without a lost update", async () => {
+  await withFile(async (file) => {
+    const outcomes = await Promise.allSettled([rememberConnection("gemma", profile, file), rememberConnection("duckai", other, file)])
+    const saved = readHarnessConnections(file)
+    expect(outcomes.some((r) => r.status === "fulfilled")).toBe(true)
+    for (const [i, result] of outcomes.entries()) {
+      if (result.status === "fulfilled") expect(saved[i === 0 ? "gemma" : "duckai"]).toBe(i === 0 ? profile : other)
+      else expect(result.reason.message).toBe("BROWSER_CONNECTIONS_BUSY")
+    }
+  })
+})
+
+test("actual CLI registry integration preserves a committed profile on lock-close failure without leaking errors", async () => {
+  await withFile(async (file) => {
+    const removed = [], errors = [], calls = []
+    const result = await runConnection("gemma", "google", {
+      runtimeFactory: () => ({
+        authorize: async (mode) => { calls.push(mode); return { instructions: "fixture", url: "http://127.0.0.1:12345/fixture", callback: async () => ({ access: profile }) } },
+        dispose: async () => { calls.push("dispose") }
+      }),
+      saveConnection: async (site, id) => persistConnections(file, () => ({ [site]: id }), closeFailureIO()),
+      deleteProfile: async (...args) => removed.push(args),
+      log: () => {}, reportError: (message) => errors.push(message)
+    })
+    expect(result).toBe(1)
+    expect(calls).toEqual(["google", "dispose"])
+    expect(removed).toEqual([])
+    expect(readHarnessConnections(file).gemma).toBe(profile)
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toStartWith("BROWSER_CONNECTIONS_CLEANUP_PENDING:")
+    expect(errors[0]).toContain("Connection reference was saved")
+    expect(errors[0]).not.toContain("private-descriptor-detail")
+    expect(errors[0]).not.toContain(file)
+  })
+})
