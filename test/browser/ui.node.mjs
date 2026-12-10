@@ -186,6 +186,72 @@ test("composer covered for 3 s still sends (trial click tolerates slow hydration
     assert.equal(submissions.length, 1)
   } finally { await context.close() }
 })
+// Round 3 (2026-12-10): Gemma completion rule, verified in sendChat
+// (src/browser/ui.mjs). A turn completes only when (i) a NEW assistant
+// element appears (visible count grows to exactly expectedAnswers + 1),
+// AND (ii) Stop was seen busy and then detached, AND (iii) the text is
+// stable 300 ms. Evidence: two turns on the SAME model give assistant
+// count 2, not 1 (texts ["OK\n", "OK\n"]; round-2's count of 1 was a
+// model-switch artifact), and a Test-shaped "hi" probe FALSE-COMPLETED
+// at 2,389 ms on stale turn-2 text ("OK") with the count stuck at 2 and
+// no new reply started. Stability of the last-assistant text alone is
+// never completion. No Gemma selector change is justified: all pins held.
+async function gemmaFixture({ noNewAnswer = false, preExisting = 0 } = {}) {
+  const gemma = siteById("gemma")
+  const context = await browser.newContext()
+  const submissions = []
+  await context.exposeBinding("recordSubmit", (_source, entry) => submissions.push(entry))
+  await context.route("**/*", (route) => {
+    if (route.request().url() === gemma.url) return route.fulfill({ contentType: "text/html", body: `<!doctype html><meta charset="utf-8">
+  <button aria-label="Start a new chat from the sidebar">New chat</button>
+  <textarea></textarea><button aria-label="Send message">Send</button>
+  <button aria-label="Stop generating" hidden>Stop</button>
+  <section id="answers">${"<div class=\"chat-markdown bg-transparent text-foreground\">OK</div>".repeat(preExisting)}</section>
+  <script>
+  document.querySelector('[aria-label="Start a new chat from the sidebar"]').onclick=()=>{ document.getElementById('answers').replaceChildren(); };
+  document.querySelector('[aria-label="Send message"]').onclick=()=>{
+    window.recordSubmit?.({prompt:document.querySelector('textarea').value});
+    const stop=document.querySelector('[aria-label^="Stop"]');
+    stop.hidden=false;
+    if (!${noNewAnswer}) {
+      const answer=document.createElement('div'); answer.className='chat-markdown bg-transparent text-foreground'; answer.textContent='par'; document.getElementById('answers').append(answer);
+      setTimeout(()=>{ answer.textContent='OK'; stop.hidden=true; },350);
+    } else setTimeout(()=>{ stop.hidden=true; },350);
+  };
+  </script>` })
+    return route.abort()
+  })
+  const page = await context.newPage()
+  await page.goto(gemma.url)
+  return { context, page, submissions }
+}
+test("gemma same-model two turns grow the assistant count 1 to 2, both replies OK", async () => {
+  const { context, page, submissions } = await gemmaFixture()
+  const gemma = siteById("gemma")
+  try {
+    const first = await sendChat(page, gemma, gemma.selectors, { prompt: "hi", timeoutMs: 5000 })
+    assert.equal(first, "OK")
+    assert.equal(await page.locator(gemma.selectors.assistant).filter({ visible: true }).count(), 1)
+    const second = await sendChat(page, gemma, gemma.selectors, { prompt: "hi", timeoutMs: 5000, expectedAnswers: 1 })
+    assert.equal(second, "OK")
+    assert.equal(await page.locator(gemma.selectors.assistant).filter({ visible: true }).count(), 2)
+    assert.deepEqual(await page.locator(gemma.selectors.assistant).filter({ visible: true }).evaluateAll((nodes) => nodes.map((node) => node.innerText)), ["OK", "OK"])
+    assert.equal(submissions.length, 2)
+  } finally { await context.close() }
+})
+test("gemma stale turn-2 text never completes when no new element appears", async () => {
+  // Test-shaped probe: two prior turns left two stable "OK" answers and
+  // the site shows Stop briefly, then hides it, but starts no new reply
+  // (count stays 2, no new POST beyond the one submit). The stable stale
+  // text must time out, not return "OK" as the new turn's answer.
+  const { context, page, submissions } = await gemmaFixture({ noNewAnswer: true, preExisting: 2 })
+  const gemma = siteById("gemma")
+  try {
+    await assert.rejects(sendChat(page, gemma, gemma.selectors, { prompt: "hi", timeoutMs: 800, expectedAnswers: 2 }), /BROWSER_RESPONSE_TIMEOUT/)
+    assert.equal(submissions.length, 1)
+    assert.equal(await page.locator(gemma.selectors.assistant).filter({ visible: true }).count(), 2)
+  } finally { await context.close() }
+})
 test("old answer must be cleared by new-chat control before sending", async () => {
   const { context, page, submissions } = await fixture()
   try {

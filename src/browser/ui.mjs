@@ -334,6 +334,14 @@ export async function sendChat(page, site, selectors, { prompt, signal, timeoutM
     const busy = await hasActiveGeneration(page, selectors.busy)
     sawBusy ||= busy
     if (busy) completionCandidate = null
+    // Completion needs all three, never stable text alone. Live Gemma
+    // 2026-12-10: a Test-shaped "hi" probe false-completed at 2,389 ms
+    // on stale turn-2 text ("OK") with the assistant count stuck at 2
+    // and no new reply started. The count must grow to exactly
+    // expectedAnswers + 1 (a NEW element), a terminal state must hold
+    // (busy seen and then detached, or an explicit done marker), and
+    // the text must hold 300 ms. A stable last-answer text with a
+    // stuck count is a stalled turn, not a completion.
     const answers = page.locator(selectors.assistant).filter({ visible: true })
     if (await answers.count() === expectedAnswers + 1) {
       const answer = answers.nth(expectedAnswers)
