@@ -170,6 +170,26 @@ test("shared-page successful model probes do not collide across models, includin
   expect(() => pool.find({ ...identity(first, "other"), model: "model-10" })).toThrow("BROWSER_TURN_UNCERTAIN")
 })
 
+test("discarding a first request rejected before Send releases its reusable scope without recording it closed", async () => {
+  const pool = new ConversationPool({ sharedPage: true })
+  const shared = page()
+  const initial = identity(first, "safe-preflight-retry")
+  const entry = await pool.create(shared, initial)
+  await pool.discardUnsubmitted(entry)
+  expect(pool.entries.size).toBe(0)
+  expect(pool.usedScopes.size).toBe(0)
+  expect(pool.closedRequests.size).toBe(0)
+  expect(shared.closed).toBe(false)
+  expect(pool.find(initial)).toBeNull()
+  const retry = await pool.create(shared, initial)
+  expect(retry.scope).toBe(entry.scope)
+  retry.submitted = true
+  await expect(pool.discardUnsubmitted(retry)).rejects.toThrow("BROWSER_CONVERSATION_CONFLICT")
+  expect(pool.entries.has(retry.id)).toBe(true)
+  retry.submitted = false
+  await pool.discardUnsubmitted(retry)
+})
+
 test("shared-page idle expiry retires metadata without closing the connected page", async () => {
   let now = 0
   const pool = new ConversationPool({ sharedPage: true, idleMs: 50, clock: () => now })
