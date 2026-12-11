@@ -143,7 +143,22 @@ export async function discoverUIModels(page, site, selectors) {
     try {
       await openModelPicker(page, selectors)
       rows = await page.locator(selectors.modelOptions).filter({ visible: true }).evaluateAll((options, attribute) => options
-        .filter((option) => !option.disabled && option.getAttribute("aria-disabled") !== "true")
+        .filter((option) => {
+          // Disabled/hidden semantics can be inherited from the containing
+          // group, not just attached to the option itself. A disabled model
+          // must not enter the host catalogue, and aria-hidden/inert content
+          // is not a selectable UI model even if it still has a visible box.
+          let ariaDisabledOverridden = false
+          for (let node = option; node; node = node.parentElement || node.getRootNode()?.host) {
+            if (node.matches(":disabled") || node.hasAttribute("inert") || node.getAttribute("aria-hidden") === "true") return false
+            if (!ariaDisabledOverridden) {
+              const state = node.getAttribute("aria-disabled")
+              if (state === "true") return false
+              if (state === "false") ariaDisabledOverridden = true
+            }
+          }
+          return true
+        })
         .map((option) => ({
           value: attribute === "text" ? option.innerText.replace(/\s+/g, " ").trim() : option.getAttribute(attribute),
           name: option.innerText.split(/\r?\n/).map((line) => line.trim()).find(Boolean)
@@ -197,7 +212,20 @@ async function exactModelOption(options, selectors, model) {
     const value = selectors.modelIdAttribute === "text" ? (await option.innerText()).replace(/\s+/g, " ").trim() : await option.getAttribute(selectors.modelIdAttribute)
     if (value === model.value) matches.push(option)
   }
-  if (matches.length !== 1 || !await matches[0].isEnabled()) throw new Error("BROWSER_MODEL_UNAVAILABLE")
+  if (matches.length !== 1) throw new Error("BROWSER_MODEL_UNAVAILABLE")
+  const selectable = await matches[0].evaluate((option) => {
+    let ariaDisabledOverridden = false
+    for (let node = option; node; node = node.parentElement || node.getRootNode()?.host) {
+      if (node.matches(":disabled") || node.hasAttribute("inert") || node.getAttribute("aria-hidden") === "true") return false
+      if (!ariaDisabledOverridden) {
+        const state = node.getAttribute("aria-disabled")
+        if (state === "true") return false
+        if (state === "false") ariaDisabledOverridden = true
+      }
+    }
+    return true
+  })
+  if (!selectable || !await matches[0].isEnabled()) throw new Error("BROWSER_MODEL_UNAVAILABLE")
   return matches[0]
   })
 }

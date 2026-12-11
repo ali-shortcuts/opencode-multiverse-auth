@@ -397,6 +397,35 @@ test("custom model picker uses stable attributes, filters locked/hidden options"
     assert.equal(await page.locator("#picker").getAttribute("data-selected"), "two")
   } finally { await context.close() }
 })
+test("custom picker excludes inherited disabled and accessibility-hidden options and rechecks before selection", async () => {
+  const { context, page } = await fixture()
+  const custom = { ...selectors, modelSelect: undefined, modelTrigger: "#nested-picker", modelOptions: '[role="option"]', modelIdAttribute: "data-model-id" }
+  try {
+    await page.locator("body").evaluate((node) => {
+      node.insertAdjacentHTML("beforeend", `<button id="nested-picker">Models</button><section id="nested-options" hidden>
+        <fieldset disabled><button role="option" data-model-id="fieldset">Disabled fieldset model</button></fieldset>
+        <div aria-disabled="true"><button role="option" data-model-id="disabled-group">Disabled group model</button></div>
+        <div aria-hidden="true"><button role="option" data-model-id="hidden-group">Hidden group model</button></div>
+        <div inert><button role="option" data-model-id="inert-group">Inert group model</button></div>
+        <div><button role="option" data-model-id="enabled">Enabled model</button></div>
+      </section>`)
+      const menu = document.getElementById("nested-options")
+      const trigger = document.getElementById("nested-picker")
+      trigger.onclick = () => { menu.hidden = false; trigger.setAttribute("aria-expanded", "true") }
+      document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") { menu.hidden = true; trigger.setAttribute("aria-expanded", "false") }
+      })
+      window.nestedOptionClicks = 0
+      menu.querySelectorAll('[role="option"]').forEach((option) => option.onclick = () => window.nestedOptionClicks++)
+    })
+    const models = await discoverModels(page, site, custom)
+    assert.deepEqual([...models.values()].map(({ name }) => name), ["Enabled model"])
+    const enabled = [...models.values()][0]
+    await page.locator('[data-model-id="enabled"]').evaluate((option) => option.parentElement.setAttribute("aria-disabled", "true"))
+    await assert.rejects(selectModel(page, custom, enabled), /BROWSER_MODEL_UNAVAILABLE/)
+    assert.equal(await page.evaluate(() => window.nestedOptionClicks), 0)
+  } finally { await context.close() }
+})
 test("a duplicate model identifier fails discovery instead of silently aliasing models", async () => {
   const { context, page } = await fixture()
   try {
