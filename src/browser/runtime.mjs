@@ -1,8 +1,8 @@
 import { chromium } from "playwright-core"
 import { siteById, selectorMap, requireChatMapping, manualGoogleStatus } from "./sites.mjs"
-import { navigateSite, navigationFailureCode } from "./navigation.mjs"
+import { navigateSite, navigationFailureCode, navigationFailureMessage } from "./navigation.mjs"
 import { newProfileId, profilePath, validProfileId, removeProfile } from "./profiles.mjs"
-import { assertReady, freshChat, discoverModels, selectModel, sendChat, transcriptOf, assertAnswerHistory, observeAuthenticatedSession } from "./ui.mjs"
+import { assertReady, freshChat, discoverModels, selectModel, sendChat, transcriptOf, assertAnswerHistory, observeAuthenticatedSession, describeSessionObservation } from "./ui.mjs"
 import { confirmationPage } from "./confirmation.mjs"
 import { createSiteCookieImporter, parseSiteCookies } from "./cookies.mjs"
 import { ConversationPool, messageKeys, validConversationKey } from "./conversations.mjs"
@@ -76,7 +76,7 @@ export class BrowserRuntime {
     this.starting.set(profile, opening)
     return opening
   }
-  async authorize(mode = "browser") {
+  async authorize(mode = "browser", inlineCookies) {
     if (!["browser", "cookies", "google", "cookie-paste"].includes(mode)) throw new Error("INVALID_BROWSER_AUTH_MODE")
     if (this.disposed) throw new Error("BROWSER_RUNTIME_CLOSED")
     if (this.authorization) {
@@ -105,7 +105,16 @@ export class BrowserRuntime {
         throw new Error("BROWSER_MAPPING_REQUIRED: this path cannot confirm a connection until a reviewed chat map is implemented; no browser was opened and no profile was created; see docs/BROWSER-MAPPING.md")
       }
     }
-    const opening = mode === "cookie-paste" ? this.#authorizeCookiePaste() : this.#authorizeFresh(mode)
+    // Inline cookie paste (owner rule): when the host passes the pasted
+    // export with the call, the whole export is validated BEFORE any
+    // browser launch or profile creation. Invalid text throws here with
+    // no pending setup, no helper server and no browser. A host that
+    // passes nothing keeps the loopback helper-page flow below.
+    const inline = mode === "cookie-paste" && typeof inlineCookies === "string"
+    if (inline) parseSiteCookies(inlineCookies, this.site)
+    const opening = mode === "cookie-paste"
+      ? inline ? this.#authorizeInlineCookiePaste(inlineCookies) : this.#authorizeCookiePaste()
+      : this.#authorizeFresh(mode)
     const pending = this.authorization = { mode, opening }
     const release = () => { if (this.authorization === pending) this.authorization = null }
     // Retain the same flow until its callback settles, including startup and
@@ -194,6 +203,80 @@ export class BrowserRuntime {
       instructions: mappingRequired
         ? "Cookie entry is step 1 for this site: paste your own selected-site JSON cookie export into the empty local field, never into host credentials or chat. No website browser or Google is opened by selecting this method. Only a valid own-site export starts the isolated browser on the authenticated site so the map can be observed. Confirming reports what the live page shows; it does not connect chat. Chat stays unavailable until a reviewed map exists. This method never clicks Google or falls back to browser login."
         : "Paste your own selected-site JSON cookie export into the empty local field, never into host credentials or chat. No website browser or Google is opened by selecting this method. Only a valid own-site export starts the isolated browser; cookies are applied before visiting the fixed website. This method never clicks Google or falls back to browser login. Confirm only after usable chat/models are visible.",
+      callback: () => completed
+    }
+  }
+  async #authorizeInlineCookiePaste(text) {
+    // No helper server, no helper URL, no browser opened for entry: the
+    // host already collected the paste (the method's password prompt) and
+    // passed it here. The export was validated in authorize() before any
+    // launch; this method applies it once into a fresh profile and runs
+    // the same validate/observe logic as the helper path's validate().
+    let mappingRequired = false
+    try { requireChatMapping(this.selectors) } catch { mappingRequired = true }
+    const profile = newProfileId()
+    let context
+    const cleanup = async () => {
+      if (context) await context.close().catch(() => {})
+      this.cataloguePages.delete(profile)
+      this.catalogues.delete(profile)
+      await removeProfile(this.site.id, profile).catch(() => {})
+    }
+    // A single shared promise: the pending-setup wrapper's immediate
+    // callback call and the host's Finish call await the same one
+    // attempt. One mutation only, one profile, no second import. The
+    // work starts here, after validation in authorize(); the flow is
+    // returned at once, so the host's authorize call is not held by it.
+    const completed = (async () => {
+      if (this.disposed) throw new Error("BROWSER_RUNTIME_CLOSED")
+      try {
+        context = await this.context(profile, { create: true })
+        if (this.disposed) { await cleanup(); throw new Error("BROWSER_RUNTIME_CLOSED") }
+        const page = context.pages()[0] || await context.newPage()
+        await createSiteCookieImporter(context, page, this.site)(text)
+        if (this.disposed) { await cleanup(); throw new Error("BROWSER_RUNTIME_CLOSED") }
+      } catch (error) {
+        await cleanup()
+        if (error?.message === "COOKIE_IMPORT_RESTART_REQUIRED") {
+          const access = navigationFailureMessage(error.browserAccessCode)
+          throw new Error(`${access ? `${access} ` : ""}Cookie import could not finish safely. Cancel and start a new connection with a fresh profile; no second import can be applied to this profile.`)
+        }
+        throw error
+      }
+      // Same validate/observe logic as the helper path's validate().
+      for (const candidate of context.pages()) {
+        if (new URL(candidate.url()).origin !== new URL(this.site.url).origin) continue
+        if (mappingRequired) {
+          try {
+            const observed = await observeAuthenticatedSession(candidate)
+            // Cookie-first: the session is established but chat still
+            // requires a reviewed map. Report the observation directly
+            // and never finish as a connection. There is no helper page
+            // to keep the session open for inspection, so the fresh
+            // profile is removed after the observation is captured.
+            await cleanup()
+            return { type: "failed", error: `BROWSER_MAPPING_REQUIRED: Cookie session established, but chat is unavailable until a reviewed chat map is configured. ${describeSessionObservation(observed)} No chat was sent.` }
+          } catch {}
+          continue
+        }
+        try {
+          const models = await discoverModels(candidate, this.site, this.selectors)
+          this.cataloguePages.set(profile, candidate)
+          this.catalogues.set(profile, models)
+          return { type: "success", access: profile, refresh: `browser:${this.site.id}`, expires: 0, method: "cookie-paste" }
+        } catch {}
+      }
+      await cleanup()
+      throw new Error("BROWSER_NOT_READY")
+    })()
+    completed.catch(() => {})
+    return {
+      // Empty URL: Magpie opens no browser for a sign-in with no page
+      // (its openError is a no-op without a URL) and its waiting box
+      // shows these instructions instead of a link line. The host's
+      // Finish call invokes this callback and completes the sign-in.
+      url: "", method: "auto",
+      instructions: "Applying your pasted cookies in the plugin's isolated browser and discovering models. No helper page was opened and no browser link is needed; this sign-in finishes on its own.",
       callback: () => completed
     }
   }

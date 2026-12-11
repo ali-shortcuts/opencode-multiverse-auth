@@ -343,3 +343,75 @@ test("cookie mutation failure cannot accept a second paste or navigate as guest"
     await cancel(runtime, flow)
   }, "gemma")
 })
+
+test("inline cookie paste refuses invalid, Google-domain, expired and oversize pastes before any launch", async () => {
+  await fixture(async (runtime, seen) => {
+    const pastes = [
+      ["invalid-json", "COOKIE_IMPORT_INVALID"],
+      ["", "COOKIE_IMPORT_INVALID"],
+      [JSON.stringify([{ name: "session", value: "fixture-only", domain: "accounts.google.com" }]), "COOKIE_IMPORT_GOOGLE_NOT_ALLOWED"],
+      [JSON.stringify([{ name: "session", value: "fixture-only", domain: "gemmaai.online", expires: 1 }]), "COOKIE_IMPORT_EXPIRED"],
+      ["x".repeat(64 * 1024 + 1), "COOKIE_IMPORT_INVALID"],
+    ]
+    for (const [text, code] of pastes) {
+      await expect(runtime.authorize("cookie-paste", text)).rejects.toThrow(code)
+    }
+    expect(seen.opened).toBe(0)
+    expect(seen.navigations).toEqual([])
+    expect(seen.added).toEqual([])
+    expect(runtime.helpers.size).toBe(0)
+    expect(runtime.authorization).toBeUndefined()
+    // Refusals leave no pending setup: the helper-page fallback still works.
+    const flow = await runtime.authorize("cookie-paste")
+    expect(flow.url).toContain("http://127.0.0.1:")
+    await cancel(runtime, flow)
+  }, "gemma")
+})
+
+test("inline cookie paste on a mapped site starts the browser once and fails closed without a helper when discovery cannot run", async () => {
+  await fixture(async (runtime, seen) => {
+    const value = JSON.stringify([{ name: "session", value: "fixture-only", domain: "gemmaai.online", path: "/", secure: true, httpOnly: true, sameSite: "lax" }])
+    const flow = await runtime.authorize("cookie-paste", value)
+    expect(flow.url).toBe("")
+    expect(flow.method).toBe("auto")
+    expect(flow.instructions).toContain("No helper page was opened")
+    expect(runtime.helpers.size).toBe(0)
+    // The mocked page has no editable composer, so discovery cannot run:
+    // the inline attempt fails closed instead of connecting.
+    await expect(flow.callback()).rejects.toThrow("BROWSER_NOT_READY")
+    expect(seen.opened).toBe(1)
+    expect(seen.added).toHaveLength(1)
+    expect(seen.navigations).toEqual(["https://gemmaai.online/chat"])
+    expect(seen.closed).toBe(1)
+    expect(runtime.catalogues.size).toBe(0)
+    expect(runtime.authorization).toBeNull()
+  }, "gemma")
+})
+
+test("inline cookie paste for a missing map returns the observation directly and never connects", async () => {
+  await fixture(async (runtime, seen) => {
+    const value = JSON.stringify([{ name: "session", value: "fixture-only", domain: "app.infinall.ai", path: "/", secure: true, httpOnly: true, sameSite: "lax" }])
+    const flow = await runtime.authorize("cookie-paste", value)
+    expect(flow.url).toBe("")
+    expect(flow.method).toBe("auto")
+    expect(runtime.helpers.size).toBe(0)
+    const result = await flow.callback()
+    expect(result.type).toBe("failed")
+    expect(result.error).toContain("BROWSER_MAPPING_REQUIRED")
+    expect(result.error).toContain("Observed in the authenticated page: composer yes, send yes, new chat no, model picker no")
+    expect(result.error).toContain("No chat was sent")
+    expect(result.error).not.toContain("fixture-only")
+    expect(seen.opened).toBe(1)
+    expect(seen.added).toHaveLength(1)
+    expect(seen.navigations).toEqual(["https://app.infinall.ai/"])
+    expect(seen.closed).toBe(1)
+    expect(runtime.catalogues.size).toBe(0)
+    expect(runtime.authorization).toBeNull()
+    // The callback is the same single attempt: a second call returns the same observation.
+    expect(await flow.callback()).toEqual(result)
+    // The pending record was released: a fresh inline paste starts a new profile.
+    const next = await runtime.authorize("cookie-paste", value)
+    expect((await next.callback()).type).toBe("failed")
+    expect(seen.opened).toBe(2)
+  }, "infinall")
+})

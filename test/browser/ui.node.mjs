@@ -196,13 +196,14 @@ test("composer covered for 3 s still sends (trial click tolerates slow hydration
 // at 2,389 ms on stale turn-2 text ("OK") with the count stuck at 2 and
 // no new reply started. Stability of the last-assistant text alone is
 // never completion. No Gemma selector change is justified: all pins held.
-async function gemmaFixture({ noNewAnswer = false, preExisting = 0 } = {}) {
+async function gemmaFixture({ noNewAnswer = false, preExisting = 0, picker = false } = {}) {
   const gemma = siteById("gemma")
   const context = await browser.newContext()
   const submissions = []
   await context.exposeBinding("recordSubmit", (_source, entry) => submissions.push(entry))
   await context.route("**/*", (route) => {
     if (route.request().url() === gemma.url) return route.fulfill({ contentType: "text/html", body: `<!doctype html><meta charset="utf-8">
+  ${picker ? `<button aria-haspopup="menu" aria-expanded="false">Gemma 4 26B</button><div id="menu" hidden><button role="menuitem">Gemma 4 26B</button><button role="menuitem">GPT-5.4 Mini</button></div>` : ""}
   <button aria-label="Start a new chat from the sidebar">New chat</button>
   <textarea></textarea><button aria-label="Send message">Send</button>
   <button aria-label="Stop generating" hidden>Stop</button>
@@ -218,6 +219,11 @@ async function gemmaFixture({ noNewAnswer = false, preExisting = 0 } = {}) {
       setTimeout(()=>{ answer.textContent='OK'; stop.hidden=true; },350);
     } else setTimeout(()=>{ stop.hidden=true; },350);
   };
+  ${picker ? `
+  const trigger=document.querySelector('[aria-haspopup="menu"]');
+  trigger.onclick=()=>{ document.getElementById('menu').hidden=false; trigger.setAttribute('aria-expanded','true'); };
+  document.querySelectorAll('[role="menuitem"]').forEach((item)=>item.onclick=()=>{ trigger.textContent=item.textContent; trigger.setAttribute('aria-expanded','false'); document.getElementById('menu').hidden=true; });
+  document.addEventListener('keydown',(event)=>{ if (event.key==='Escape') { document.getElementById('menu').hidden=true; trigger.setAttribute('aria-expanded','false'); } });` : ""}
   </script>` })
     return route.abort()
   })
@@ -543,6 +549,32 @@ test("cookie connection seeds only its isolated browser, discovers models and sa
     assert.equal(JSON.stringify(credential).includes("synthetic-import"), false)
     assert.equal(credential.method, "cookies")
     assert.equal(credential.refresh, "browser:duckai")
+  } finally { await runtime.dispose(); await context.close() }
+})
+test("inline cookie paste returns no URL and connects a mapped site from the passed paste", async () => {
+  // Inline path (owner rule): the host passes the paste with the call, so
+  // no helper server is started and no browser is opened for entry. The
+  // fixture page is served by route interception; no live site is loaded.
+  const { context } = await gemmaFixture({ picker: true })
+  const runtime = new BrowserRuntime("gemma")
+  runtime.context = async () => context
+  try {
+    const value = JSON.stringify([{ name: "fixture_session", value: "synthetic-inline", domain: "gemmaai.online", path: "/", secure: true, httpOnly: true, sameSite: "lax" }])
+    const flow = await runtime.authorize("cookie-paste", value)
+    assert.equal(flow.url, "")
+    assert.equal(flow.method, "auto")
+    assert.match(flow.instructions, /No helper page was opened/)
+    assert.equal(runtime.helpers.size, 0)
+    const credential = await flow.callback()
+    assert.equal(credential.type, "success")
+    assert.equal(credential.method, "cookie-paste")
+    assert.equal(credential.refresh, "browser:gemma")
+    assert.equal(typeof credential.access, "string")
+    assert.equal(runtime.catalogues.get(credential.access).size, 2)
+    assert.equal(JSON.stringify(credential).includes("synthetic-inline"), false)
+    // The callback is the same single attempt: a second call returns the same credential.
+    assert.deepEqual(await flow.callback(), credential)
+    assert.equal(runtime.authorization, null)
   } finally { await runtime.dispose(); await context.close() }
 })
 test("invalid model never evicts an existing valid conversation at capacity", async () => {
