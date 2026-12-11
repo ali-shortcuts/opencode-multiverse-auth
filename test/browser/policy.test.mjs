@@ -245,3 +245,62 @@ test("host option two invokes cookie entry, never Google", async () => {
     expect(modes).toEqual(["arena", "gemma", "askai", "g4f", "t3-chat"].map((id) => [id, "cookie-paste"]))
   } finally { BrowserRuntime.prototype.authorize = original }
 })
+
+test("cookie-paste method declares one password prompt for the inline paste", async () => {
+  for (const site of SITES) {
+    const plugin = await defineBrowserProvider(site.id)({})
+    try {
+      const method = plugin.auth.methods[1]
+      expect(method.prompts).toHaveLength(1)
+      const prompt = method.prompts[0]
+      expect(prompt.key).toBe("cookies")
+      expect(prompt.type).toBe("password")
+      expect(prompt.message).toContain("Paste your own selected-site JSON cookie export")
+      expect(prompt.message).not.toContain("Google")
+      expect(typeof prompt.placeholder).toBe("string")
+      expect(prompt.placeholder.length).toBeGreaterThan(0)
+      expect(typeof prompt.validate).toBe("function")
+      expect(prompt.validate("invalid-json")).toContain("Invalid own-site JSON cookie export")
+      expect(prompt.validate("invalid-json")).not.toContain("invalid-json")
+      const domain = new URL(site.url).hostname
+      expect(prompt.validate(JSON.stringify([{ name: "session", value: "fixture-only", domain }]))).toBeNull()
+      expect(prompt.validate(JSON.stringify([{ name: "session", value: "fixture-only", domain, expires: 1 }]))).toContain("A cookie has expired")
+      const google = prompt.validate(JSON.stringify([{ name: "session", value: "fixture-only", domain: "accounts.google.com" }]))
+      expect(google).toContain("Google cookies are never accepted")
+      expect(google).not.toContain("fixture-only")
+      // The browser/guest method asks nothing: guest entry is unchanged.
+      expect(plugin.auth.methods[0].prompts).toBeUndefined()
+    } finally { await plugin.dispose() }
+  }
+})
+
+test("cookie-paste authorize passes the host's inputs through to the runtime", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "multiverse-inline-paste-")))
+  const previous = process.env.MULTIVERSE_BROWSER_DIR
+  process.env.MULTIVERSE_BROWSER_DIR = root
+  const plugin = await defineBrowserProvider("gemma")({}, { executablePath: "/nonexistent" })
+  try {
+    const value = JSON.stringify([{ name: "session", value: "fixture-only", domain: "gemmaai.online", path: "/", secure: true, httpOnly: true, sameSite: "lax" }])
+    // The inputs object is unwrapped: a broken pass-through would fail
+    // validation before launch, but a valid paste reaches the launch.
+    const flow = await plugin.auth.methods[1].authorize({ cookies: value })
+    expect(flow.url).toBe("")
+    await expect(flow.callback()).rejects.toThrow("BROWSER_LAUNCH_FAILED")
+    // A raw string is accepted the same way.
+    const raw = await plugin.auth.methods[1].authorize(value)
+    expect(raw.url).toBe("")
+    await expect(raw.callback()).rejects.toThrow("BROWSER_LAUNCH_FAILED")
+    // An invalid paste is refused before launch either way.
+    await expect(plugin.auth.methods[1].authorize({ cookies: "invalid-json" })).rejects.toThrow("COOKIE_IMPORT_INVALID")
+    await expect(plugin.auth.methods[1].authorize("invalid-json")).rejects.toThrow("COOKIE_IMPORT_INVALID")
+    // No argument keeps the helper-page fallback.
+    const helper = await plugin.auth.methods[1].authorize()
+    expect(helper.url).toContain("http://127.0.0.1:")
+    await expect(plugin.auth.methods[1].authorize()).resolves.toBe(helper)
+  } finally {
+    await plugin.dispose()
+    if (previous === undefined) delete process.env.MULTIVERSE_BROWSER_DIR
+    else process.env.MULTIVERSE_BROWSER_DIR = previous
+    await rm(root, { recursive: true, force: true })
+  }
+})

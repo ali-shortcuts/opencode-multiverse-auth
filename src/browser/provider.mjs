@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { BrowserRuntime, profileOf } from "./runtime.mjs"
+import { parseSiteCookies } from "./cookies.mjs"
 import { siteById, requireChatMapping } from "./sites.mjs"
 import { readBridgeBody } from "./request-body.mjs"
 import { optionsForSite } from "./config.mjs"
@@ -29,6 +30,23 @@ function modelRecords(models) {
     // Unknown website limits are not represented as verified provider limits.
     modalities: { input: ["text"], output: ["text"] }
   }]))
+}
+// Prompt-time check for the cookie-paste method's inline field. The
+// host calls this before accepting the answer, so an invalid paste is
+// refused with no browser launch at all. Row-level detail only (row
+// index + rule), never a cookie name, domain value, or value — the same
+// detail the helper page reports.
+function cookiePastePromptError(value, site) {
+  try { parseSiteCookies(value, site); return null }
+  catch (error) {
+    const rowDetail = typeof error?.rowIndex === "number" && typeof error?.rule === "string"
+      ? ` Cookie row ${error.rowIndex + 1}: ${error.rule}. No cookie name or value is shown.`
+      : ""
+    if (error?.message === "COOKIE_IMPORT_GOOGLE_NOT_ALLOWED") return `Google cookies are never accepted.${rowDetail}`
+    if (error?.message === "COOKIE_IMPORT_WRONG_SITE") return `Cookies must belong to this site.${rowDetail}`
+    if (error?.message === "COOKIE_IMPORT_EXPIRED") return `A cookie has expired.${rowDetail}`
+    return "Invalid own-site JSON cookie export. Paste only your own selected-site JSON export."
+  }
 }
 export function responseFor(text, model, stream, conversationId) {
   const headers = conversationId ? { [CONVERSATION_HEADER]: conversationId, "cache-control": "no-store" } : { "cache-control": "no-store" }
@@ -95,7 +113,25 @@ export function defineBrowserProvider(siteId) {
           authorize: () => runtime.authorize("browser")
         }, {
           type: "oauth", label: `Paste own site cookies · empty local field${mappingRequired ? " · session first, chat map pending" : ""}`,
-          authorize: () => runtime.authorize("cookie-paste")
+          // Inline paste (owner rule): a prompting host asks this
+          // method's prompts one at a time and passes the answers to
+          // authorize(); Magpie passes inputs only when prompts are
+          // declared (host.js authorize), so this declaration is what
+          // makes the inline path reachable there. One password prompt
+          // (typed unseen) carries the own-site JSON export; the plugin
+          // validates it before any launch. Hosts that pass nothing keep
+          // the loopback helper-page flow. The value is never stored,
+          // logged or echoed by the plugin; it transits the host's own
+          // input channel in the inline path, which the plugin cannot
+          // control — see AGENTS.md.
+          prompts: [{
+            key: "cookies",
+            type: "password",
+            message: "Paste your own selected-site JSON cookie export",
+            placeholder: "[{\"name\": \"session\", \"value\": \"...\", \"domain\": \"...\"}]",
+            validate: (value) => cookiePastePromptError(value, site)
+          }],
+          authorize: (inputs) => runtime.authorize("cookie-paste", typeof inputs === "string" ? inputs : inputs?.cookies)
         }],
         async loader(getAuth) {
           return {
