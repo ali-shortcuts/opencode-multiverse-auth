@@ -3,17 +3,25 @@ import { mkdtemp, realpath, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { BrowserRuntime } from "../../src/browser/runtime.mjs"
+import { manualGoogleStatus, siteById } from "../../src/browser/sites.mjs"
 
 async function fixture(check, siteId = "duckai") {
   const runtime = new BrowserRuntime(siteId)
   const previous = process.env.MULTIVERSE_BROWSER_DIR
   const root = await realpath(await mkdtemp(join(tmpdir(), "multiverse-auth-reuse-")))
   process.env.MULTIVERSE_BROWSER_DIR = root
-  const seen = { opened: 0, closed: 0, navigations: [], profiles: [] }
+  const seen = { opened: 0, closed: 0, navigations: [], profiles: [], added: [] }
   runtime.context = async (profile) => {
     seen.opened++
     seen.profiles.push(profile)
-    return { pages: () => [{ goto: async (url) => { seen.navigations.push(url); return { status: () => 200 } } }], close: async () => { seen.closed++ } }
+    const target = siteById(siteId)
+    const counts = { textarea: 1, 'button[type="submit"]': 1 }
+    const page = {
+      url: () => target.url,
+      goto: async (url) => { seen.navigations.push(url); return { status: () => 200 } },
+      locator: (selector) => ({ filter: () => ({ count: async () => counts[selector] ?? 0 }) })
+    }
+    return { pages: () => [page], addCookies: async (rows) => { seen.added.push(rows) }, close: async () => { seen.closed++ }, once: () => {}, off: () => {} }
   }
   try { await check(runtime, seen) }
   finally {
@@ -56,6 +64,34 @@ test("switching connection methods cannot open another profile while a flow is p
     const cookies = await runtime.authorize("cookies")
     expect(seen.opened).toBe(2)
     expect(seen.navigations).toEqual(["https://duck.ai/"])
+    await cancel(runtime, cookies)
+  })
+})
+
+for (const mode of ["google", "cookies"]) {
+  test(`unmapped askai ${mode} path fails fast with BROWSER_MAPPING_REQUIRED before any profile`, async () => {
+    // Two-path gap G2/G4: a google/cookie path must never create a profile
+    // and launch a browser for a connection that cannot confirm. AskAI is
+    // unmapped but Google is offered (if-offered), so the Google check
+    // passes and the map check is what fails — before any launch.
+    await fixture(async (runtime, seen) => {
+      await expect(runtime.authorize(mode)).rejects.toThrow("BROWSER_MAPPING_REQUIRED")
+      await expect(runtime.authorize(mode)).rejects.toThrow("no browser was opened and no profile was created")
+      expect(seen.opened).toBe(0)
+      expect(seen.navigations).toEqual([])
+      expect(runtime.helpers.size).toBe(0)
+      expect(runtime.authorization).toBeUndefined()
+    }, "askai")
+  })
+}
+
+test("mode-switch error names the pending mode and the requested mode", async () => {
+  await fixture(async (runtime) => {
+    const flow = await runtime.authorize("browser")
+    await expect(runtime.authorize("cookies")).rejects.toThrow("BROWSER_SIGN_IN_IN_PROGRESS: a browser connection is already pending; finish or cancel it before starting a cookies connection")
+    await cancel(runtime, flow)
+    const cookies = await runtime.authorize("cookies")
+    await expect(runtime.authorize("browser")).rejects.toThrow("BROWSER_SIGN_IN_IN_PROGRESS: a cookies connection is already pending; finish or cancel it before starting a browser connection")
     await cancel(runtime, cookies)
   })
 })
@@ -125,7 +161,7 @@ test("manual Google opens only the website, reuses pending setup and exposes no 
   }, "gemma")
 })
 
-for (const id of ["duckai", "infinall"]) {
+for (const id of ["duckai", "g4f", "infinall"]) {
   test(`${id} manual Google does not invent support or open a replacement cookie flow`, async () => {
     await fixture(async (runtime, seen) => {
       await expect(runtime.authorize("google")).rejects.toThrow("BROWSER_GOOGLE_NOT_AVAILABLE")
@@ -135,23 +171,97 @@ for (const id of ["duckai", "infinall"]) {
   })
 }
 
-for (const id of ["duckai", "arena", "infinall"]) {
-  test(`${id} cookie entry opens only an empty local field; missing maps block import before launch`, async () => {
+test("duckai manual Google names the site and its two real methods, before any launch", async () => {
+  await fixture(async (runtime, seen) => {
+    await expect(runtime.authorize("google")).rejects.toThrow("BROWSER_GOOGLE_NOT_AVAILABLE: Duck.ai does not offer Continue with Google; use guest access or paste own site cookies instead")
+    expect(seen.opened).toBe(0)
+    expect(seen.navigations).toEqual([])
+    expect(runtime.helpers.size).toBe(0)
+    expect(runtime.authorization).toBeUndefined()
+  }, "duckai")
+})
+
+test("g4f manual Google names the site and its two real methods, before any launch", async () => {
+  await fixture(async (runtime, seen) => {
+    await expect(runtime.authorize("google")).rejects.toThrow("BROWSER_GOOGLE_NOT_AVAILABLE: G4F Chat does not offer Continue with Google; use guest access or paste own site cookies instead")
+    expect(seen.opened).toBe(0)
+    expect(seen.navigations).toEqual([])
+    expect(runtime.helpers.size).toBe(0)
+    expect(runtime.authorization).toBeUndefined()
+  }, "g4f")
+})
+
+test("gemma manual Google stays if-offered: Continue with Google lives in the Login dialog", () => {
+  // Live 2026-12-10, guest-only Playwright: no Google button/link on the
+  // guest page itself, but the visible "Login" button opens a "Sign in to
+  // Gemma AI" dialog containing a visible "Continue with Google" button
+  // (never clicked). So Google is offered — behind Login — and the plugin
+  // must keep the manual-click path, never auto-click either button.
+  expect(manualGoogleStatus("gemma")).toBe("if-offered")
+  expect(manualGoogleStatus("duckai")).toBe("not-offered")
+  expect(manualGoogleStatus("g4f")).toBe("not-offered")
+})
+
+test("duckai cookie entry accepts own-site JSON now that the live map is complete", async () => {
+  // Live assistant evidence 2026-12-10 (owner DevTools): requireChatMapping
+  // passes for Duck.ai, so the map gate no longer disables cookie entry.
+  // Validation is unchanged: site-only duck.ai JSON, one mutation only.
+  await fixture(async (runtime, seen) => {
+    const added = []
+    const old = runtime.context
+    runtime.context = async (...args) => { const context = await old(...args); context.addCookies = async (rows) => { added.push(rows) }; return context }
+    const flow = await runtime.authorize("cookie-paste")
+    const send = (cookies) => fetch(`${flow.url}/cookies`, { method: "POST", headers: { origin: new URL(flow.url).origin }, body: new URLSearchParams({ cookies }) })
+    expect(seen.opened).toBe(0)
+    expect((await send("invalid-json")).status).toBe(409)
+    expect((await send(JSON.stringify([{ name: "session", value: "fixture", domain: "accounts.google.com" }]))).status).toBe(409)
+    expect(seen.opened).toBe(0)
+    const value = JSON.stringify([{ name: "session", value: "fixture-only", domain: "duck.ai" }])
+    expect((await send(value)).status).toBe(200)
+    expect(seen.opened).toBe(1)
+    expect(added).toHaveLength(1)
+    expect(seen.navigations).toEqual(["https://duck.ai/"])
+    expect((await send(value)).status).toBe(409)
+    expect(added).toHaveLength(1)
+    expect(await (await fetch(flow.url)).text()).not.toContain("fixture-only")
+    await cancel(runtime, flow)
+    expect(seen.closed).toBe(1)
+  }, "duckai")
+})
+
+for (const id of ["arena", "infinall"]) {
+  test(`${id} cookie entry is step 1 for a missing map: valid paste opens the session, confirm reports the observation and never connects`, async () => {
     await fixture(async (runtime, seen) => {
       const flow = await runtime.authorize("cookie-paste")
       expect((await runtime.authorize("cookie-paste")).url).toBe(flow.url)
       await expect(runtime.authorize("browser")).rejects.toThrow("BROWSER_SIGN_IN_IN_PROGRESS")
       const html = await (await fetch(flow.url)).text()
       expect(html).toContain('<textarea id="site-cookies"')
-      expect(html).toContain(' disabled></textarea>')
+      expect(html).not.toContain(' disabled></textarea>')
       expect(html).not.toContain('type="file"')
+      expect(html).toContain("Cookie entry is step 1")
       expect(seen.opened).toBe(0)
-      const response = await fetch(`${flow.url}/cookies`, { method: "POST", headers: { origin: new URL(flow.url).origin }, body: new URLSearchParams({ cookies: "private-not-parsed" }) })
-      expect(response.status).toBe(409)
-      expect(await response.text()).not.toContain("private-not-parsed")
+      const send = (cookies) => fetch(`${flow.url}/cookies`, { method: "POST", headers: { origin: new URL(flow.url).origin }, body: new URLSearchParams({ cookies }) })
+      expect((await send("private-not-parsed")).status).toBe(409)
+      expect(await (await send("private-not-parsed")).text()).not.toContain("private-not-parsed")
       expect(seen.opened).toBe(0)
+      const domain = id === "arena" ? "arena.ai" : "app.infinall.ai"
+      const value = JSON.stringify([{ name: "session", value: "fixture-only", domain, path: "/", secure: true, httpOnly: true, sameSite: "lax" }])
+      expect((await send(value)).status).toBe(200)
+      expect(seen.opened).toBe(1)
+      expect(seen.added).toHaveLength(1)
+      expect(seen.navigations).toEqual([siteById(id).url])
+      expect((await send(value)).status).toBe(409)
+      expect(seen.added).toHaveLength(1)
+      const observed = await fetch(flow.url, { method: "POST", headers: { origin: new URL(flow.url).origin } })
+      expect(observed.status).toBe(409)
+      const text = await observed.text()
+      expect(text).toContain("BROWSER_MAPPING_REQUIRED")
+      expect(text).toContain("Observed in the authenticated page: composer yes, send yes, new chat no, model picker no")
+      expect(text).toContain("No chat was sent")
+      expect(runtime.catalogues.size).toBe(0)
       await cancel(runtime, flow)
-      expect(seen.closed).toBe(0)
+      expect(seen.closed).toBe(1)
     }, id)
   })
 }
@@ -232,4 +342,96 @@ test("cookie mutation failure cannot accept a second paste or navigate as guest"
     expect(seen.navigations).toEqual([])
     await cancel(runtime, flow)
   }, "gemma")
+})
+
+test("inline cookie paste refuses invalid, Google-domain, expired and oversize pastes before any launch", async () => {
+  await fixture(async (runtime, seen) => {
+    const pastes = [
+      ["invalid-json", "COOKIE_IMPORT_INVALID"],
+      ["", "COOKIE_IMPORT_INVALID"],
+      [JSON.stringify([{ name: "session", value: "fixture-only", domain: "accounts.google.com" }]), "COOKIE_IMPORT_GOOGLE_NOT_ALLOWED"],
+      [JSON.stringify([{ name: "session", value: "fixture-only", domain: "gemmaai.online", expires: 1 }]), "COOKIE_IMPORT_EXPIRED"],
+      ["x".repeat(64 * 1024 + 1), "COOKIE_IMPORT_INVALID"],
+    ]
+    for (const [text, code] of pastes) {
+      await expect(runtime.authorize("cookie-paste", text)).rejects.toThrow(code)
+    }
+    expect(seen.opened).toBe(0)
+    expect(seen.navigations).toEqual([])
+    expect(seen.added).toEqual([])
+    expect(runtime.helpers.size).toBe(0)
+    expect(runtime.authorization).toBeUndefined()
+    // Refusals leave no pending setup: the helper-page fallback still works.
+    const flow = await runtime.authorize("cookie-paste")
+    expect(flow.url).toContain("http://127.0.0.1:")
+    await cancel(runtime, flow)
+  }, "gemma")
+})
+
+test("inline cookie paste on a mapped site starts the browser once and fails closed without a helper when discovery cannot run", async () => {
+  await fixture(async (runtime, seen) => {
+    const value = JSON.stringify([{ name: "session", value: "fixture-only", domain: "gemmaai.online", path: "/", secure: true, httpOnly: true, sameSite: "lax" }])
+    const flow = await runtime.authorize("cookie-paste", value)
+    expect(flow.url).toBe("")
+    expect(flow.method).toBe("auto")
+    expect(flow.instructions).toContain("No helper page was opened")
+    expect(runtime.helpers.size).toBe(0)
+    // The mocked page has no editable composer, so discovery cannot run:
+    // the inline attempt fails closed instead of connecting.
+    await expect(flow.callback()).rejects.toThrow("BROWSER_NOT_READY")
+    expect(seen.opened).toBe(1)
+    expect(seen.added).toHaveLength(1)
+    expect(seen.navigations).toEqual(["https://gemmaai.online/chat"])
+    expect(seen.closed).toBe(1)
+    expect(runtime.catalogues.size).toBe(0)
+    expect(runtime.authorization).toBeNull()
+  }, "gemma")
+})
+
+test("inline cookie paste for a missing map returns the observation directly and never connects", async () => {
+  await fixture(async (runtime, seen) => {
+    const value = JSON.stringify([{ name: "session", value: "fixture-only", domain: "app.infinall.ai", path: "/", secure: true, httpOnly: true, sameSite: "lax" }])
+    const flow = await runtime.authorize("cookie-paste", value)
+    expect(flow.url).toBe("")
+    expect(flow.method).toBe("auto")
+    expect(runtime.helpers.size).toBe(0)
+    const result = await flow.callback()
+    expect(result.type).toBe("failed")
+    expect(result.error).toContain("BROWSER_MAPPING_REQUIRED")
+    expect(result.error).toContain("Observed in the authenticated page: composer yes, send yes, new chat no, model picker no")
+    expect(result.error).toContain("No chat was sent")
+    expect(result.error).not.toContain("fixture-only")
+    expect(seen.opened).toBe(1)
+    expect(seen.added).toHaveLength(1)
+    expect(seen.navigations).toEqual(["https://app.infinall.ai/"])
+    expect(seen.closed).toBe(1)
+    expect(runtime.catalogues.size).toBe(0)
+    expect(runtime.authorization).toBeNull()
+    // The callback is the same single attempt: a second call returns the same observation.
+    expect(await flow.callback()).toEqual(result)
+    // The pending record was released: a fresh inline paste starts a new profile.
+    const next = await runtime.authorize("cookie-paste", value)
+    expect((await next.callback()).type).toBe("failed")
+    expect(seen.opened).toBe(2)
+  }, "infinall")
+})
+
+test("Infinall value-only paste reaches one browser import without claiming missing-map chat readiness", async () => {
+  await fixture(async (runtime, seen) => {
+    const value = "fixtureHeader.fixturePayload.fixtureSignature"
+    const flow = await runtime.authorize("cookie-paste", value)
+    expect(flow.url).toBe("")
+    const result = await flow.callback()
+    expect(seen.opened).toBe(1)
+    expect(seen.added).toHaveLength(1)
+    expect(seen.added[0][0].name).toBe("refresh_token")
+    expect(seen.added[0][0].value).toBe(value)
+    expect(seen.added[0][0].httpOnly).toBe(true)
+    expect(seen.navigations).toEqual(["https://app.infinall.ai/"])
+    expect(result.type).toBe("failed")
+    expect(result.error).toContain("BROWSER_MAPPING_REQUIRED")
+    expect(JSON.stringify(result)).not.toContain(value)
+    expect(await flow.callback()).toEqual(result)
+    expect(seen.opened).toBe(1)
+  }, "infinall")
 })

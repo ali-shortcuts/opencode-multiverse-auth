@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { BrowserRuntime, profileOf } from "./runtime.mjs"
+import { parseSiteCookies } from "./cookies.mjs"
 import { siteById, requireChatMapping } from "./sites.mjs"
 import { readBridgeBody } from "./request-body.mjs"
 import { optionsForSite } from "./config.mjs"
@@ -11,6 +12,7 @@ const CODES = new Set([
   "BROWSER_GOOGLE_NOT_AVAILABLE", "BROWSER_CONNECTIONS_CLEANUP_PENDING",
   "BROWSER_ACCESS_DENIED", "BROWSER_RATE_LIMITED", "BROWSER_SITE_UNAVAILABLE", "BROWSER_NAVIGATION_TIMEOUT", "BROWSER_NAVIGATION_FAILED",
   "BROWSER_RUNTIME_CLOSED", "BROWSER_SIGN_IN_IN_PROGRESS", "BROWSER_PROFILE_UNAVAILABLE", "BROWSER_MAPPING_REQUIRED", "BROWSER_LAYOUT_CHANGED", "BROWSER_UI_TIMEOUT", "BROWSER_CONTROL_OBSTRUCTED", "BROWSER_LOGIN_REQUIRED", "BROWSER_TEXT_ONLY",
+  "COOKIE_IMPORT_GOOGLE_NOT_ALLOWED", "COOKIE_IMPORT_NAME_REQUIRED",
   "BROWSER_SEND_DISABLED", "BROWSER_CHAT_NOT_EMPTY", "BROWSER_SITE_ERROR", "BROWSER_AMBIGUOUS_RESPONSE",
   "BROWSER_RESPONSE_TIMEOUT", "BROWSER_MODEL_UNAVAILABLE", "BROWSER_CATALOGUE_UNAVAILABLE",
   "BROWSER_CATALOGUE_AMBIGUOUS", "BROWSER_TRANSCRIPT_TOO_LARGE", "BROWSER_USER_TURN_REQUIRED",
@@ -28,6 +30,24 @@ function modelRecords(models) {
     // Unknown website limits are not represented as verified provider limits.
     modalities: { input: ["text"], output: ["text"] }
   }]))
+}
+// Prompt-time check for the cookie-paste method's inline field. The
+// host calls this before accepting the answer, so an invalid paste is
+// refused with no browser launch at all. Row-level detail only (row
+// index + rule), never a cookie name, domain value, or value — the same
+// detail the helper page reports.
+function cookiePastePromptError(value, site) {
+  try { parseSiteCookies(value, site); return null }
+  catch (error) {
+    const rowDetail = typeof error?.rowIndex === "number" && typeof error?.rule === "string"
+      ? ` Cookie row ${error.rowIndex + 1}: ${error.rule}. No cookie name or value is shown.`
+      : ""
+    if (error?.message === "COOKIE_IMPORT_NAME_REQUIRED") return "The pasted value has no cookie name. Copy the selected site's cookie name too and use name=value, or paste its JSON export. Cookie names are not guessed for this site."
+    if (error?.message === "COOKIE_IMPORT_GOOGLE_NOT_ALLOWED") return `Google cookies are never accepted.${rowDetail}`
+    if (error?.message === "COOKIE_IMPORT_WRONG_SITE") return `Cookies must belong to this site.${rowDetail}`
+    if (error?.message === "COOKIE_IMPORT_EXPIRED") return `A cookie has expired.${rowDetail}`
+    return "Invalid own-site cookie paste. A value alone has no cookie name. Paste it as name=value (for example session=...) or paste the JSON export."
+  }
 }
 export function responseFor(text, model, stream, conversationId) {
   const headers = conversationId ? { [CONVERSATION_HEADER]: conversationId, "cache-control": "no-store" } : { "cache-control": "no-store" }
@@ -90,11 +110,32 @@ export function defineBrowserProvider(siteId) {
         // that the website gives this plugin a Google OAuth client.
         methods: [{
           type: "oauth",
-          label: `${mappingRequired ? "Open website setup (chat map missing)" : "Connect website"} · ${site.id === "duckai" ? "Guest (no registration)" : "isolated browser"}`,
+          label: `${mappingRequired ? "Open website setup (chat map missing)" : "Connect website"} · ${(site.id === "duckai" || site.id === "gemma") ? "Guest (no registration)" : "isolated browser"}`,
           authorize: () => runtime.authorize("browser")
         }, {
-          type: "oauth", label: `Paste own site cookies · empty local field${mappingRequired ? " · unavailable (chat map missing)" : ""}`,
-          authorize: () => runtime.authorize("cookie-paste")
+          type: "oauth", label: `Paste own site cookies · empty local field${mappingRequired ? " · session first, chat map pending" : ""}`,
+          // Inline paste (owner rule): a prompting host asks this
+          // method's prompts one at a time and passes the answers to
+          // authorize(); Magpie passes inputs only when prompts are
+          // declared (host.js authorize), so this declaration is what
+          // makes the inline path reachable there. One password prompt
+          // (typed unseen) carries the own-site cookie paste — plain
+          // name=value, or the JSON export; the plugin validates it
+          // before any launch. Hosts that pass nothing keep
+          // the loopback helper-page flow. The value is never stored,
+          // logged or echoed by the plugin; it transits the host's own
+          // input channel in the inline path, which the plugin cannot
+          // control — see AGENTS.md.
+          prompts: [{
+            key: "cookies",
+            type: "password",
+            message: site.id === "infinall"
+              ? "Paste your own selected-site cookie (Infinall refresh_token value alone, name=value, or JSON export)"
+              : "Paste your own selected-site cookie (name=value, or the JSON export)",
+            placeholder: site.id === "infinall" ? "refresh_token=... (or its value alone)" : "session=...",
+            validate: (value) => cookiePastePromptError(value, site)
+          }],
+          authorize: (inputs) => runtime.authorize("cookie-paste", typeof inputs === "string" ? inputs : inputs?.cookies)
         }],
         async loader(getAuth) {
           return {
@@ -122,7 +163,15 @@ export function defineBrowserProvider(siteId) {
                 return responseFor(result.text, body.model, body.stream === true, result.conversationId)
               } catch (error) {
                 const code = safeFailure(error)
-                return Response.json({ error: { code, message: `${code}. Check the browser window and selector mapping; no automatic retry was sent.`, type: "browser_bridge_error" } }, {
+                // Surface only allowlisted diagnostic tags: the staged UI
+                // wait (ui.mjs) and the runtime stage (runtime.mjs). Raw
+                // browser text can contain selectors, URLs or page content
+                // and is never returned. Untagged failures keep the generic
+                // message, so no new detail leaks by default.
+                const uiStage = /^BROWSER_UI_TIMEOUT: ([a-z0-9-]+)$/.exec(String(error?.message || ""))?.[1]
+                const browserStage = typeof error?.browserStage === "string" && /^[a-z-]+$/.test(error.browserStage) ? error.browserStage : null
+                const detail = [uiStage, browserStage ? `stage ${browserStage}` : null].filter(Boolean).join(" ")
+                return Response.json({ error: { code, message: `${code}${detail ? `: ${detail}` : ""}. Check the browser window and selector mapping; no automatic retry was sent.`, type: "browser_bridge_error" } }, {
                   status: code === "BROWSER_LOGIN_REQUIRED" ? 401 : code === "BROWSER_CANCELLED" ? 499 : code === "INVALID_MESSAGES" || code === "BROWSER_TEXT_ONLY" || code === "BROWSER_UNSUPPORTED_PARAMETER" || code === "BROWSER_INVALID_CONVERSATION" ? 400 : code.startsWith("BROWSER_CONVERSATION_") || code === "BROWSER_TURN_UNCERTAIN" || code === "BROWSER_CONTROL_OBSTRUCTED" ? 409 : 502
                 })
               }

@@ -1,11 +1,12 @@
 import { createServer } from "node:http"
 import { randomBytes } from "node:crypto"
 import { MAX_COOKIE_BYTES } from "./cookies.mjs"
+import { describeSessionObservation } from "./ui.mjs"
 import { navigationFailureMessage } from "./navigation.mjs"
 
 // Browser sign-in receives an empty confirmation only. The explicitly chosen
 // cookie-import flows accept bounded own-site text or a legacy file on loopback.
-export async function confirmationPage({ label, timeoutMs = 300_000, validate, importCookies, mappingRequired = false, guestOnly = false, manualGoogle = false, pasteCookies = false }) {
+export async function confirmationPage({ label, timeoutMs = 300_000, validate, importCookies, mappingRequired = false, guestOnly = false, manualGoogle = false, pasteCookies = false, cookieFirst = false }) {
   if (manualGoogle && importCookies || pasteCookies && typeof importCookies !== "function") throw new Error("INVALID_BROWSER_AUTH_MODE")
   const nonce = randomBytes(32).toString("hex")
   const route = `/${nonce}`
@@ -37,19 +38,19 @@ export async function confirmationPage({ label, timeoutMs = 300_000, validate, i
     }
     if (req.method === "GET" && !isImport && !isCancel) {
       res.setHeader("Content-Type", "text/html; charset=utf-8")
-      const mappingNotice = mappingRequired ? `<h2>Chat integration not configured</h2><p>BROWSER_MAPPING_REQUIRED: This is not a Google sign-in error. ${pasteCookies ? "No website browser has been started by this cookie-entry method." : "The website browser is open for sign-in and inspection only."} This is not a successful plugin connection. Configure a selector map using docs/BROWSER-MAPPING.md, then cancel and restart the connection. Repeated sign-in or cookie import will not fix the missing map.</p>` : ""
+      const mappingNotice = mappingRequired ? `<h2>Chat integration not configured</h2><p>BROWSER_MAPPING_REQUIRED: This is not a Google sign-in error. ${pasteCookies && cookieFirst ? "Cookie entry is step 1: a valid own-site paste starts the isolated browser on the authenticated site so the map can be observed from the live page." : pasteCookies ? "No website browser has been started by this cookie-entry method." : "The website browser is open for sign-in and inspection only."} This is not a successful plugin connection. Configure a selector map using docs/BROWSER-MAPPING.md, then cancel and restart the connection. Repeated sign-in or cookie import will not fix the missing map.</p>` : ""
       const cookieForm = pasteCookies
-        ? `<h2>Paste own site cookies</h2><p>Only your own selected-site JSON cookie export, up to 64 KiB. Never paste Google cookies or another person's session. No website browser is started until a valid export is accepted. Cookies stay in the isolated local browser, not host credentials or an HTTP client.${mappingRequired ? " Import is disabled because the chat map is missing; cookies cannot repair it." : ""}</p><form method="post" action="${route}/cookies" autocomplete="off"><label for="site-cookies">Site cookies (JSON)</label><textarea id="site-cookies" name="cookies" rows="8" cols="60" autocomplete="off" spellcheck="false" required${mappingRequired ? " disabled" : ""}></textarea><button type="submit"${mappingRequired ? " disabled" : ""}>Apply cookies and open website</button></form>`
+        ? `<h2>Paste own site cookies</h2><p>Only your own selected-site cookie, up to 64 KiB — paste it as name=value, or as a JSON cookie export. Never paste Google cookies or another person's session. No website browser is started until a valid paste is accepted. Cookies stay in the isolated local browser, not host credentials or an HTTP client.${mappingRequired ? cookieFirst ? " Cookie entry is step 1 for this site: the paste establishes the authenticated session so the map can be observed; it does not enable chat." : " Import is disabled because the chat map is missing; cookies cannot repair it." : ""}</p><form method="post" action="${route}/cookies" autocomplete="off"><label for="site-cookies">Site cookies</label><textarea id="site-cookies" name="cookies" rows="8" cols="60" autocomplete="off" spellcheck="false" required${mappingRequired && !cookieFirst ? " disabled" : ""}></textarea><button type="submit"${mappingRequired && !cookieFirst ? " disabled" : ""}>Apply cookies and open website</button></form>`
         : importCookies ? mappingRequired
         ? `<h2>Cookie import unavailable</h2><p>Cookie import is unavailable until the chat map is configured. No cookie file is needed or accepted in this setup-only state. Do not extract cookies or repeat Google sign-in to fix BROWSER_MAPPING_REQUIRED. Cancel this setup; a reviewed chat map must be implemented before either connection method can succeed.</p>`
         : `<h2>Import your own site-session cookies</h2><p>Choose a JSON cookie export for this site only. Never upload Google cookies or another person's session. The file is imported only into the local isolated browser, not saved in host credentials or sent to a remote API. Prefer browser sign-in if unsure.</p><form method="post" action="${route}/cookies" enctype="multipart/form-data"><input type="file" name="cookies" accept=".json,application/json" required><button>Import into local browser</button></form>` : ""
       if (pasteCookies) {
-        res.end(`<!doctype html><meta charset="utf-8"><title>Site cookie entry</title><h1>${label}: site cookie entry</h1>${mappingRequired ? '<p role="status">BROWSER_MAPPING_REQUIRED: Chat integration is incomplete. Cookie entry and confirmation are disabled; cookies cannot repair a missing map. No website browser was opened.</p>' : ""}${cookieForm}<form method="post" action="${route}"><button type="submit"${mappingRequired ? " disabled" : ""}>Confirm session and discover models</button></form><form method="post" action="${route}/cancel"><button type="submit">Cancel connection</button></form><p>Confirmation reads usable chat/models without sending a chat. Import alone does not prove a valid session. This local page expires after five minutes; no cookie value is echoed or saved in host credentials.</p>`)
+        res.end(`<!doctype html><meta charset="utf-8"><title>Site cookie entry</title><h1>${label}: site cookie entry</h1>${mappingRequired ? cookieFirst ? '<p role="status">BROWSER_MAPPING_REQUIRED: Chat integration is incomplete. Cookie entry is accepted as step 1: it establishes the authenticated session so the map can be observed. Confirming reports what the live page shows; it does not connect chat.</p>' : '<p role="status">BROWSER_MAPPING_REQUIRED: Chat integration is incomplete. Cookie entry and confirmation are disabled; cookies cannot repair a missing map. No website browser was opened.</p>' : ""}${cookieForm}<form method="post" action="${route}"><button type="submit"${mappingRequired && !cookieFirst ? " disabled" : ""}>Confirm session and discover models</button></form><form method="post" action="${route}/cancel"><button type="submit">Cancel connection</button></form><p>${mappingRequired && cookieFirst ? "Confirmation observes the authenticated page without sending a chat and reports what is visible. Import alone does not prove a valid session." : "Confirmation reads usable chat/models without sending a chat. Import alone does not prove a valid session."} This local page expires after five minutes; no cookie value is echoed or saved in host credentials.</p>`)
         return
       }
       const googleNotice = manualGoogle ? `<h2>Manual Google sign-in</h2><p>Click the website's Google option yourself, only if the website offers it. Complete sign-in manually in the isolated website browser, not on this helper page. The plugin does not click Google, collect Google passwords, intercept tokens or import cookies for this method. If Google is not offered, cancel; no guest or cookie fallback is started. Confirmation checks usable chat and models, not Google identity. ${mappingRequired ? "The chat map is still missing; Google sign-in cannot repair it or enable confirmation." : "After manual sign-in, open the site's text chat and return here to confirm."}</p>` : ""
       const sessionNotice = `<p>The isolated website browser manages its own session cookies. No cookie extraction or re-import is needed for browser sign-in. This does not import your personal Chrome session, bypass website login, or supply a missing chat map.</p>`
-      const access = pasteCookies ? "Paste your selected-site JSON cookies in the empty field. The isolated website browser starts only after a valid import; Google is not opened or clicked by this method." : mappingRequired
+      const access = pasteCookies ? "Paste your selected-site cookie in the empty field, as name=value or as a JSON export. The isolated website browser starts only after a valid import; Google is not opened or clicked by this method." : mappingRequired
         ? `Do not sign in or import cookies to repair this missing map. ${guestOnly ? "Guest access does not require Google, but cannot supply the missing chat map." : "Website login is separate from plugin mapping."}`
         : importCookies
           ? "Import your own site file below first. The separate fresh browser can remain blank until import; then check the website and complete any required consent manually. Import may still reach a website login gate; it does not guarantee a valid session."
@@ -71,8 +72,10 @@ export async function confirmationPage({ label, timeoutMs = 300_000, validate, i
         return
       }
       // A missing map is already known before looking at any uploaded file.
-      // Reject both methods before parsing or mutating a browser session.
-      if (mappingRequired) {
+      // Reject both methods before parsing or mutating a browser session —
+      // except the cookie-first paste flow, where a validated paste is
+      // step 1 toward observing the map from the authenticated page.
+      if (mappingRequired && !(pasteCookies && cookieFirst)) {
         recovery(res, 409, "BROWSER_MAPPING_REQUIRED: No cookie input can repair a missing chat map. Cookie import and confirmation are unavailable until the site's reviewed chat map is configured. No cookie import or session validation was performed. Cancel and restart only after the map is implemented.")
         return
       }
@@ -80,7 +83,7 @@ export async function confirmationPage({ label, timeoutMs = 300_000, validate, i
         if (imported) { recovery(res, 409, "Already imported. Return to the connection page to confirm the existing session, or explicitly cancel this setup."); return }
         const limit = pasteCookies ? MAX_COOKIE_BYTES * 3 + 1024 : MAX_COOKIE_BYTES + 4096
         if (!(pasteCookies ? /^application\/x-www-form-urlencoded(?:;|$)/i.test(req.headers["content-type"] || "") : /^multipart\/form-data;\s*boundary=/i.test(req.headers["content-type"] || "")) || Number(req.headers["content-length"] || 0) > limit) {
-          recovery(res, 413, pasteCookies ? "Use one small own-site JSON cookie value" : "Use one small JSON cookie file"); return
+          recovery(res, 413, pasteCookies ? "Use one small own-site cookie paste" : "Use one small JSON cookie file"); return
         }
         const chunks = []
         let bytes = 0
@@ -108,16 +111,41 @@ export async function confirmationPage({ label, timeoutMs = 300_000, validate, i
         res.end(`<!doctype html><meta charset="utf-8"><p>Imported into the local browser. Check the website, finish any required consent, then confirm. Import alone does not verify login.</p><a href="${route}">Back to confirmation</a>`)
       } else {
         if (importCookies && !imported) { recovery(res, 409, "Import your site cookies first, or cancel this setup before choosing the browser/guest connection method."); return }
-        await validate()
-        res.end("Browser connected and models discovered. Return to Magpie / OpenCode.")
+        const result = await validate()
+        if (mappingRequired) {
+          // Cookie-first map discovery: validate() returned the live-page
+          // observation (or threw). The session is established but chat
+          // still requires a reviewed map, so this never finishes as a
+          // connection. Report what the authenticated page shows; no
+          // chat was sent and no model was claimed. A numeric result
+          // here would be a defect, so it is refused the same way.
+          if (result && typeof result === "object") {
+            recovery(res, 409, `BROWSER_MAPPING_REQUIRED: Cookie session established, but chat is unavailable until a reviewed chat map is configured. ${describeSessionObservation(result.observed)} No chat was sent. Keep the session open to inspect the site, or cancel; restart only after the map is implemented.`)
+            return
+          }
+          recovery(res, 409, "BROWSER_MAPPING_REQUIRED: Cookie session established, but chat is unavailable until a reviewed chat map is configured. No chat was sent.")
+          return
+        }
+        // validate() now returns the discovered model count (Gap G8).
+        // State the number so the user can check it against the menu
+        // they saw. A count of 0 cannot occur here: discoverModels()
+        // throws on an empty catalogue.
+        const modelCount = result
+        res.end(`Browser connected. Discovered ${modelCount} enabled model${modelCount === 1 ? "" : "s"}. Return to Magpie / OpenCode.`)
         finish()
       }
     } catch (error) {
       // Never echo a parser, browser error, filename, cookie or imported value.
       const access = error?.message === "COOKIE_IMPORT_RESTART_REQUIRED" ? navigationFailureMessage(error.browserAccessCode) : null
+      // Row-level cookie detail only: row index + rule name, never a
+      // cookie name, domain value, or value (Gap G6). Set by
+      // parseSiteCookies() in cookies.mjs; absent for other errors.
+      const rowDetail = typeof error?.rowIndex === "number" && typeof error?.rule === "string"
+        ? ` Cookie row ${error.rowIndex + 1}: ${error.rule}. No cookie name or value is shown.`
+        : ""
       const message = error?.message === "COOKIE_IMPORT_RESTART_REQUIRED"
         ? `${access ? access + " " : ""}Cookie import could not finish safely. ${access ? "Cancel this setup. Only after normal website access is restored, explicitly start a new connection with a fresh profile" : "Cancel and start a new connection with a fresh profile"}; no second file can be applied to this profile. No raw error or credential is shown.`
-        : "Not ready. Check the selected site's cookie file, session, consent and selector mapping locally, then try confirmation again. No raw error or credential is shown."
+        : `Not ready.${rowDetail} Check the selected site's cookie file, session, consent and selector mapping locally, then try confirmation again. No raw error or credential is shown.`
       recovery(res, 409, message)
     } finally { checking = false }
   })

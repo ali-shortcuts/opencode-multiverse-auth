@@ -6,7 +6,22 @@ const cli = fileURLToPath(new URL("../../bin/opencode-multiverse-auth.mjs", impo
 test("CLI help exposes the distinct manual Google connection flag", () => {
   const text = execFileSync(process.execPath, [cli, "help"], { encoding: "utf8" })
   expect(text).toContain("--google")
-  expect(text).toContain("manual website Google sign-in")
+  expect(text).toContain("Path 1")
+  expect(text).toContain("Continue with Google (manual)")
+  expect(text).toContain("Path 2")
+  expect(text).toContain("own-site cookies")
+  expect(text).not.toContain("legacy")
+  expect(text).not.toContain("cookie-paste commands")
+})
+
+test("CLI logs the chosen connection path before the helper instructions", async () => {
+  const { runConnection } = await commandModule()
+  for (const [mode, path] of [["google", "Path: Path 1 — Continue with Google (manual)"], ["cookies", "Path: Path 2 — Paste own-site cookies"], ["browser", "Path: Browser / guest"]]) {
+    const f = fixture()
+    expect(await runConnection("gemma", mode, f.dependencies)).toBe(0)
+    expect(f.output).toContain(path)
+    expect(f.output.indexOf(path)).toBeLessThan(f.output.indexOf("Manual sign-in fixture"))
+  }
 })
 
 async function commandModule() { return import("../../src/browser/connection-command.mjs") }

@@ -5,14 +5,38 @@ import { confirmationPage } from "../../src/browser/confirmation.mjs"
 
 const cookie = { name: "session", value: "synthetic-only", domain: ".duck.ai", path: "/", httpOnly: true, secure: true, sameSite: "lax" }
 const parse = (rows) => parseSiteCookies(JSON.stringify(rows), siteById("duckai"))
+const plain = (text) => parseSiteCookies(text, siteById("duckai"))
+test("cookie import accepts a plain name=value paste, no JSON needed", () => {
+  expect(plain("session=synthetic-only")[0]).toEqual({ name: "session", value: "synthetic-only", domain: "duck.ai", path: "/", secure: true, httpOnly: false, sameSite: "Lax" })
+  expect(plain("session=synthetic-only; other=second")).toHaveLength(2)
+  expect(plain("token=abc==")[0].value).toBe("abc==")
+  expect(plain("session=synthetic-only\nsecond=two")).toHaveLength(2)
+  expect(plain("session=synthetic-only; Domain=.duck.ai; Path=/; Secure; HttpOnly; SameSite=Strict")[0]).toEqual({ name: "session", value: "synthetic-only", domain: ".duck.ai", path: "/", secure: true, httpOnly: true, sameSite: "Strict" })
+  expect(plain("session=synthetic-only; Max-Age=3600")[0].expires).toBeGreaterThan(Date.now() / 1000)
+  expect(() => plain("synthetic-only")).toThrow("COOKIE_IMPORT_INVALID")
+  expect(() => plain("session=")).toThrow("COOKIE_IMPORT_INVALID")
+  expect(() => plain("session=x; WeirdFlag")).toThrow("COOKIE_IMPORT_INVALID")
+  expect(() => plain("session=a; session=b")).toThrow("COOKIE_IMPORT_INVALID")
+  expect(() => plain("session=x; Domain=google.com")).toThrow("COOKIE_IMPORT_GOOGLE_NOT_ALLOWED")
+  expect(() => plain("session=x; Domain=example.com")).toThrow("COOKIE_IMPORT_WRONG_SITE")
+  expect(() => plain("session=x; Max-Age=0")).toThrow("COOKIE_IMPORT_EXPIRED")
+  expect(() => plain("session=x; Expires=Wed, 01 Jan 2020 00:00:00 GMT")).toThrow("COOKIE_IMPORT_EXPIRED")
+})
 test("cookie import accepts scoped JSON, normalizes browser fields, drops unrelated metadata", () => {
   expect(parse([cookie])[0]).toEqual({ ...cookie, sameSite: "Lax" })
   expect(parse({ cookies: [{ ...cookie, expirationDate: Date.now() / 1000 + 3600, storeId: "0" }] })[0].expires).toBeGreaterThan(Date.now() / 1000)
   expect(parse([{ ...cookie, session: true, expires: -1 }])[0].expires).toBeUndefined()
   expect(parseSiteCookies(JSON.stringify([{ ...cookie, domain: ".infinall.ai" }]), siteById("infinall"))).toHaveLength(1)
 })
-for (const domain of ["accounts.google.com", ".google.com", "duck.ai.evil.test", ".ai", "t3.chat", undefined]) {
+for (const domain of ["duck.ai.evil.test", ".ai", "t3.chat", undefined]) {
   test(`rejects unrelated cookie domain ${domain}`, () => { expect(() => parse([{ ...cookie, domain }])).toThrow("COOKIE_IMPORT_WRONG_SITE") })
+}
+for (const domain of ["accounts.google.com", ".google.com", "google.com", "mail.google.com"]) {
+  test(`rejects Google cookie domain ${domain} with its own code, not wrong-site`, () => {
+    expect(() => parse([{ ...cookie, domain }])).toThrow("COOKIE_IMPORT_GOOGLE_NOT_ALLOWED")
+    // A Google-looking name on the selected site is still the site's own cookie.
+    expect(parse([{ ...cookie, name: "google-session" }])).toHaveLength(1)
+  })
 }
 test("cookie import rejects expired, malformed, oversized and ambiguous data without values in errors", () => {
   const invalid = [[], [cookie, cookie], [{ ...cookie, value: "line\nbreak" }], [{ ...cookie, name: "invalid;name" }], [{ ...cookie, expires: 1 }], [{ ...cookie, secure: "true" }], [{ ...cookie, sameSite: "whatever" }], [{ ...cookie, sameSite: "__proto__" }], [{ ...cookie, partitionKey: { topLevelSite: "https://duck.ai" } }], [{ ...cookie, sameSite: "none", secure: false }], [{ ...cookie, path: "relative" }], { cookies: [cookie], origins: [{}] }, [{ ...cookie, value: "x".repeat(8193) }]]
@@ -21,6 +45,22 @@ test("cookie import rejects expired, malformed, oversized and ambiguous data wit
     catch (error) { expect(error.message).toStartWith("COOKIE_IMPORT_"); expect(error.message).not.toContain(cookie.value) }
   }
   expect(() => parseSiteCookies("x".repeat(MAX_COOKIE_BYTES + 1), siteById("duckai"))).toThrow("COOKIE_IMPORT_INVALID")
+})
+test("rejected rows carry their row index and rule without cookie names or values", () => {
+  const thrown = (rows) => { try { parse(rows) } catch (error) { return error } throw new Error("expected failure") }
+  const wrongSite = thrown([cookie, { ...cookie, name: "other", domain: "example.com" }])
+  expect(wrongSite.message).toBe("COOKIE_IMPORT_WRONG_SITE")
+  expect(wrongSite.rowIndex).toBe(1)
+  expect(wrongSite.rule).toBe("wrong-site")
+  expect(JSON.stringify(wrongSite)).not.toContain("other")
+  const expired = thrown([{ ...cookie, expires: 1 }])
+  expect(expired.message).toBe("COOKIE_IMPORT_EXPIRED")
+  expect(expired.rowIndex).toBe(0)
+  expect(expired.rule).toBe("expired")
+  const google = thrown([{ ...cookie, domain: "google.com" }])
+  expect(google.message).toBe("COOKIE_IMPORT_GOOGLE_NOT_ALLOWED")
+  expect(google.rowIndex).toBe(0)
+  expect(google.rule).toBe("google-domain")
 })
 test("__Host cookies cannot be broadened into domain cookies", () => {
   expect(() => parse([{ ...cookie, name: "__Host-session" }])).toThrow()
@@ -70,7 +110,7 @@ test("a rejected cookie file may be corrected before any browser mutation", asyn
   const { createSiteCookieImporter } = await import("../../src/browser/cookies.mjs")
   const calls = []
   const importer = createSiteCookieImporter({ addCookies: async () => { calls.push("add") } }, { goto: async () => { calls.push("goto"); return { status: () => 200 } } }, siteById("duckai"))
-  await expect(importer(JSON.stringify([{ ...cookie, domain: ".google.com" }]))).rejects.toThrow("COOKIE_IMPORT_WRONG_SITE")
+  await expect(importer(JSON.stringify([{ ...cookie, domain: ".google.com" }]))).rejects.toThrow("COOKIE_IMPORT_GOOGLE_NOT_ALLOWED")
   expect(calls).toEqual([])
   await importer(JSON.stringify([cookie]))
   expect(calls).toEqual(["add", "goto"])
@@ -123,4 +163,26 @@ test("unmapped cookie setup does not solicit a file or apply an upload before th
     expect((await fetch(`${helper.url}/cancel`, { method: "POST", headers: { origin } })).status).toBe(200)
     await expect(helper.completion).rejects.toThrow("BROWSER_SIGN_IN_CANCELLED")
   } finally { helper.cancel() }
+})
+
+// Synthetic segments only: never put a real exported token in this fixture.
+const pastedToken = "fixtureHeader.fixturePayload.fixtureSignature"
+test("Infinall accepts the observed refresh_token value-only paste without decoding its contents", () => {
+  const rows = parseSiteCookies(`  ${pastedToken}\n`, siteById("infinall"))
+  expect(rows).toEqual([{ name: "refresh_token", value: pastedToken, domain: "app.infinall.ai", path: "/", secure: true, httpOnly: true, sameSite: "Lax" }])
+})
+test("value-only Infinall shortcut does not guess cookie names for another website", () => {
+  for (const id of ["arena", "askai", "t3-chat", "duckai", "gemma", "g4f"]) {
+    expect(() => parseSiteCookies(pastedToken, siteById(id))).toThrow(siteById(id).anonymous ? "COOKIE_IMPORT_INVALID" : "COOKIE_IMPORT_NAME_REQUIRED")
+    expect(parseSiteCookies(`session=${pastedToken}`, siteById(id))[0].name).toBe("session")
+  }
+})
+test("Infinall shortcut keeps explicit names, scopes, limits and malformed-text rejection", () => {
+  const site = siteById("infinall")
+  expect(parseSiteCookies(`another=${pastedToken}`, site)[0].name).toBe("another")
+  for (const text of ["broken-json", '"' + pastedToken + '"', `Bearer ${pastedToken}`, `${pastedToken}; Secure`, `${pastedToken}\n${pastedToken}`, "x".repeat(8193) + ".b.c"]) {
+    expect(() => parseSiteCookies(text, site)).toThrow("COOKIE_IMPORT_INVALID")
+  }
+  expect(() => parseSiteCookies(`refresh_token=${pastedToken}; Domain=accounts.google.com`, site)).toThrow("COOKIE_IMPORT_GOOGLE_NOT_ALLOWED")
+  expect(() => parseSiteCookies(`refresh_token=${pastedToken}; Domain=unrelated.test`, site)).toThrow("COOKIE_IMPORT_WRONG_SITE")
 })

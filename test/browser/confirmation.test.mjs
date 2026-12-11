@@ -1,5 +1,48 @@
 import { test, expect } from "bun:test"
 import { confirmationPage } from "../../src/browser/confirmation.mjs"
+import { parseSiteCookies } from "../../src/browser/cookies.mjs"
+import { siteById } from "../../src/browser/sites.mjs"
+
+test("confirmation success states the discovered model count", async () => {
+  for (const [count, text] of [[3, "Discovered 3 enabled models"], [1, "Discovered 1 enabled model"]]) {
+    const helper = await confirmationPage({ label: "Gemma AI", validate: async () => count })
+    const origin = new URL(helper.url).origin
+    try {
+      const response = await fetch(helper.url, { method: "POST", headers: { origin } })
+      expect(response.status).toBe(200)
+      expect(await response.text()).toContain(text)
+      await helper.completion
+    } finally { helper.cancel() }
+  }
+})
+
+test("cookie rows name their failing row and rule without echoing cookie names or values", async () => {
+  const helper = await confirmationPage({ label: "Gemma AI", pasteCookies: true, importCookies: async (text) => parseSiteCookies(text, siteById("gemma")), validate: async () => {} })
+  const origin = new URL(helper.url).origin
+  const send = (cookies) => fetch(`${helper.url}/cookies`, { method: "POST", headers: { origin }, body: new URLSearchParams({ cookies }) })
+  try {
+    const good = { name: "session", value: "synthetic-good", domain: "gemmaai.online", path: "/", secure: true, httpOnly: true, sameSite: "lax" }
+    const wrongSite = await send(JSON.stringify([good, { ...good, name: "other-session", value: "synthetic-wrong-site", domain: "example.com" }]))
+    expect(wrongSite.status).toBe(409)
+    const wrongSiteText = await wrongSite.text()
+    expect(wrongSiteText).toContain("Cookie row 2: wrong-site")
+    expect(wrongSiteText).not.toContain("other-session")
+    expect(wrongSiteText).not.toContain("synthetic-wrong-site")
+    expect(wrongSiteText).not.toContain("example.com")
+    const expired = await send(JSON.stringify([{ ...good, name: "old-session", value: "synthetic-expired", expires: 1 }]))
+    expect(expired.status).toBe(409)
+    const expiredText = await expired.text()
+    expect(expiredText).toContain("Cookie row 1: expired")
+    expect(expiredText).not.toContain("old-session")
+    expect(expiredText).not.toContain("synthetic-expired")
+    const google = await send(JSON.stringify([{ ...good, name: "google-session", value: "synthetic-google", domain: "google.com" }]))
+    expect(google.status).toBe(409)
+    const googleText = await google.text()
+    expect(googleText).toContain("Cookie row 1: google-domain")
+    expect(googleText).not.toContain("google-session")
+    expect(googleText).not.toContain("synthetic-google")
+  } finally { helper.cancel() }
+})
 
 test("confirmation is nonce-protected, loopback-only, no credential form", async () => {
   let validated = 0
@@ -135,6 +178,50 @@ test("manual Google helper explains user-only sign-in and never accepts a cookie
     expect(html).not.toContain('type="file"')
     expect((await fetch(`${helper.url}/cookies`, { method: "POST", headers: { origin: new URL(helper.url).origin } })).status).toBe(403)
     expect((await fetch(helper.url, { method: "POST", headers: { origin: new URL(helper.url).origin } })).status).toBe(409)
+  } finally { helper.cancel() }
+})
+
+test("cookie-first entry for a missing map accepts the paste, then reports the observation without connecting", async () => {
+  const helper = await confirmationPage({ label: "AskAI.free", mappingRequired: true, pasteCookies: true, cookieFirst: true,
+    importCookies: async () => {}, validate: async () => ({ observed: { composer: true, send: true, newChat: false, picker: false, assistant: false, done: false, error: false } }) })
+  const origin = new URL(helper.url).origin
+  try {
+    const html = await (await fetch(helper.url)).text()
+    expect(html).toContain('<textarea id="site-cookies"')
+    expect(html).not.toContain(' disabled></textarea>')
+    expect(html).toContain("Cookie entry is step 1")
+    expect(html).not.toContain("Import is disabled because the chat map is missing")
+    // Confirm before import is refused without running validation.
+    const early = await fetch(helper.url, { method: "POST", headers: { origin } })
+    expect(early.status).toBe(409)
+    expect(await early.text()).toContain("Import your site cookies first")
+    const imported = await fetch(`${helper.url}/cookies`, { method: "POST", headers: { origin }, body: new URLSearchParams({ cookies: "fixture-paste" }) })
+    expect(imported.status).toBe(200)
+    const observed = await fetch(helper.url, { method: "POST", headers: { origin } })
+    expect(observed.status).toBe(409)
+    const text = await observed.text()
+    expect(text).toContain("BROWSER_MAPPING_REQUIRED")
+    expect(text).toContain("Observed in the authenticated page: composer yes, send yes, new chat no, model picker no")
+    expect(text).toContain("need a completed chat")
+    expect(text).toContain("No chat was sent")
+    // The helper is still pending: no connection was finished.
+    let settled = false
+    helper.completion.then(() => { settled = true }, () => { settled = true })
+    await new Promise((resolve) => setTimeout(resolve, 25))
+    expect(settled).toBe(false)
+  } finally { helper.cancel() }
+})
+
+test("cookie-first confirmation never finishes as a connection, even if validation returns a count", async () => {
+  const helper = await confirmationPage({ label: "AskAI.free", mappingRequired: true, pasteCookies: true, cookieFirst: true,
+    importCookies: async () => {}, validate: async () => 3 })
+  const origin = new URL(helper.url).origin
+  try {
+    expect((await fetch(`${helper.url}/cookies`, { method: "POST", headers: { origin }, body: new URLSearchParams({ cookies: "fixture-paste" }) })).status).toBe(200)
+    const response = await fetch(helper.url, { method: "POST", headers: { origin } })
+    expect(response.status).toBe(409)
+    expect(await response.text()).toContain("BROWSER_MAPPING_REQUIRED")
+    await expect(Promise.race([helper.completion.then(() => "settled", () => "settled"), new Promise((resolve) => setTimeout(() => resolve("pending"), 25))])).resolves.toBe("pending")
   } finally { helper.cancel() }
 })
 

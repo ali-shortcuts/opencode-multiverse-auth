@@ -36,45 +36,55 @@ describe("closed browser-only policy", () => {
     expect(() => requireChatMapping({ composer: "textarea" })).toThrow("BROWSER_MAPPING_REQUIRED")
   })
   for (const site of SITES.filter((site) => { try { requireChatMapping(site.selectors); return false } catch { return true } })) {
-    for (const mode of ["browser", "cookies"]) {
-      test(`${site.id} ${mode}: opens setup without falsely connecting an unmapped site`, async () => {
-        const runtime = new BrowserRuntime(site.id)
-        const navigations = []
-        let opened = 0, closed = 0
-        const page = { goto: async (url) => { navigations.push(url); return { status: () => 200 } } }
-        runtime.context = async () => {
-          opened++
-          return { pages: () => [page], close: async () => { closed++ } }
-        }
-        try {
-          const flow = await runtime.authorize(mode)
-          expect(opened).toBe(1)
-          // Cookie mode deliberately navigates only after a scoped import.
-          expect(navigations).toEqual(mode === "browser" ? [site.url] : [])
-          expect(flow.instructions).toContain("not configured")
-          const html = await (await fetch(flow.url)).text()
-          expect(html).toContain("BROWSER_MAPPING_REQUIRED")
-          expect(html).toContain("not a successful plugin connection")
-          if (mode === "cookies") {
-            expect(html).not.toContain('type="file"')
-            expect(flow.instructions).toContain("cookie import are unavailable")
-            const form = new FormData()
-            form.set("cookies", new Blob(["[]"], { type: "application/json" }), "synthetic.json")
-            const denied = await fetch(`${flow.url}/cookies`, { method: "POST", headers: { origin: new URL(flow.url).origin }, body: form })
-            expect(denied.status).toBe(409)
-            expect(await denied.text()).toContain("BROWSER_MAPPING_REQUIRED")
-            expect(navigations).toEqual([])
-          }
-          const response = await fetch(flow.url, { method: "POST", headers: { origin: new URL(flow.url).origin } })
-          expect(response.status).toBe(409)
-          expect(await response.text()).toContain("BROWSER_MAPPING_REQUIRED")
-          expect(runtime.catalogues.size).toBe(0)
-          await runtime.dispose()
-          await expect(flow.callback()).rejects.toThrow("BROWSER_SIGN_IN_CANCELLED")
-          expect(closed).toBe(1)
-        } finally { await runtime.dispose() }
-      })
-    }
+    test(`${site.id} browser: opens setup without falsely connecting an unmapped site`, async () => {
+      const runtime = new BrowserRuntime(site.id)
+      const navigations = []
+      let opened = 0, closed = 0
+      const page = { goto: async (url) => { navigations.push(url); return { status: () => 200 } } }
+      runtime.context = async () => {
+        opened++
+        return { pages: () => [page], close: async () => { closed++ } }
+      }
+      try {
+        const flow = await runtime.authorize("browser")
+        expect(opened).toBe(1)
+        expect(navigations).toEqual([site.url])
+        expect(flow.instructions).toContain("not configured")
+        const html = await (await fetch(flow.url)).text()
+        expect(html).toContain("BROWSER_MAPPING_REQUIRED")
+        expect(html).toContain("not a successful plugin connection")
+        const response = await fetch(flow.url, { method: "POST", headers: { origin: new URL(flow.url).origin } })
+        expect(response.status).toBe(409)
+        expect(await response.text()).toContain("BROWSER_MAPPING_REQUIRED")
+        expect(runtime.catalogues.size).toBe(0)
+        await runtime.dispose()
+        await expect(flow.callback()).rejects.toThrow("BROWSER_SIGN_IN_CANCELLED")
+        expect(closed).toBe(1)
+      } finally { await runtime.dispose() }
+    })
+    test(`${site.id} cookies: fails fast with BROWSER_MAPPING_REQUIRED before any launch`, async () => {
+      // Two-path gap G2/G4: a cookie-file path must never create a profile
+      // and launch a browser for a connection that cannot confirm. The
+      // browser path keeps its setup-only launch for inspection; the
+      // cookies path refuses in authorize() itself, with no helper page.
+      const runtime = new BrowserRuntime(site.id)
+      const navigations = []
+      let opened = 0
+      const page = { goto: async (url) => { navigations.push(url); return { status: () => 200 } } }
+      runtime.context = async () => {
+        opened++
+        return { pages: () => [page], close: async () => {} }
+      }
+      try {
+        await expect(runtime.authorize("cookies")).rejects.toThrow("BROWSER_MAPPING_REQUIRED")
+        await expect(runtime.authorize("cookies")).rejects.toThrow("no browser was opened and no profile was created")
+        expect(opened).toBe(0)
+        expect(navigations).toEqual([])
+        expect(runtime.helpers.size).toBe(0)
+        expect(runtime.authorization).toBeUndefined()
+        expect(runtime.catalogues.size).toBe(0)
+      } finally { await runtime.dispose() }
+    })
   }
   test("credentials are local profile references, bound to a site", () => {
     const auth = { type: "oauth", access: uuid, refresh: "browser:duckai" }
@@ -144,7 +154,7 @@ test("every website exposes exactly two browser methods without promising unavai
       expect(plugin.auth.methods.every((method) => method.type === "oauth")).toBe(true)
       expect(plugin.auth.methods[1].label).toContain("Paste own site cookies")
       expect(plugin.auth.methods[1].label).not.toContain("Google")
-      if (site.id === "duckai") expect(plugin.auth.methods[0].label).toContain("Guest (no registration)")
+      if (site.id === "duckai" || site.id === "gemma") expect(plugin.auth.methods[0].label).toContain("Guest (no registration)")
       else expect(plugin.auth.methods[0].label).toContain("isolated browser")
       expect(plugin.auth.methods[0].label).not.toContain("Google")
       let missing = false
@@ -234,4 +244,95 @@ test("host option two invokes cookie entry, never Google", async () => {
     }
     expect(modes).toEqual(["arena", "gemma", "askai", "g4f", "t3-chat"].map((id) => [id, "cookie-paste"]))
   } finally { BrowserRuntime.prototype.authorize = original }
+})
+
+test("cookie-paste method declares one password prompt for the inline paste", async () => {
+  for (const site of SITES) {
+    const plugin = await defineBrowserProvider(site.id)({})
+    try {
+      const method = plugin.auth.methods[1]
+      expect(method.prompts).toHaveLength(1)
+      const prompt = method.prompts[0]
+      expect(prompt.key).toBe("cookies")
+      expect(prompt.type).toBe("password")
+      expect(prompt.message).toContain("Paste your own selected-site cookie")
+      expect(prompt.message).toContain("name=value")
+      expect(prompt.message).not.toContain("Google")
+      expect(prompt.placeholder).toContain(site.id === "infinall" ? "refresh_token=..." : "session=...")
+      expect(typeof prompt.placeholder).toBe("string")
+      expect(prompt.placeholder.length).toBeGreaterThan(0)
+      expect(typeof prompt.validate).toBe("function")
+      expect(prompt.validate("invalid-json")).toContain("Invalid own-site cookie paste")
+      expect(prompt.validate("invalid-json")).toContain("name=value")
+      expect(prompt.validate("invalid-json")).not.toContain("invalid-json")
+      // A plain name=value paste is accepted, and a bare value is refused
+      // with guidance instead of being guessed at.
+      expect(prompt.validate("session=fixture-only")).toBeNull()
+      expect(prompt.validate("fixture-only")).toContain("name=value")
+      const domain = new URL(site.url).hostname
+      expect(prompt.validate(JSON.stringify([{ name: "session", value: "fixture-only", domain }]))).toBeNull()
+      expect(prompt.validate(JSON.stringify([{ name: "session", value: "fixture-only", domain, expires: 1 }]))).toContain("A cookie has expired")
+      const google = prompt.validate(JSON.stringify([{ name: "session", value: "fixture-only", domain: "accounts.google.com" }]))
+      expect(google).toContain("Google cookies are never accepted")
+      expect(google).not.toContain("fixture-only")
+      // The browser/guest method asks nothing: guest entry is unchanged.
+      expect(plugin.auth.methods[0].prompts).toBeUndefined()
+    } finally { await plugin.dispose() }
+  }
+})
+
+test("cookie-paste authorize passes the host's inputs through to the runtime", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "multiverse-inline-paste-")))
+  const previous = process.env.MULTIVERSE_BROWSER_DIR
+  process.env.MULTIVERSE_BROWSER_DIR = root
+  const plugin = await defineBrowserProvider("gemma")({}, { executablePath: "/nonexistent" })
+  try {
+    const value = JSON.stringify([{ name: "session", value: "fixture-only", domain: "gemmaai.online", path: "/", secure: true, httpOnly: true, sameSite: "lax" }])
+    // The inputs object is unwrapped: a broken pass-through would fail
+    // validation before launch, but a valid paste reaches the launch.
+    const flow = await plugin.auth.methods[1].authorize({ cookies: value })
+    expect(flow.url).toBe("")
+    await expect(flow.callback()).rejects.toThrow("BROWSER_LAUNCH_FAILED")
+    // A raw string is accepted the same way.
+    const raw = await plugin.auth.methods[1].authorize(value)
+    expect(raw.url).toBe("")
+    await expect(raw.callback()).rejects.toThrow("BROWSER_LAUNCH_FAILED")
+    // A plain name=value paste reaches the launch the same way.
+    const plainFlow = await plugin.auth.methods[1].authorize("session=fixture-only")
+    expect(plainFlow.url).toBe("")
+    await expect(plainFlow.callback()).rejects.toThrow("BROWSER_LAUNCH_FAILED")
+    // An invalid paste is refused before launch either way.
+    await expect(plugin.auth.methods[1].authorize({ cookies: "invalid-json" })).rejects.toThrow("COOKIE_IMPORT_INVALID")
+    await expect(plugin.auth.methods[1].authorize("invalid-json")).rejects.toThrow("COOKIE_IMPORT_INVALID")
+    // No argument keeps the helper-page fallback.
+    const helper = await plugin.auth.methods[1].authorize()
+    expect(helper.url).toContain("http://127.0.0.1:")
+    await expect(plugin.auth.methods[1].authorize()).resolves.toBe(helper)
+  } finally {
+    await plugin.dispose()
+    if (previous === undefined) delete process.env.MULTIVERSE_BROWSER_DIR
+    else process.env.MULTIVERSE_BROWSER_DIR = previous
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("Infinall prompt accepts the copied refresh_token value and explains the site-only binding", async () => {
+  const plugin = await defineBrowserProvider("infinall")({})
+  try {
+    const prompt = plugin.auth.methods[1].prompts[0]
+    expect(prompt.validate("fixtureHeader.fixturePayload.fixtureSignature")).toBeNull()
+    expect(prompt.message).toContain("refresh_token")
+    expect(plugin.auth.methods[0].prompts).toBeUndefined()
+  } finally { await plugin.dispose() }
+})
+test("other sites explain a missing cookie name without exposing pasted token contents", async () => {
+  for (const id of ["arena", "askai", "t3-chat"]) {
+    const plugin = await defineBrowserProvider(id)({})
+    try {
+      const message = plugin.auth.methods[1].prompts[0].validate("fixtureHeader.fixturePayload.fixtureSignature")
+      expect(message).toContain("cookie name")
+      expect(message).toContain("name=value")
+      expect(message).not.toContain("fixtureHeader")
+    } finally { await plugin.dispose() }
+  }
 })

@@ -48,7 +48,7 @@ test("Gemma preparation mode has no guest dispatch path", async () => {
   expect(source).toContain('report.dispatchAttempted = false')
 })
 
-test("Duck.ai no-dispatch review has independent opt-in and no invented assistant map", async () => {
+test("Duck.ai no-dispatch review has independent opt-in and the live assistant map", async () => {
   const { reviewDuckAIUI, DUCKAI_UI } = await import("../../scripts/review-duckai-ui.mjs")
   const previous = process.env.MULTIVERSE_DUCKAI_UI_REVIEW
   delete process.env.MULTIVERSE_DUCKAI_UI_REVIEW
@@ -58,7 +58,7 @@ test("Duck.ai no-dispatch review has independent opt-in and no invented assistan
     else process.env.MULTIVERSE_DUCKAI_UI_REVIEW = previous
   }
   expect(DUCKAI_UI.modelIdAttribute).toBe("data-testid")
-  expect(DUCKAI_UI.assistant).toBeUndefined()
+  expect(DUCKAI_UI.assistant).toBe('h3[data-response-heading="active"] ~ div div.space-y-4.whitespace-normal')
   const source = readFileSync(new URL("../../scripts/review-duckai-ui.mjs", import.meta.url), "utf8")
   expect(source).not.toMatch(/\.(?:fill|pressSequentially|addCookies|cookies|storageState|screenshot|request|fetch)\s*\(/)
   expect(source).not.toContain("sendChat(")

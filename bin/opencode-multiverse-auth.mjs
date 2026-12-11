@@ -23,6 +23,6 @@ if (command === "doctor") {
     process.exitCode = 1
   }
 } else {
-  console.log("Browser-only plugin (seven sites)\n\nCommands:\n  doctor [--json]\n  connect <site-id> [--google | --cookies]  (local graphical desktop and interactive terminal)\n  inspect <site-id>  (local graphical desktop and interactive terminal)\n  forget <site-id> <profile-uuid> --confirm\n\n--google: manual website Google sign-in only if offered; no automatic login or cookie fallback. --cookies: separate legacy explicit own-site file import.\nSee README.md and docs/BROWSER-MAPPING.md. No API-key or cookie-paste commands.")
+  console.log("Browser-only plugin (seven sites)\n\nCommands:\n  doctor [--json]\n  connect <site-id> [--google | --cookies]  (local graphical desktop and interactive terminal)\n  inspect <site-id>  (local graphical desktop and interactive terminal)\n  forget <site-id> <profile-uuid> --confirm\n\n--google: Path 1 — Continue with Google (manual) only if offered; no automatic login or cookie fallback. --cookies: Path 2 — own-site cookies (JSON file for this site only, validated, one import into a fresh profile). The host offers the same path as a paste field.\nSee README.md and docs/BROWSER-MAPPING.md. No API-key commands. Never paste Google cookies.")
   process.exitCode = command && !["help", "--help", "-h"].includes(command) ? 1 : 0
 }

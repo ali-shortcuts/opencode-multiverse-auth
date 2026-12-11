@@ -1,5 +1,7 @@
 # Unreleased — observed Gemma guest flow and browser stability
 
+- Accept the screenshot-observed Infinall three-part refresh_token value directly, bound only to that own-site cookie with Secure/HttpOnly. Preserve explicit named/JSON inputs, validation bounds, guest behavior and all saved settings. Clarify missing cookie-name errors elsewhere without guessing names or decoding/logging tokens. Format acceptance is not login or chat readiness.
+
 - Follow screenshot feedback: host option two is now an empty local own-site JSON cookie textarea, not manual Google. Defer website-browser creation until valid import; validate before launch, apply once before fixed-site navigation and keep missing-map entry disabled. No Google action, file picker, credential logging, silent retry or false chat readiness. Explicit CLI Google/file modes remain separate.
 
 - Preserve a committed connection/profile when registry-lock cleanup fails after atomic rename. Return typed cleanupPending status, report a bounded CLI warning, retain uncertain locks and preserve primary pre-commit errors; never delete an already referenced profile or retry the write as cleanup.

@@ -1,29 +1,91 @@
 import { navigateSite, navigationFailureCode } from "./navigation.mjs"
 
-// Import only the user's selected site's session cookies INTO its browser.
-// No Google cookie import, token extraction, HTTP Cookie headers or file writes.
-export const MAX_COOKIE_BYTES = 64 * 1024
-export function parseSiteCookies(text, site, now = Date.now() / 1000) {
-  if (typeof text !== "string" || Buffer.byteLength(text) > MAX_COOKIE_BYTES) throw new Error("COOKIE_IMPORT_INVALID")
-  let data
-  try { data = JSON.parse(text) } catch { throw new Error("COOKIE_IMPORT_INVALID") }
-  const rows = Array.isArray(data) ? data : data && Object.keys(data).length === 1 && Array.isArray(data.cookies) ? data.cookies : null
-  if (!rows || !rows.length || rows.length > 100) throw new Error("COOKIE_IMPORT_INVALID")
-  const host = new URL(site.url).hostname
+// Plain paste (owner rule): the user copies a cookie from the browser and
+// pastes it as-is, without building JSON. Accept the standard cookie
+// syntaxes: one `name=value`, several separated by `;` (a Cookie header),
+// or one Set-Cookie line with attributes (`Domain`, `Path`, `Expires`,
+// `Max-Age`, `SameSite`, `Secure`, `HttpOnly`). Newlines separate pastes
+// too. The domain defaults to the selected site's own host, so a bare
+// `name=value` needs no domain. Except for the separately reviewed Infinall
+// refresh_token shortcut below, a bare value needs an explicit cookie name.
+// Known attribute names after the first pair
+// belong to that cookie; any other `name=value` starts a new one.
+const PLAIN_ATTRIBUTES = new Set(["domain", "path", "expires", "max-age", "samesite"])
+function parsePlainCookies(text, host, now) {
+  const segments = text.replace(/[\r\n]+/g, ";").split(";").map((segment) => segment.trim()).filter(Boolean)
+  if (!segments.length) throw new Error("COOKIE_IMPORT_INVALID")
+  const rows = []
+  let current = null
+  for (const segment of segments) {
+    const eq = segment.indexOf("=")
+    if (eq === -1) {
+      const flag = segment.toLowerCase()
+      if (current && (flag === "secure" || flag === "httponly")) { current[flag === "secure" ? "secure" : "httpOnly"] = true; continue }
+      throw new Error("COOKIE_IMPORT_INVALID")
+    }
+    const key = segment.slice(0, eq).trim()
+    const value = segment.slice(eq + 1).trim()
+    if (!key || !value) throw new Error("COOKIE_IMPORT_INVALID")
+    const lower = key.toLowerCase()
+    if (current && PLAIN_ATTRIBUTES.has(lower)) {
+      if (lower === "domain") current.domain = value
+      else if (lower === "path") current.path = value
+      else if (lower === "expires") {
+        const ms = Date.parse(value)
+        if (Number.isNaN(ms)) throw new Error("COOKIE_IMPORT_INVALID")
+        current.expires = Math.floor(ms / 1000)
+      } else if (lower === "max-age") {
+        const secs = Number(value)
+        if (!Number.isInteger(secs) || secs < 0) throw new Error("COOKIE_IMPORT_INVALID")
+        current.expires = Math.floor(now) + secs
+      } else if (lower === "samesite") current.sameSite = value
+      continue
+    }
+    current = { name: key, value, domain: host }
+    rows.push(current)
+  }
+  if (!rows.length || rows.length > 100) throw new Error("COOKIE_IMPORT_INVALID")
+  return rows
+}
+
+// Shared row validation for both the JSON export and the plain paste: the
+// same site-only, Google, expiry, shape and prefix rules apply either way.
+function validateCookieRows(rows, site, host, now) {
   const seen = new Set()
-  return rows.map((row) => {
+  return rows.map((row, rowIndex) => {
     if (!row || typeof row !== "object" || typeof row.name !== "string" || !/^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,256}$/.test(row.name)
       || typeof row.value !== "string" || Buffer.byteLength(row.value) > 8192 || /[\x00-\x20\x7f;]/.test(row.value)) throw new Error("COOKIE_IMPORT_INVALID")
     // Fixed selected-site cookie domains only. Infinall additionally permits
-    // its own parent domain. No sibling-service or Google cookie imports.
-    if (!(site.cookieDomains || [host]).some((domain) => row.domain === domain || row.domain === `.${domain}`)) throw new Error("COOKIE_IMPORT_WRONG_SITE")
+    // its own parent domain. Google session cookies are never importable:
+    // they belong to Google's domains, not the selected site, and harvesting
+    // them risks the account. Reject them with their own code so callers can
+    // tell a Google export apart from a merely wrong-site export.
+    const domain = row.domain
+    // Google domains are rejected explicitly, with their own code, so a
+    // Google-cookie file is never mistaken for a wrong-site typo — and
+    // so "auto-capture the Google cookie" has no path through this
+    // importer at all. No cookie name or value is ever echoed.
+    if (typeof domain === "string" && (domain === "google.com" || domain.endsWith(".google.com"))) {
+      const googleError = new Error("COOKIE_IMPORT_GOOGLE_NOT_ALLOWED")
+      Object.defineProperties(googleError, { rowIndex: { value: rowIndex }, rule: { value: "google-domain" } })
+      throw googleError
+    }
+    if (!(site.cookieDomains || [host]).some((candidate) => domain === candidate || domain === `.${candidate}`)) {
+      const wrongSite = new Error("COOKIE_IMPORT_WRONG_SITE")
+      Object.defineProperties(wrongSite, { rowIndex: { value: rowIndex }, rule: { value: "wrong-site" } })
+      throw wrongSite
+    }
     const path = row.path ?? "/"
     if (typeof path !== "string" || !path.startsWith("/") || path.length > 1024 || /[\x00-\x20\x7f;]/.test(path)) throw new Error("COOKIE_IMPORT_INVALID")
     for (const key of ["secure", "httpOnly", "session"]) if (row[key] !== undefined && typeof row[key] !== "boolean") throw new Error("COOKIE_IMPORT_INVALID")
     const rawExpiry = row.expires ?? row.expirationDate
     let expires
     if (rawExpiry !== undefined && rawExpiry !== -1 && row.session !== true) {
-      if (typeof rawExpiry !== "number" || !Number.isFinite(rawExpiry) || rawExpiry <= now) throw new Error("COOKIE_IMPORT_EXPIRED")
+      if (typeof rawExpiry !== "number" || !Number.isFinite(rawExpiry) || rawExpiry <= now) {
+        const expired = new Error("COOKIE_IMPORT_EXPIRED")
+        Object.defineProperties(expired, { rowIndex: { value: rowIndex }, rule: { value: "expired" } })
+        throw expired
+      }
       expires = rawExpiry
     }
     const sameSites = { strict: "Strict", lax: "Lax", none: "None", no_restriction: "None", unspecified: "Lax" }
@@ -39,6 +101,39 @@ export function parseSiteCookies(text, site, now = Date.now() / 1000) {
     seen.add(key)
     return { name: row.name, value: row.value, domain: row.domain, path, secure, httpOnly: row.httpOnly ?? false, sameSite, ...(expires === undefined ? {} : { expires }) }
   })
+}
+
+// Import only the user's selected site's session cookies INTO its browser.
+// No Google cookie import, token extraction or file writes. The paste is
+// either the JSON cookie export or a plain copy from the browser
+// (`name=value`, Cookie-header or Set-Cookie form); both are validated
+// the same way before any browser mutation.
+export const MAX_COOKIE_BYTES = 64 * 1024
+export function parseSiteCookies(text, site, now = Date.now() / 1000) {
+  if (typeof text !== "string" || Buffer.byteLength(text) > MAX_COOKIE_BYTES) throw new Error("COOKIE_IMPORT_INVALID")
+  const host = new URL(site.url).hostname
+  let rows
+  const trimmed = text.trim()
+  // Screenshot-reviewed Infinall cookie name only. Recognize the three
+  // opaque base64url-style segments; never decode, verify, log or infer
+  // identity/expiry from their contents. No cookie names are guessed for
+  // other sites. Explicit name=value and JSON always retain their names.
+  if (/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(trimmed)) {
+    if (site.id === "infinall") {
+      rows = [{ name: "refresh_token", value: trimmed, domain: host, secure: true, httpOnly: true }]
+      return validateCookieRows(rows, site, host, now)
+    }
+    if (!site.anonymous) throw new Error("COOKIE_IMPORT_NAME_REQUIRED")
+    // Preserve the existing guest-site parser behavior unchanged.
+  }
+  try {
+    const data = JSON.parse(text)
+    rows = Array.isArray(data) ? data : data && Object.keys(data).length === 1 && Array.isArray(data.cookies) ? data.cookies : null
+  } catch {
+    rows = parsePlainCookies(text, host, now)
+  }
+  if (!rows || !rows.length || rows.length > 100) throw new Error("COOKIE_IMPORT_INVALID")
+  return validateCookieRows(rows, site, host, now)
 }
 
 // A failed browser mutation/navigation can leave cookies or site storage

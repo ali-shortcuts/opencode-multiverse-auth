@@ -149,4 +149,15 @@ describe("vault: location", () => {
     expect(p.endsWith("rotated.json")).toBe(true)
     expect(p).not.toContain("repo")
   })
+
+  test("macOS has no vault location (Windows-only)", () => {
+    expect(() => defaultVaultPath({}, "darwin")).toThrow(/Windows only/)
+  })
+
+  test("Windows uses %APPDATA%", () => {
+    const p = defaultVaultPath({ APPDATA: "C:\\Users\\someone\\AppData\\Roaming" }, "win32")
+    expect(p).toContain("AppData")
+    expect(p).toContain("opencode-multiverse-auth")
+    expect(p.endsWith("rotated.json")).toBe(true)
+  })
 })

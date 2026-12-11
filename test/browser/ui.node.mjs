@@ -124,6 +124,140 @@ test("missing or duplicate composer is caught before any message is sent", async
     assert.equal(submissions.length, 0)
   } finally { await context.close() }
 })
+// Round 3 (2026-12-10, Magpie on Windows after PR #37): Duck.ai failed 6/6
+// with 502 BROWSER_LAYOUT_CHANGED although discovery worked. uniqueVisible
+// read a single instantaneous count(), so a SPA remount that briefly
+// duplicated or detached a control failed the turn even though the layout
+// was fine a moment later. A transient duplicate/absence must now settle;
+// a permanent one must still fail closed with no submit.
+test("transient duplicate composer settles and sends exactly once", async () => {
+  const { context, page, submissions } = await fixture()
+  try {
+    await page.locator("body").evaluate((body) => {
+      const extra = document.createElement("textarea")
+      extra.id = "prompt"
+      body.append(extra)
+      setTimeout(() => extra.remove(), 500)
+    })
+    const text = await sendChat(page, site, selectors, { prompt: "hello", timeoutMs: 5000 })
+    assert.equal(text, "Fixture answer")
+    assert.equal(submissions.length, 1)
+  } finally { await context.close() }
+})
+test("transient missing composer is re-read and sends exactly once", async () => {
+  const { context, page, submissions } = await fixture()
+  try {
+    await page.locator("body").evaluate((body) => {
+      const node = document.getElementById("prompt")
+      node.remove()
+      setTimeout(() => document.getElementById("send").before(node), 500)
+    })
+    const text = await sendChat(page, site, selectors, { prompt: "hello", timeoutMs: 5000 })
+    assert.equal(text, "Fixture answer")
+    assert.equal(submissions.length, 1)
+  } finally { await context.close() }
+})
+// Round 3: Gemma failed 10/10 with 502 BROWSER_UI_TIMEOUT, and the bridge
+// returned only the bare code, so no one could tell which wait expired.
+// A click that never becomes actionable must now name its bounded stage.
+test("unactionable control fails with its staged UI timeout, not a bare code", async () => {
+  const { context, page } = await fixture()
+  try {
+    await page.locator("#send").evaluate((node) => { node.disabled = true })
+    await assert.rejects(clickUIControl(page.locator("#send"), { timeoutMs: 100, stage: "probe-stage" }), /BROWSER_UI_TIMEOUT: probe-stage/)
+    await assert.rejects(clickUIControl(page.locator("#send"), { timeoutMs: 100 }), /BROWSER_UI_TIMEOUT: control-click/)
+  } finally { await context.close() }
+})
+// Gemma needs ~10 s after load before typing works (see sites.mjs), but the
+// submit path probed composer actionability with a 2 s trial click while
+// the fill right after it waits 10 s. A composer covered for 3 s must now
+// send; with the old 2 s probe it timed out before the fill was reached.
+test("composer covered for 3 s still sends (trial click tolerates slow hydration)", async () => {
+  const { context, page, submissions } = await fixture()
+  try {
+    await page.locator("body").evaluate((body) => {
+      const veil = document.createElement("div")
+      veil.style.cssText = "position:fixed;inset:0;z-index:9999"
+      body.append(veil)
+      setTimeout(() => veil.remove(), 3000)
+    })
+    const text = await sendChat(page, site, selectors, { prompt: "hello", timeoutMs: 15000 })
+    assert.equal(text, "Fixture answer")
+    assert.equal(submissions.length, 1)
+  } finally { await context.close() }
+})
+// Round 3 (2026-12-10): Gemma completion rule, verified in sendChat
+// (src/browser/ui.mjs). A turn completes only when (i) a NEW assistant
+// element appears (visible count grows to exactly expectedAnswers + 1),
+// AND (ii) Stop was seen busy and then detached, AND (iii) the text is
+// stable 300 ms. Evidence: two turns on the SAME model give assistant
+// count 2, not 1 (texts ["OK\n", "OK\n"]; round-2's count of 1 was a
+// model-switch artifact), and a Test-shaped "hi" probe FALSE-COMPLETED
+// at 2,389 ms on stale turn-2 text ("OK") with the count stuck at 2 and
+// no new reply started. Stability of the last-assistant text alone is
+// never completion. No Gemma selector change is justified: all pins held.
+async function gemmaFixture({ noNewAnswer = false, preExisting = 0, picker = false } = {}) {
+  const gemma = siteById("gemma")
+  const context = await browser.newContext()
+  const submissions = []
+  await context.exposeBinding("recordSubmit", (_source, entry) => submissions.push(entry))
+  await context.route("**/*", (route) => {
+    if (route.request().url() === gemma.url) return route.fulfill({ contentType: "text/html", body: `<!doctype html><meta charset="utf-8">
+  ${picker ? `<button aria-haspopup="menu" aria-expanded="false">Gemma 4 26B</button><div id="menu" hidden><button role="menuitem">Gemma 4 26B</button><button role="menuitem">GPT-5.4 Mini</button></div>` : ""}
+  <button aria-label="Start a new chat from the sidebar">New chat</button>
+  <textarea></textarea><button aria-label="Send message">Send</button>
+  <button aria-label="Stop generating" hidden>Stop</button>
+  <section id="answers">${"<div class=\"chat-markdown bg-transparent text-foreground\">OK</div>".repeat(preExisting)}</section>
+  <script>
+  document.querySelector('[aria-label="Start a new chat from the sidebar"]').onclick=()=>{ document.getElementById('answers').replaceChildren(); };
+  document.querySelector('[aria-label="Send message"]').onclick=()=>{
+    window.recordSubmit?.({prompt:document.querySelector('textarea').value});
+    const stop=document.querySelector('[aria-label^="Stop"]');
+    stop.hidden=false;
+    if (!${noNewAnswer}) {
+      const answer=document.createElement('div'); answer.className='chat-markdown bg-transparent text-foreground'; answer.textContent='par'; document.getElementById('answers').append(answer);
+      setTimeout(()=>{ answer.textContent='OK'; stop.hidden=true; },350);
+    } else setTimeout(()=>{ stop.hidden=true; },350);
+  };
+  ${picker ? `
+  const trigger=document.querySelector('[aria-haspopup="menu"]');
+  trigger.onclick=()=>{ document.getElementById('menu').hidden=false; trigger.setAttribute('aria-expanded','true'); };
+  document.querySelectorAll('[role="menuitem"]').forEach((item)=>item.onclick=()=>{ trigger.textContent=item.textContent; trigger.setAttribute('aria-expanded','false'); document.getElementById('menu').hidden=true; });
+  document.addEventListener('keydown',(event)=>{ if (event.key==='Escape') { document.getElementById('menu').hidden=true; trigger.setAttribute('aria-expanded','false'); } });` : ""}
+  </script>` })
+    return route.abort()
+  })
+  const page = await context.newPage()
+  await page.goto(gemma.url)
+  return { context, page, submissions }
+}
+test("gemma same-model two turns grow the assistant count 1 to 2, both replies OK", async () => {
+  const { context, page, submissions } = await gemmaFixture()
+  const gemma = siteById("gemma")
+  try {
+    const first = await sendChat(page, gemma, gemma.selectors, { prompt: "hi", timeoutMs: 5000 })
+    assert.equal(first, "OK")
+    assert.equal(await page.locator(gemma.selectors.assistant).filter({ visible: true }).count(), 1)
+    const second = await sendChat(page, gemma, gemma.selectors, { prompt: "hi", timeoutMs: 5000, expectedAnswers: 1 })
+    assert.equal(second, "OK")
+    assert.equal(await page.locator(gemma.selectors.assistant).filter({ visible: true }).count(), 2)
+    assert.deepEqual(await page.locator(gemma.selectors.assistant).filter({ visible: true }).evaluateAll((nodes) => nodes.map((node) => node.innerText)), ["OK", "OK"])
+    assert.equal(submissions.length, 2)
+  } finally { await context.close() }
+})
+test("gemma stale turn-2 text never completes when no new element appears", async () => {
+  // Test-shaped probe: two prior turns left two stable "OK" answers and
+  // the site shows Stop briefly, then hides it, but starts no new reply
+  // (count stays 2, no new POST beyond the one submit). The stable stale
+  // text must time out, not return "OK" as the new turn's answer.
+  const { context, page, submissions } = await gemmaFixture({ noNewAnswer: true, preExisting: 2 })
+  const gemma = siteById("gemma")
+  try {
+    await assert.rejects(sendChat(page, gemma, gemma.selectors, { prompt: "hi", timeoutMs: 800, expectedAnswers: 2 }), /BROWSER_RESPONSE_TIMEOUT/)
+    assert.equal(submissions.length, 1)
+    assert.equal(await page.locator(gemma.selectors.assistant).filter({ visible: true }).count(), 2)
+  } finally { await context.close() }
+})
 test("old answer must be cleared by new-chat control before sending", async () => {
   const { context, page, submissions } = await fixture()
   try {
@@ -171,7 +305,7 @@ test("runtime queues same-profile turns with bounded retained conversation tabs"
     assert.equal(context.pages().length, 3) // Catalogue/user tab plus two distinct conversations.
   } finally { await runtime.dispose(); await context.close() }
 })
-test("unknown model and unsupported features fail before submit", async () => {
+test("unknown model and tool calls fail before submit; sampling/token parameters are ignored", async () => {
   const { context, submissions } = await fixture()
   const runtime = new BrowserRuntime("duckai", { selectors })
   runtime.context = async () => context
@@ -180,9 +314,21 @@ test("unknown model and unsupported features fail before submit", async () => {
     const base = { model: "not-a-model", messages: [{ role: "user", content: "hello" }] }
     await assert.rejects(runtime.chat(profile, base), /BROWSER_MODEL_UNAVAILABLE/)
     await assert.rejects(runtime.chat(profile, { ...base, tools: [{}] }), /BROWSER_TEXT_ONLY/)
-    await assert.rejects(runtime.chat(profile, { ...base, temperature: 0 }), /BROWSER_UNSUPPORTED_PARAMETER/)
     assert.equal(submissions.length, 0)
-    assert.equal(context.pages().length, 1)
+    // Sampling/token parameters the website UI cannot honor are accepted
+    // and ignored, never rejected: Magpie's "Test models" always sends
+    // max_tokens: 16 on its Chat probe, and rejecting it failed every
+    // model with 400 BROWSER_UNSUPPORTED_PARAMETER although discovery
+    // worked. The site decides sampling and reply length.
+    const model = [...(await runtime.models(profile)).values()].find((entry) => entry.name === "Model B").id
+    const answer = await runtime.chat(profile, {
+      model, messages: [{ role: "user", content: "hello" }],
+      temperature: 0, top_p: 1, max_tokens: 16, max_completion_tokens: 100,
+      seed: 7, stop: ["never"], response_format: { type: "json_object" }
+    })
+    assert.equal(answer, "Fixture answer")
+    assert.equal(submissions.length, 1)
+    assert.equal(context.pages().length, 2)
   } finally { await runtime.dispose(); await context.close() }
 })
 test("browser authorization completes only after explicit user confirmation", async () => {
@@ -198,22 +344,25 @@ test("browser authorization completes only after explicit user confirmation", as
     assert.equal(resolved, false)
     const response = await fetch(flow.url, { method: "POST", headers: { origin: new URL(flow.url).origin } })
     assert.equal(response.status, 200)
+    assert.match(await response.text(), /Discovered 2 enabled models/)
     const credential = await result
     assert.equal(runtime.catalogues.get(credential.access).size, 2)
     assert.equal(credential.type, "success")
+    assert.equal(credential.method, "browser")
     assert.equal(credential.refresh, "browser:duckai")
     assert.match(credential.access, /^[0-9a-f-]{36}$/)
     assert.ok(!JSON.stringify(credential).includes("cookie"))
   } finally { await runtime.dispose(); await context.close() }
 })
-test("unmapped browser opens the site but cannot confirm credentials or submit a message", async () => {
-  const { context, page, submissions } = await fixture()
-  const runtime = new BrowserRuntime("duckai")
+test("unmapped browser (AskAI) opens the site but cannot confirm credentials or submit a message", async () => {
+  const target = siteById("askai")
+  const { context, page, submissions } = await fixture({}, target)
+  const runtime = new BrowserRuntime("askai")
   runtime.context = async () => context
   try {
     await page.goto("about:blank")
     const flow = await runtime.authorize()
-    assert.equal(page.url(), site.url)
+    assert.equal(page.url(), target.url)
     assert.equal(await page.locator("#prompt").count(), 1)
     const helperPage = await (await fetch(flow.url)).text()
     assert.ok(helperPage.includes("BROWSER_MAPPING_REQUIRED"))
@@ -392,11 +541,40 @@ test("cookie connection seeds only its isolated browser, discovers models and sa
     assert.equal(imported.status, 200)
     const sessionPage = context.pages()[0]
     assert.equal(await sessionPage.evaluate(() => document.cookie.includes("fixture_session=synthetic-import") && document.cookie.includes("__Host-fixture=synthetic-host")), true)
-    assert.equal((await fetch(flow.url, { method: "POST", headers: { origin } })).status, 200)
+    const confirmed = await fetch(flow.url, { method: "POST", headers: { origin } })
+    assert.equal(confirmed.status, 200)
+    assert.match(await confirmed.text(), /Discovered 2 enabled models/)
     const credential = await flow.callback()
     assert.equal(runtime.catalogues.get(credential.access).size, 2)
     assert.equal(JSON.stringify(credential).includes("synthetic-import"), false)
+    assert.equal(credential.method, "cookies")
     assert.equal(credential.refresh, "browser:duckai")
+  } finally { await runtime.dispose(); await context.close() }
+})
+test("inline cookie paste returns no URL and connects a mapped site from the passed paste", async () => {
+  // Inline path (owner rule): the host passes the paste with the call, so
+  // no helper server is started and no browser is opened for entry. The
+  // fixture page is served by route interception; no live site is loaded.
+  const { context } = await gemmaFixture({ picker: true })
+  const runtime = new BrowserRuntime("gemma")
+  runtime.context = async () => context
+  try {
+    const value = JSON.stringify([{ name: "fixture_session", value: "synthetic-inline", domain: "gemmaai.online", path: "/", secure: true, httpOnly: true, sameSite: "lax" }])
+    const flow = await runtime.authorize("cookie-paste", value)
+    assert.equal(flow.url, "")
+    assert.equal(flow.method, "auto")
+    assert.match(flow.instructions, /No helper page was opened/)
+    assert.equal(runtime.helpers.size, 0)
+    const credential = await flow.callback()
+    assert.equal(credential.type, "success")
+    assert.equal(credential.method, "cookie-paste")
+    assert.equal(credential.refresh, "browser:gemma")
+    assert.equal(typeof credential.access, "string")
+    assert.equal(runtime.catalogues.get(credential.access).size, 2)
+    assert.equal(JSON.stringify(credential).includes("synthetic-inline"), false)
+    // The callback is the same single attempt: a second call returns the same credential.
+    assert.deepEqual(await flow.callback(), credential)
+    assert.equal(runtime.authorization, null)
   } finally { await runtime.dispose(); await context.close() }
 })
 test("invalid model never evicts an existing valid conversation at capacity", async () => {
@@ -446,6 +624,80 @@ test("host bridge preserves identity across two turns and exposes close/list act
   } finally {
     await hooks.dispose()
     BrowserRuntime.prototype.context = original
+    await context.close()
+  }
+})
+
+test("Magpie Test-models probe shape (max_tokens: 16) reaches the browser instead of 400", async () => {
+  // User-observed 2026-12-10 in installed Magpie on Windows: discovery
+  // worked, but "Test models" failed EVERY model with 400
+  // BROWSER_UNSUPPORTED_PARAMETER. Magpie's Chat probe always sends
+  // {"model","messages":[{"role":"user","content":"hi"}],"max_tokens":16}
+  // (yetone/magpie internal/provider/test.go tinyBody); the bridge used to
+  // reject any max_tokens before dispatch. The probe shape must now
+  // complete through the loader exactly as the host sends it.
+  const { context, submissions } = await fixture()
+  const original = BrowserRuntime.prototype.context
+  BrowserRuntime.prototype.context = async () => context
+  const { defineBrowserProvider } = await import("../../src/browser/provider.mjs")
+  const hooks = await defineBrowserProvider("duckai")({}, { selectors, timeoutMs: 2000 })
+  const auth = { type: "oauth", access: newProfileId(), refresh: "browser:duckai" }
+  try {
+    const model = Object.keys(await hooks.provider.models({}, { auth }))[0]
+    const loader = await hooks.auth.loader(async () => auth)
+    const response = await loader.fetch("https://multiverse-browser.invalid/v1/chat/completions", {
+      method: "POST",
+      body: JSON.stringify({ model, messages: [{ role: "user", content: "hi" }], max_tokens: 16 })
+    })
+    assert.equal(response.status, 200, await response.clone().text())
+    const result = await response.json()
+    assert.equal(result.choices[0].message.content, "Fixture answer")
+    assert.equal(submissions.length, 1)
+  } finally {
+    await hooks.dispose()
+    BrowserRuntime.prototype.context = original
+    await context.close()
+  }
+})
+
+test("loader surfaces the staged UI wait and runtime stage, and never leaks raw browser text", async () => {
+  // Round 3: Gemma's 502 carried only "BROWSER_UI_TIMEOUT. Check the
+  // browser window..." so the failing wait was unidentifiable from Magpie.
+  // A staged error must now name its wait and its runtime stage; an
+  // unstaged Playwright TimeoutError must stay generic and must not leak
+  // the selector/URL text it carries.
+  const { context, submissions } = await fixture()
+  const originalContext = BrowserRuntime.prototype.context
+  const originalSendTurn = BrowserRuntime.prototype.sendTurn
+  BrowserRuntime.prototype.context = async () => context
+  const { defineBrowserProvider } = await import("../../src/browser/provider.mjs")
+  const hooks = await defineBrowserProvider("duckai")({}, { selectors, timeoutMs: 2000 })
+  const auth = { type: "oauth", access: newProfileId(), refresh: "browser:duckai" }
+  try {
+    const model = Object.keys(await hooks.provider.models({}, { auth }))[0]
+    const loader = await hooks.auth.loader(async () => auth)
+    const probe = (body) => loader.fetch("https://multiverse-browser.invalid/v1/chat/completions", { method: "POST", body: JSON.stringify(body) })
+    BrowserRuntime.prototype.sendTurn = async () => { throw new Error("BROWSER_UI_TIMEOUT: composer-fill") }
+    const staged = await probe({ model, messages: [{ role: "user", content: "hi" }], max_tokens: 16 })
+    assert.equal(staged.status, 502)
+    const stagedBody = await staged.json()
+    assert.equal(stagedBody.error.code, "BROWSER_UI_TIMEOUT")
+    assert.match(stagedBody.error.message, /BROWSER_UI_TIMEOUT: composer-fill stage send-and-wait\./)
+    assert.equal(submissions.length, 0)
+    const raw = new Error("TimeoutError: locator('textarea#secret-selector') timed out at https://private.example/token")
+    raw.name = "TimeoutError"
+    BrowserRuntime.prototype.sendTurn = async () => { throw raw }
+    const unstaged = await probe({ model, messages: [{ role: "user", content: "hi" }] })
+    assert.equal(unstaged.status, 502)
+    const unstagedBody = await unstaged.json()
+    assert.equal(unstagedBody.error.code, "BROWSER_UI_TIMEOUT")
+    assert.equal(unstagedBody.error.message, "BROWSER_UI_TIMEOUT: stage send-and-wait. Check the browser window and selector mapping; no automatic retry was sent.")
+    assert.ok(!JSON.stringify(unstagedBody).includes("secret-selector"))
+    assert.ok(!JSON.stringify(unstagedBody).includes("private.example"))
+  } finally {
+    BrowserRuntime.prototype.sendTurn = originalSendTurn
+    await hooks.dispose()
+    BrowserRuntime.prototype.context = originalContext
     await context.close()
   }
 })
@@ -649,6 +901,57 @@ test("native disabled or permanently loading catalogue fails closed without fake
     await page.locator("#models").evaluate((select) => { select.disabled = true })
     await assert.rejects(discoverModels(page, site, selectors), /BROWSER_CATALOGUE_UNAVAILABLE/)
     assert.equal(submissions.length, 0)
+  } finally { await context.close() }
+})
+
+// G4F live shape 2026-12-10 (LOCAL fixture, not a live-provider claim): a
+// gated fresh load shows #model with a single empty-value "Model: Default"
+// option, and the catalogue populates behind the language gate only after
+// ~25-27 s. Discovery must read live options only and fail closed on the
+// gated shape instead of inventing a model.
+async function g4fFixture() {
+  const g4f = siteById("g4f")
+  const context = await browser.newContext()
+  await context.route("**/*", (route) => {
+    if (route.request().url() === g4f.url) return route.fulfill({ contentType: "text/html", body: `<!doctype html><meta charset="utf-8">
+  <button aria-label="Start a new conversation">New Conversation</button>
+  <textarea id="userInput"></textarea><button id="sendButton">Send</button>
+  <select id="model"><option value="">Model: Default</option></select>
+  <div class="stop_generating stop_generating-hidden" role="region">Stop Generating</div>
+  <section id="messages"></section>` })
+    return route.abort()
+  })
+  const page = await context.newPage()
+  await page.goto(g4f.url)
+  return { context, page }
+}
+
+test("g4f gated-load catalogue (single empty-value option) fails closed without inventing a model", async () => {
+  const { context, page } = await g4fFixture()
+  const g4f = siteById("g4f")
+  try {
+    // Waits the full bounded catalogue observation window (~30 s) before
+    // failing closed; the gated load never populates inside this fixture.
+    // Catalogue-only inspection (discoverUIModels): the chat map is
+    // partial since the assistant selector was removed as disproven, so
+    // discoverModels would fail on the missing map before reading the
+    // catalogue. A missing assistant must not hide live catalogue facts.
+    await assert.rejects(discoverUIModels(page, g4f, g4f.selectors), /BROWSER_CATALOGUE_UNAVAILABLE/)
+  } finally { await context.close() }
+})
+
+test("g4f discovery reads populated live native options only, excluding disabled rows", async () => {
+  const { context, page } = await g4fFixture()
+  const g4f = siteById("g4f")
+  try {
+    await page.locator("#model").evaluate((select) => {
+      setTimeout(() => {
+        select.innerHTML = '<option value="auto">Auto (random public server) (default)</option><option value="srv_fixture:openai/gpt-oss-120b">groq:openai/gpt-oss-120b (743+)</option><option value="locked" disabled>Locked model</option>'
+      }, 250)
+    })
+    const models = await discoverUIModels(page, g4f, g4f.selectors)
+    assert.deepEqual([...models.values()].map((row) => row.name), ["Auto (random public server) (default)", "groq:openai/gpt-oss-120b (743+)"])
+    assert.deepEqual([...models.values()].map((row) => row.value), ["auto", "srv_fixture:openai/gpt-oss-120b"])
   } finally { await context.close() }
 })
 
@@ -943,6 +1246,40 @@ test("new live-flow runner proves runtime same-tab continuation and cached retry
     assert.equal(submitted.length, 2)
     assert.equal(submitted[0].includes(LIVE_FLOW_PROMPT), true)
     assert.equal(submitted[1].includes(LIVE_FLOW_PROMPT), false)
+  } finally { await context.close() }
+})
+
+test("T3 error selector surfaces the observed hCaptcha alert", async () => {
+  // Live 2026-12-10, corrected re-run (load #4 + send #3, user-authorized
+  // 22:10): ~60 s after send the app rendered a red div[role="alert"]
+  // whose text is a raw JS stack trace starting "HcaptchaRenderTimeoutError
+  // … getHcaptchaToken … doChatFetchRequest" — the chat request waits for
+  // an hCaptcha token that cannot render in this headless VM, times out,
+  // and the exception surfaces as the chat error; no chat POST was ever
+  // sent. ONE SIGHTING ONLY. The fixture reproduces the observed
+  // structure (role + stack-trace text, no hashed class pinned) alongside
+  // the user echo, which must NOT match the error selector.
+  const t3 = siteById("t3-chat")
+  const context = await browser.newContext()
+  await context.route("**/*", (route) => route.request().url() === t3.url
+    ? route.fulfill({ contentType: "text/html", body: `<!doctype html><meta charset="utf-8">
+    <textarea id="chat-input"></textarea><button type="submit" aria-label="Send message">Send</button><a href="/">New Chat</a>
+    <form><div class="prose"><p>Reply with exactly: OK</p></div></form>
+    <div role="alert">HcaptchaRenderTimeoutError: at orElse (...) at getHcaptchaToken (...) at doChatFetchRequest (...)</div>` }) : route.abort())
+  try {
+    const page = await context.newPage()
+    await page.goto(t3.url)
+    // The exact gate sendChat applies: a visible error is
+    // BROWSER_SITE_ERROR, never an assistant success.
+    const alert = page.locator(t3.selectors.error).filter({ visible: true })
+    assert.equal(await alert.count(), 1)
+    assert.match(await alert.first().innerText(), /HcaptchaRenderTimeoutError/)
+    assert.match(await alert.first().innerText(), /getHcaptchaToken/)
+    assert.match(await alert.first().innerText(), /doChatFetchRequest/)
+    // The user echo is not an error, and the gate is visibility-scoped.
+    assert.equal(await page.locator("form > div.prose > p").count(), 1)
+    await alert.first().evaluate((node) => { node.hidden = true })
+    assert.equal(await page.locator(t3.selectors.error).filter({ visible: true }).count(), 0)
   } finally { await context.close() }
 })
 
@@ -1683,9 +2020,9 @@ test("repeated Connect opens one fixture setup and the real helper confirms gues
   } finally { await runtime.dispose(); await helperContext.close(); await context.close() }
 })
 
-test("unmapped helper visibly disables impossible confirmation and Cancel closes only its setup", async () => {
-  const { context, submissions } = await fixture()
-  const runtime = new BrowserRuntime("duckai")
+test("unmapped helper (AskAI) visibly disables impossible confirmation and Cancel closes only its setup", async () => {
+  const { context, submissions } = await fixture({}, siteById("askai"))
+  const runtime = new BrowserRuntime("askai")
   runtime.context = async () => context
   const helperContext = await browser.newContext()
   try {
@@ -1694,7 +2031,7 @@ test("unmapped helper visibly disables impossible confirmation and Cancel closes
     await helperContext.route("**/*", (route) => new URL(route.request().url()).origin === helperOrigin ? route.continue() : route.abort())
     const page = await helperContext.newPage()
     await page.goto(flow.url)
-    assert.equal(await page.getByRole("heading", { name: "Duck.ai: browser setup only", exact: true }).count(), 1)
+    assert.equal(await page.getByRole("heading", { name: "AskAI.free: browser setup only", exact: true }).count(), 1)
     assert.equal(await page.getByRole("button", { name: "Confirm session and discover models", exact: true }).isEnabled(), false)
     await page.getByRole("button", { name: "Cancel connection", exact: true }).click()
     await assert.rejects(flow.callback(), /BROWSER_SIGN_IN_CANCELLED/)
@@ -1832,7 +2169,7 @@ test("Gemma production map keeps ten enabled choices, delayed Send, final-only t
   } finally { await runtime.dispose(); await context.close() }
 })
 
-test("Duck.ai partial production map reads enabled checked models but still blocks connection and chat", async () => {
+test("Duck.ai complete production map reads enabled checked models and no longer blocks connection on the map gate", async () => {
   const { context, page, submissions } = await fixture()
   const runtime = new BrowserRuntime("duckai")
   runtime.context = async () => context
@@ -1858,28 +2195,44 @@ test("Duck.ai partial production map reads enabled checked models but still bloc
     await selectModel(page, map, [...first.values()][0], { preserveCurrent: true })
     assert.equal(await page.evaluate(() => window.choiceClicks), 0)
     const profile = newProfileId()
-    await assert.rejects(runtime.models(profile), /BROWSER_MAPPING_REQUIRED/)
-    await assert.rejects(runtime.chatTurn(profile, { model: [...first.keys()][0], messages: [{ role: "user", content: "must not send" }] }), /BROWSER_MAPPING_REQUIRED/)
+    // The live assistant map is complete, so the map gate no longer refuses
+    // model discovery. The fixture page cannot complete a turn (no assistant
+    // element, disabled Ask), so chat still fails closed without dispatch.
+    const models = await runtime.models(profile)
+    assert.equal(models.size, 2)
+    await assert.rejects(
+      runtime.chatTurn(profile, { model: [...first.keys()][0], messages: [{ role: "user", content: "must not send" }] }),
+      (error) => error instanceof Error && !/BROWSER_MAPPING_REQUIRED/.test(error.message)
+    )
     assert.equal(submissions.length, 0)
+    // chatTurn closes the fresh page it opened when the turn fails.
     assert.equal(context.pages().length, 1)
   } finally { await runtime.dispose(); await context.close() }
 })
 
-test("AskAI partial production controls do not bypass trial, noneditable composer or absent lifecycle", async () => {
+test("AskAI has no live map: landing hero form is not a chat composer and nothing is sent", async () => {
   const target = siteById("askai"), context = await browser.newContext()
   const runtime = new BrowserRuntime("askai")
   runtime.context = async () => context
   try {
+    // Live landing DOM re-checked 2026-12-10 (guest only, 0 sends): the
+    // stale #messageInput/#sendButton/#newChatButton are absent; the only
+    // textarea is the hero form, and Google is a hidden modal link.
     await context.route("**/*", (route) => route.request().url() === target.url ? route.fulfill({ contentType: "text/html", body: `<!doctype html>
-      <div id="messageInput" contenteditable="false"></div><button id="newChatButton">New Chat</button><button id="sendButton">Send</button>
-      <button id="trial">Start free trial</button><button>Login</button><script>window.actions=0;document.querySelectorAll('button').forEach(button=>button.onclick=()=>window.actions++)</script>` }) : route.abort())
+      <body class="landing"><form id="heroForm" action="/chatgpt-4o" method="GET"><textarea id="heroTextarea" class="lp-textarea" name="initialQuery" placeholder="Ask AI anything…"></textarea><button id="clearBtn" class="lp-clear-btn" type="button"></button></form>
+      <div id="upgradeModal" class="modal-overlay" style="display:none"><a class="btn btn-google" href="/auth/google">Sign In with Google</a></div>
+      <button id="trial">Start free trial</button><button>Login</button><script>window.actions=0;document.querySelectorAll('button, a').forEach(el=>el.addEventListener('click',()=>window.actions++))</script>` }) : route.abort())
     const page = await context.newPage()
     await page.goto(target.url)
-    assert.equal(await page.locator(target.selectors.composer).evaluate((input) => input.isContentEditable), false)
+    assert.equal(await page.locator("#messageInput").count(), 0)
+    assert.equal(await page.locator("#sendButton").count(), 0)
+    assert.equal(await page.locator("#newChatButton").count(), 0)
+    assert.equal(target.selectors.composer, undefined)
     const profile = newProfileId()
-    await assert.rejects(runtime.models(profile), /BROWSER_MAPPING_REQUIRED/)
+    await assert.rejects(runtime.models(profile), /BROWSER_MAPPING_REQUIRED: configure composer, send, newChat, assistant, busy or done/)
     await assert.rejects(runtime.chatTurn(profile, { model: "current", messages: [{ role: "user", content: "must not send" }] }), /BROWSER_MAPPING_REQUIRED/)
-    await page.locator("#messageInput").evaluate((input) => input.setAttribute("contenteditable", "true"))
+    // Even filling the hero textarea must not bypass the missing map.
+    await page.locator("#heroTextarea").fill("must not send")
     await assert.rejects(runtime.models(profile), /BROWSER_MAPPING_REQUIRED/)
     assert.equal(await page.evaluate(() => window.actions), 0)
     assert.equal(context.pages().length, 1)
@@ -1983,10 +2336,13 @@ test("attribute-identity picker without observable checked state refuses selecti
   } finally { await context.close() }
 })
 
-for (const id of ["duckai", "t3-chat"]) {
-  test(`${id} screenshot cookie flow hides upload and refuses import without navigation or cookie mutation`, async () => {
+for (const id of ["t3-chat"]) {
+  test(`${id} screenshot cookie flow refuses import before any profile, launch or mutation`, async () => {
+    // Two-path gap G2/G4: a cookie-file path must never create a profile
+    // and launch a browser for a connection that cannot confirm. The
+    // refusal happens in authorize() itself now — no helper page, no
+    // navigation, no cookie mutation — instead of a setup-only helper.
     const context = await browser.newContext()
-    const helperContext = await browser.newContext()
     const sitePage = await context.newPage()
     let visits = 0, imports = 0
     await context.route("**/*", (route) => { visits++; return route.abort() })
@@ -1994,27 +2350,15 @@ for (const id of ["duckai", "t3-chat"]) {
     const runtime = new BrowserRuntime(id)
     runtime.context = async () => context
     try {
-      const flow = await runtime.authorize("cookies")
-      const helper = await helperContext.newPage()
-      await helper.goto(flow.url)
-      assert.equal(await helper.getByRole("heading", { name: "Cookie import unavailable", exact: true }).count(), 1)
-      assert.equal(await helper.locator('input[type="file"]').count(), 0)
-      assert.equal(await helper.getByRole("button", { name: "Confirm session and discover models", exact: true }).isDisabled(), true)
-      assert.match(flow.instructions, /Do not extract cookies/)
-      const form = new FormData()
-      form.set("cookies", new Blob([JSON.stringify([{ name: "session", value: "synthetic-unneeded", domain: new URL(siteById(id).url).hostname, path: "/" }])], { type: "application/json" }), "fixture.json")
-      const rejected = await fetch(`${flow.url}/cookies`, { method: "POST", headers: { origin: new URL(flow.url).origin }, body: form })
-      assert.equal(rejected.status, 409)
-      const message = await rejected.text()
-      assert.match(message, /BROWSER_MAPPING_REQUIRED/)
-      assert.equal(message.includes("synthetic-unneeded"), false)
+      await assert.rejects(runtime.authorize("cookies"), /BROWSER_MAPPING_REQUIRED/)
+      await assert.rejects(runtime.authorize("cookies"), /no browser was opened and no profile was created/)
       assert.equal(imports, 0)
       assert.equal(visits, 0)
       assert.equal(sitePage.url(), "about:blank")
       assert.equal(runtime.catalogues.size, 0)
-      await helper.getByRole("button", { name: "Cancel connection", exact: true }).click()
-      await assert.rejects(flow.callback(), /BROWSER_SIGN_IN_CANCELLED/)
-    } finally { await runtime.dispose(); await helperContext.close(); await context.close() }
+      assert.equal(runtime.helpers.size, 0)
+      assert.equal(runtime.authorization, undefined)
+    } finally { await runtime.dispose(); await context.close() }
   })
 }
 
@@ -2164,7 +2508,7 @@ for (const [status, code] of [[403, "BROWSER_ACCESS_DENIED"], [429, "BROWSER_RAT
   })
 }
 
-test("Duck host cookie option shows an empty disabled field without launching website or Google on missing map", async () => {
+test("Duck host cookie option shows an empty enabled field without launching website or Google before import", async () => {
   const { defineBrowserProvider } = await import("../../src/browser/provider.mjs")
   const helperContext = await browser.newContext()
   const original = BrowserRuntime.prototype.context
@@ -2177,7 +2521,9 @@ test("Duck host cookie option shows an empty disabled field without launching we
     await page.goto(flow.url)
     assert.equal(await page.locator("textarea").count(), 1)
     assert.equal(await page.locator("textarea").inputValue(), "")
-    assert.equal(await page.locator("textarea").isDisabled(), true)
+    // The live chat map is complete, so the cookie field is now enabled for
+    // an explicit site-only paste. Nothing launches until a valid import.
+    assert.equal(await page.locator("textarea").isDisabled(), false)
     assert.equal(await page.locator('input[type="file"], input[type="password"]').count(), 0)
     assert.equal(launches, 0)
     const origin = new URL(flow.url).origin
@@ -2283,5 +2629,50 @@ test("cookie entry starts no site browser until valid paste, applies before navi
     await runtime.dispose()
     await context.close()
     await helperContext.close()
+  }
+})
+
+test("Infinall host accepts the value-only fixture and seeds refresh_token before one website navigation", async () => {
+  const { defineBrowserProvider } = await import("../../src/browser/provider.mjs")
+  const context = await browser.newContext()
+  const target = siteById("infinall")
+  const token = "fixtureHeader.fixturePayload.fixtureSignature"
+  let visits = 0, unexpected = 0, launches = 0
+  await context.route("**/*", async (route) => {
+    if (route.request().url() !== target.url) { unexpected++; return route.abort() }
+    visits++
+    const cookies = await context.cookies(target.url)
+    assert.equal(cookies.length, 1)
+    assert.equal(cookies[0].name, "refresh_token")
+    assert.equal(cookies[0].value, token)
+    assert.equal(cookies[0].httpOnly, true)
+    assert.equal(cookies[0].secure, true)
+    return route.fulfill({ contentType: "text/html", body: html() })
+  })
+  const original = BrowserRuntime.prototype.context
+  BrowserRuntime.prototype.context = async () => { launches++; return context }
+  // Fixture-only map: no real production mapping or account is supplied.
+  const plugin = await defineBrowserProvider("infinall")({}, { selectors })
+  try {
+    const method = plugin.auth.methods[1]
+    assert.equal(method.prompts.length, 1)
+    assert.equal(method.prompts[0].validate(token), null)
+    assert.equal(launches, 0)
+    const flow = await method.authorize({ cookies: token })
+    assert.equal(flow.url, "")
+    const result = await flow.callback()
+    assert.equal(result.type, "success")
+    assert.equal(result.refresh, "browser:infinall")
+    assert.equal(JSON.stringify(result).includes(token), false)
+    assert.deepEqual(await flow.callback(), result)
+    assert.equal(launches, 1)
+    assert.equal(visits, 1)
+    assert.equal(unexpected, 0)
+    assert.equal(await context.pages()[0].locator(".answer").count(), 0)
+    assert.equal(plugin.auth.methods[0].prompts, undefined)
+  } finally {
+    BrowserRuntime.prototype.context = original
+    await plugin.dispose()
+    await context.close()
   }
 })

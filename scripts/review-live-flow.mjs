@@ -10,7 +10,7 @@ import { BrowserRuntime } from "../src/browser/runtime.mjs"
 import { newProfileId } from "../src/browser/profiles.mjs"
 import { uniqueVisible, hasActiveGeneration } from "../src/browser/ui.mjs"
 import { GEMMA_CANDIDATE } from "./review-gemma-bridge.mjs"
-import { DUCKAI_UI } from "./review-duckai-ui.mjs"
+import { DUCKAI_UI, VERIFIED_USER_MESSAGE } from "./review-duckai-ui.mjs"
 
 export const LIVE_FLOW_EXPECTED = "DONE"
 export const LIVE_FLOW_PROMPT = "For this final-answer selection test, reply with exactly the word DONE."
@@ -53,11 +53,13 @@ export async function runLiveFlow(context, id, { preparationOnly = false } = {})
     const site = siteById(id)
     const page = await openPublic(context, site)
     if (id === "duckai") {
-      // No assistant selector has been verified. Observe structural evidence,
-      // never claim this direct DOM probe is a successful runtime integration.
+      // The assistant selector is mapped in src/browser/sites.mjs from live
+      // DOM evidence (owner DevTools, 2026-12-10). Observe structural
+      // evidence, never claim this direct DOM probe is a successful runtime
+      // integration.
       report.stage = "single-new-scenario"
       const baseline = await page.locator(CANDIDATES).evaluateAll(messageStructure, LIVE_FLOW_EXPECTED)
-      if (baseline.some((row) => row.exactExpected) || await page.locator('[data-testid="user-message"]').count() || await hasActiveGeneration(page, DUCKAI_UI.busy)) throw new Error("BROWSER_FLOW_NOT_EMPTY_IDLE")
+      if (baseline.some((row) => row.exactExpected) || await page.locator(VERIFIED_USER_MESSAGE).count() || await hasActiveGeneration(page, DUCKAI_UI.busy)) throw new Error("BROWSER_FLOW_NOT_EMPTY_IDLE")
       const input = await uniqueVisible(page, DUCKAI_UI.composer)
       if (!await input.isEditable() || await input.inputValue()) throw new Error("BROWSER_FLOW_NOT_EMPTY_IDLE")
       await input.fill(LIVE_FLOW_PROMPT, { timeout: 5000 })

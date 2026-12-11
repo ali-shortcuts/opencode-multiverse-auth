@@ -79,14 +79,19 @@ export function keyFor(providerId, originalValue) {
     .digest("hex")
 }
 
-// defaultVaultPath follows the platform's own per-user data location. The
-// MAGPIE_MULTIVERSE_VAULT override exists for tests and for users who keep
+// defaultVaultPath follows the platform's own per-user data location.
+// Windows only: the vault lives under %APPDATA% on Windows 10/11.
+// macOS support was removed: on darwin it fails closed instead of silently
+// storing a credential under a Unix fallback path. The Linux fallback is
+// the development/CI path only, not a supported product platform.
+// The MAGPIE_MULTIVERSE_VAULT override exists for tests and for users who keep
 // their config somewhere unusual.
 /**
  * @param {Record<string, string | undefined>} [env]
+ * @param {string} [platform]
  * @returns {string}
  */
-export function defaultVaultPath(env = process.env) {
+export function defaultVaultPath(env = process.env, platform = process.platform) {
   if (env.MAGPIE_MULTIVERSE_VAULT) return env.MAGPIE_MULTIVERSE_VAULT
   // Under a test runner fall back to a temp path: a suite must never read or
   // write a real user's credential store just because a case forgot to point
@@ -95,12 +100,12 @@ export function defaultVaultPath(env = process.env) {
     return join(tmpdir(), `${DIR_NAME}-${process.pid}`, FILE_NAME)
   }
   const home = env.HOME || env.USERPROFILE || homedir()
-  if (process.platform === "win32") {
+  if (platform === "win32") {
     const base = env.APPDATA || join(home, "AppData", "Roaming")
     return join(base, DIR_NAME, FILE_NAME)
   }
-  if (process.platform === "darwin") {
-    return join(home, "Library", "Application Support", DIR_NAME, FILE_NAME)
+  if (platform === "darwin") {
+    throw new Error("opencode-multiverse-auth supports Windows only; no vault location on macOS.")
   }
   const base = env.XDG_CONFIG_HOME || join(home, ".config")
   return join(base, DIR_NAME, FILE_NAME)
