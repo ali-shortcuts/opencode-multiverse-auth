@@ -2,7 +2,7 @@ import { chromium } from "playwright-core"
 import { siteById, selectorMap, requireChatMapping, manualGoogleStatus } from "./sites.mjs"
 import { navigateSite, navigationFailureCode, navigationFailureMessage } from "./navigation.mjs"
 import { newProfileId, profilePath, validProfileId, removeProfile } from "./profiles.mjs"
-import { assertReady, freshChat, discoverModels, selectModel, sendChat, transcriptOf, assertAnswerHistory, observeAuthenticatedSession, describeSessionObservation } from "./ui.mjs"
+import { assertReady, freshChat, discoverModels, selectModel, sendChat, transcriptOf, assertAnswerHistory, hasActiveGeneration, observeAuthenticatedSession, describeSessionObservation } from "./ui.mjs"
 import { confirmationPage } from "./confirmation.mjs"
 import { createSiteCookieImporter, parseSiteCookies } from "./cookies.mjs"
 import { ConversationPool, messageKeys, validConversationKey } from "./conversations.mjs"
@@ -35,6 +35,11 @@ export class BrowserRuntime {
     this.cataloguePages = new Map()
     this.catalogues = new Map()
     this.pools = new Map()
+    // These two sites must keep the owner's connected tab, not create a
+    // fresh tab/navigation for every Magpie model probe. Not a saved option.
+    this.reuseConnectedTab = ["gemma", "duckai"].includes(siteId)
+    this.connectedPages = new Map()
+    this.closedContexts = new Set()
     this.disposed = false
     this.reaper = setInterval(() => {
       for (const [profile, pool] of this.pools) void this.serial(profile, () => pool.sweep()).catch(() => {})
@@ -42,11 +47,12 @@ export class BrowserRuntime {
     this.reaper.unref?.()
   }
   pool(profile) {
-    if (!this.pools.has(profile)) this.pools.set(profile, new ConversationPool({ maximum: this.options.maxConversations || 8, idleMs: this.options.conversationIdleMs || 1_200_000 }))
+    if (!this.pools.has(profile)) this.pools.set(profile, new ConversationPool({ maximum: this.options.maxConversations || 8, idleMs: this.options.conversationIdleMs || 1_200_000, sharedPage: this.reuseConnectedTab }))
     return this.pools.get(profile)
   }
   async context(profile, { create = false } = {}) {
     if (this.disposed) throw new Error("BROWSER_RUNTIME_CLOSED")
+    if (!create && this.reuseConnectedTab && this.closedContexts.has(profile)) throw new Error("BROWSER_SESSION_TAB_CLOSED: reopen the connection explicitly; no browser was restarted")
     if (this.contexts.has(profile)) return this.contexts.get(profile)
     if (this.starting.has(profile)) return this.starting.get(profile)
     const opening = (async () => {
@@ -66,6 +72,7 @@ export class BrowserRuntime {
       if (this.disposed) { await context.close(); throw new Error("BROWSER_RUNTIME_CLOSED") }
       context.setDefaultTimeout(10_000)
       context.on("close", () => {
+        if (this.reuseConnectedTab) this.closedContexts.add(profile)
         if (this.contexts.get(profile) === context) this.contexts.delete(profile)
         this.cataloguePages.delete(profile)
         this.catalogues.delete(profile)
@@ -394,15 +401,35 @@ export class BrowserRuntime {
     finally { signal.removeEventListener("abort", onAbort) }
   }
   async models(profile, signal) { return this.serial(profile, () => this.readModels(profile), signal) }
-  async readModels(profile) {
-    const context = await this.context(profile)
-    let page = this.cataloguePages.get(profile)
-    if (!page || page.isClosed()) {
-      const managed = new Set([...this.pool(profile).entries.values()].map((entry) => entry.page))
-      page = context.pages().find((candidate) => !managed.has(candidate)) || await context.newPage()
+  async connectedPage(profile) {
+    let page = this.connectedPages.get(profile) || this.cataloguePages.get(profile)
+    if (page?.isClosed()) throw new Error("BROWSER_SESSION_TAB_CLOSED: the connected website tab was closed; no new tab was opened")
+    if (!page) {
+      const context = await this.context(profile)
+      const pages = context.pages().filter((candidate) => !candidate.isClosed())
+      page = pages.find((candidate) => new URL(candidate.url()).origin === new URL(this.site.url).origin) || pages[0]
+      if (!page) throw new Error("BROWSER_SESSION_TAB_CLOSED: no existing website tab; no new tab was opened")
+      this.connectedPages.set(profile, page)
+      // Only initial profile reopening may need navigation on its existing
+      // blank tab. Once selected, never reload it for a chat/model probe.
       if (new URL(page.url()).origin !== new URL(this.site.url).origin) await navigateSite(page, this.site)
-      this.cataloguePages.set(profile, page)
     }
+    this.connectedPages.set(profile, page)
+    return page
+  }
+  async readModels(profile) {
+    let page
+    if (this.reuseConnectedTab) page = await this.connectedPage(profile)
+    else {
+      const context = await this.context(profile)
+      page = this.cataloguePages.get(profile)
+      if (!page || page.isClosed()) {
+        const managed = new Set([...this.pool(profile).entries.values()].map((entry) => entry.page))
+        page = context.pages().find((candidate) => !managed.has(candidate)) || await context.newPage()
+        if (new URL(page.url()).origin !== new URL(this.site.url).origin) await navigateSite(page, this.site)
+      }
+    }
+    this.cataloguePages.set(profile, page)
     const models = await discoverModels(page, this.site, this.selectors)
     this.catalogues.set(profile, models)
     return models
@@ -432,7 +459,7 @@ export class BrowserRuntime {
       const found = pool.find(identity)
       if (found?.cached) return { text: found.entry.answer, conversationId: found.entry.id, cached: true }
       if (!found && !identity.key && request.messages.some((message) => message.role === "assistant")) throw new Error("BROWSER_CONVERSATION_ID_REQUIRED")
-      const context = await this.context(profile)
+      const context = this.reuseConnectedTab ? null : await this.context(profile)
       let entry = found?.entry
       let model
       if (entry) entry.submitted = false
@@ -443,16 +470,20 @@ export class BrowserRuntime {
         if (!available.has(request.model)) throw new Error("BROWSER_MODEL_UNAVAILABLE")
         // Reserve pool capacity BEFORE opening a new tab; never transiently
         // grow unbounded when many distinct host sessions arrive.
-        if (pool.entries.size >= pool.maximum) await pool.retire([...pool.entries.values()].sort((a, b) => a.lastUsed - b.lastUsed)[0])
-        page = await context.newPage()
+        if (!this.reuseConnectedTab && pool.entries.size >= pool.maximum) await pool.retire([...pool.entries.values()].sort((a, b) => a.lastUsed - b.lastUsed)[0])
+        page = this.reuseConnectedTab ? await this.connectedPage(profile) : await context.newPage()
       }
-      const abort = () => { void page.close().catch(() => {}) }
+      const abort = () => { if (!this.reuseConnectedTab) void page.close().catch(() => {}) }
       signal?.addEventListener("abort", abort, { once: true })
       let browserStage = "open-conversation"
       try {
         signal?.throwIfAborted()
         if (!entry) {
-          await navigateSite(page, this.site)
+          if (this.reuseConnectedTab) {
+            // Never clear another live/uncertain generation to run a probe.
+            if (await hasActiveGeneration(page, this.selectors.busy)) throw new Error("BROWSER_CONVERSATION_BUSY")
+            pool.detachPage(page)
+          } else await navigateSite(page, this.site)
           browserStage = "new-chat"
           await freshChat(page, this.site, this.selectors)
           browserStage = "conversation-catalogue"
@@ -496,7 +527,7 @@ export class BrowserRuntime {
         if (entry) {
           if (entry.submitted) pool.markUncertain(keys, { agent: identity.agent })
           await pool.retire(entry)
-        } else await page.close().catch(() => {})
+        } else if (!this.reuseConnectedTab) await page.close().catch(() => {})
         throw error
       } finally { signal?.removeEventListener("abort", abort) }
     }, signal)
@@ -518,5 +549,7 @@ export class BrowserRuntime {
     this.catalogues.clear()
     this.cataloguePages.clear()
     this.pools.clear()
+    this.connectedPages.clear()
+    this.closedContexts.clear()
   }
 }

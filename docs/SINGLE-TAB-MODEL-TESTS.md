@@ -1,0 +1,39 @@
+# Gemma / Duck.ai single-tab model tests
+
+## Cause and scope
+
+The previous new-conversation path always called `context.newPage()` and navigated the fixed site root, even when discovery had already connected to a usable website tab. A host's multi-model test therefore created a tab/navigation per model. The owner screenshots show ten discovered Gemma choices followed by `BROWSER_NAVIGATION_FAILED` test failures. That error identifies a navigation-stage failure, not proof of a particular model-picker failure or a backend model identity.
+
+Gemma and Duck.ai now pin the existing connected tab per profile. Their profile queue serializes independent probes; each new conversation uses reviewed New Chat, checks empty history, rediscovers enabled choices, selects the exact requested UI identity and verifies it before Send. There is no per-test `newPage()` or `goto()`, no automatic retry, no alternative model/provider and no direct website HTTP/API request. Existing exact-selection safeguards are retained rather than replaced by permissive matching. Other sites' conversation-tab lifecycle is unchanged. No saved configuration, login flow, cookie policy or production selector was changed.
+
+## Safety and limits
+
+- One tab can carry **one live website conversation**, not arbitrarily interleaved agent histories. A new conversation detaches older ones; old continuations stop with `BROWSER_CONVERSATION_CLOSED`. Retained explicit-ID cached replies remain readable locally. No guessed URL replay or silent transcript injection.
+- Same initial probe text can be sent to distinct UI models without a completed-model duplicate collision. Exact uncertain-turn guards remain independent of model and host ID, preventing replay after timeout/cancellation.
+- Busy generation prevents resetting the connected chat. Abort does not close the tab or promise server-side cancellation. No automatic stop click or resend.
+- Close, idle expiry, eviction and failed-turn cleanup retire local metadata without closing the connected tab. Explicit runtime disposal still closes its owned browser contexts normally.
+- Closing the connected tab/browser stops; subsequent model tests do not start a replacement. Explicit connection/setup is separate. On a fresh runtime opening a saved profile, its initial existing blank page can navigate to the fixed root once.
+- This is same-instance reuse of the isolated website profile, not attachment to personal Chrome or cross-process sharing.
+
+## Regression evidence (intercepted Chromium, not live acceptance)
+
+Before the fix, both new ten-model tests failed on forbidden `newPage()`; the shared-pool regressions also failed. After the fix:
+
+- Both sites: ten concurrent host-style same-prompt model probes serialize on the original page; exact model recorded per Send; zero new tabs and zero navigations.
+- Gemma production custom picker: all ten enabled fixture choices selected correctly on the original tab, with exact synthetic replies. Duck production checked custom picker: each enabled fixture identity is verified per Send on the original tab.
+- Continuation/cache, archived-agent rejection, three-turn history, model drift, LRU/idle metadata and exactly-once safeguards remain tested.
+- Timeout, cancellation, closed-tab handling and retained 403/429 navigation stops are tested without replay or new pages.
+- Full local result: **553 unit tests and 144 Chromium tests pass**, build/typecheck pass. Eight configuration/package baseline hashes are unchanged.
+
+Synthetic results do not certify real desktop Magpie acceptance or that all advertised website models are entitled/operational. Live selectors were not changed or inferred from these fixtures. No user browser session, token or real model request was used for this change.
+
+## Rollback backup
+
+Before editing, source commit `27b986d` was archived and an installable package built:
+
+- `backups/before-single-tab/source-27b986d.tgz`
+  SHA-256 `aff924af44ffefe8d09fe1a64fbddbc943c0e7747c19d88ec87c27b0fdf9b0c8`
+- `backups/before-single-tab/opencode-multiverse-auth-6.0.1.tgz`
+  SHA-256 `0da0821d046fa0239633cbf74cf75c279f811056c3be1be731cd8ee9aa8885c5`
+
+These ignored local artifacts are provided separately, not published to npm or committed. They back up the application code/package, **not** the owner's browser profiles, account cookies or host settings. To revert the plugin, use the backup package with the host's existing local-package installation method instead of the updated package; preserve the existing host settings/profile directories. No profile deletion or cookie re-import is needed to restore the old code.

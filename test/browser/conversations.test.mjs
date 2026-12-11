@@ -134,3 +134,51 @@ test("an already completed explicit-ID cache can still be read without dispatch 
   pool.markUncertain(messageKeys(first))
   expect(pool.find(identity(first, entry.id)).cached).toBe(true)
 })
+
+// One physical connected tab can carry only one live website conversation.
+// Retained exact-ID caches are local answers, never permission to resume an
+// overwritten DOM or to replay a timed-out request under another model.
+test("shared-page pool detaches old continuations but preserves explicit cached replies", async () => {
+  const pool = new ConversationPool({ sharedPage: true })
+  const shared = page()
+  const a = await pool.create(shared, identity(first, "a"))
+  pool.complete(a, messageKeys(first), "answer")
+  pool.detachPage(shared)
+  const b = await pool.create(shared, identity(first, "b"))
+  pool.complete(b, messageKeys(first), "answer")
+  expect(pool.find(identity(first, a.id)).cached).toBe(true)
+  expect(() => pool.find(identity(follow, a.id))).toThrow("BROWSER_CONVERSATION_CLOSED")
+  expect(pool.find(identity(follow, b.id)).entry).toBe(b)
+  await pool.retire(a)
+  expect(shared.closed).toBe(false)
+  await pool.close(b.id)
+  expect(shared.closed).toBe(false)
+})
+test("shared-page successful model probes do not collide across models, including cache eviction", async () => {
+  const pool = new ConversationPool({ sharedPage: true, maximum: 1 })
+  const shared = page()
+  for (let i = 0; i < 10; i++) {
+    const probe = { ...identity(first, null), model: `model-${i}` }
+    expect(pool.find(probe)).toBeNull()
+    const entry = await pool.create(shared, probe)
+    pool.complete(entry, messageKeys(first), "answer")
+  }
+  expect(shared.closed).toBe(false)
+  expect(pool.entries.size).toBe(1)
+  expect(() => pool.find({ ...identity(first, null), model: "model-0" })).toThrow("BROWSER_CONVERSATION_CLOSED")
+  pool.markUncertain(messageKeys(first))
+  expect(() => pool.find({ ...identity(first, "other"), model: "model-10" })).toThrow("BROWSER_TURN_UNCERTAIN")
+})
+
+test("shared-page idle expiry retires metadata without closing the connected page", async () => {
+  let now = 0
+  const pool = new ConversationPool({ sharedPage: true, idleMs: 50, clock: () => now })
+  const shared = page()
+  const entry = await pool.create(shared, identity(first, "idle"))
+  pool.complete(entry, messageKeys(first), "answer")
+  now = 51
+  await pool.sweep()
+  expect(pool.entries.size).toBe(0)
+  expect(shared.closed).toBe(false)
+  expect(() => pool.find(identity(first, entry.id))).toThrow("BROWSER_CONVERSATION_CLOSED")
+})

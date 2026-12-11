@@ -435,3 +435,14 @@ test("Infinall value-only paste reaches one browser import without claiming miss
     expect(seen.opened).toBe(1)
   }, "infinall")
 })
+
+test("a known closed Gemma/Duck context cannot silently launch Chrome again", async () => {
+  for (const id of ["gemma", "duckai"]) {
+    const runtime = new BrowserRuntime(id)
+    try {
+      runtime.closedContexts.add("11111111-1111-4111-8111-111111111111")
+      await expect(runtime.context("11111111-1111-4111-8111-111111111111")).rejects.toThrow("BROWSER_SESSION_TAB_CLOSED")
+      expect(runtime.starting.size).toBe(0)
+    } finally { await runtime.dispose() }
+  }
+})

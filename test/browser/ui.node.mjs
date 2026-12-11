@@ -302,7 +302,7 @@ test("runtime queues same-profile turns with bounded retained conversation tabs"
     assert.ok(submissions[0].prompt.includes("USER:\nfirst"))
     assert.ok(!submissions[1].prompt.includes("USER:\nfirst"))
     assert.equal(submissions[1].model, "b")
-    assert.equal(context.pages().length, 3) // Catalogue/user tab plus two distinct conversations.
+    assert.equal(context.pages().length, 1) // The connected tab serves queued independent conversations.
   } finally { await runtime.dispose(); await context.close() }
 })
 test("unknown model and tool calls fail before submit; sampling/token parameters are ignored", async () => {
@@ -328,7 +328,7 @@ test("unknown model and tool calls fail before submit; sampling/token parameters
     })
     assert.equal(answer, "Fixture answer")
     assert.equal(submissions.length, 1)
-    assert.equal(context.pages().length, 2)
+    assert.equal(context.pages().length, 1)
   } finally { await runtime.dispose(); await context.close() }
 })
 test("browser authorization completes only after explicit user confirmation", async () => {
@@ -467,7 +467,7 @@ test("follow-up reuses its ID/tab, submits only the new turn and caches an exact
     const second = await runtime.chatTurn(profile, { model, messages: nextMessages, conversation_id: first.conversationId })
     assert.equal(first.conversationId, second.conversationId)
     assert.equal(runtime.pool(profile).entries.size, 1)
-    assert.equal(context.pages().length, 2) // one catalogue tab, one conversation
+    assert.equal(context.pages().length, 1) // catalogue and conversation share the connected tab
     assert.equal(submissions.length, 2)
     assert.ok(submissions[1].prompt.includes("follow-up question"))
     assert.ok(!submissions[1].prompt.includes("initial question"))
@@ -477,7 +477,7 @@ test("follow-up reuses its ID/tab, submits only the new turn and caches an exact
     assert.equal(submissions.length, 2)
     await runtime.models(profile)
     await runtime.models(profile)
-    assert.equal(context.pages().length, 2) // discovery does not create any chat/tab
+    assert.equal(context.pages().length, 1) // discovery does not create any chat/tab
   } finally { await runtime.dispose(); await context.close() }
 })
 test("missing host ID is inferred from an exact transcript continuation, without another tab", async () => {
@@ -492,7 +492,7 @@ test("missing host ID is inferred from an exact transcript continuation, without
     const next = await runtime.chatTurn(profile, { model, messages: [...messages, { role: "assistant", content: first.text }, { role: "user", content: "next" }] })
     assert.equal(first.conversationId, next.conversationId)
     assert.equal(submissions.length, 2)
-    assert.equal(context.pages().length, 2)
+    assert.equal(context.pages().length, 1)
   } finally { await runtime.dispose(); await context.close() }
 })
 test("tab cap evicts LRU and old IDs cannot silently start a new website chat", async () => {
@@ -504,7 +504,7 @@ test("tab cap evicts LRU and old IDs cannot silently start a new website chat", 
     const model = [...(await runtime.models(profile)).keys()][0]
     const first = await runtime.chatTurn(profile, { model, conversation_id: "session-a", messages: [{ role: "user", content: "a" }] })
     await runtime.chatTurn(profile, { model, conversation_id: "session-b", messages: [{ role: "user", content: "b" }] })
-    assert.equal(context.pages().length, 2)
+    assert.equal(context.pages().length, 1)
     assert.equal(runtime.pool(profile).entries.size, 1)
     await assert.rejects(runtime.chatTurn(profile, { model, conversation_id: first.conversationId, messages: [{ role: "user", content: "a" }] }), /BROWSER_CONVERSATION_CLOSED/)
     assert.equal(submissions.length, 2)
@@ -525,7 +525,7 @@ test("external history edits or model changes block continuation before another 
     await entry.page.locator(".answer").evaluate((node) => node.textContent = "changed outside plugin")
     await assert.rejects(runtime.chatTurn(profile, { model, conversation_id: first.conversationId, messages: [...messages, { role: "assistant", content: first.text }, { role: "user", content: "next" }] }), /BROWSER_CONVERSATION_CONFLICT/)
     assert.equal(submissions.length, 1)
-    assert.equal(entry.page.isClosed(), true)
+    assert.equal(entry.page.isClosed(), false)
   } finally { await runtime.dispose(); await context.close() }
 })
 test("cookie connection seeds only its isolated browser, discovers models and saves no raw cookie", async () => {
@@ -1548,7 +1548,7 @@ test("editing an older answer while preserving the last answer and count blocks 
     messages.push({ role: "assistant", content: second.text }, { role: "user", content: "third" })
     await assert.rejects(runtime.chatTurn(profile, { model, messages, conversation_id: first.conversationId }), /BROWSER_CONVERSATION_CONFLICT/)
     assert.equal(submissions.length, 2)
-    assert.equal(entry.page.isClosed(), true)
+    assert.equal(entry.page.isClosed(), false)
   } finally { await runtime.dispose(); await context.close() }
 })
 
@@ -1570,7 +1570,7 @@ test("same-count history replacement during input stops a follow-up before its S
       return true
     })
     assert.equal(submissions.length, 1)
-    assert.equal(entry.page.isClosed(), true)
+    assert.equal(entry.page.isClosed(), false)
   } finally { await runtime.dispose(); await context.close() }
 })
 
@@ -1593,7 +1593,7 @@ test("history changed during generation is not accepted or cached, and uncertain
       return true
     })
     assert.equal(submissions.length, 2)
-    assert.equal(entry.page.isClosed(), true)
+    assert.equal(entry.page.isClosed(), false)
     assert.equal(runtime.pool(profile).entries.size, 0)
     assert.equal(runtime.pool(profile).uncertain.size, 1)
     await assert.rejects(runtime.chatTurn(profile, request), /BROWSER_CONVERSATION_CLOSED/)
@@ -1622,7 +1622,7 @@ test("unchanged three-turn history keeps one tab and ID, sends only new turns, a
     assert.equal(entry.page, originalPage)
     assert.equal(entry.answerHashes.length, 3)
     assert.equal(submissions.length, 3)
-    assert.equal(context.pages().length, 2)
+    assert.equal(context.pages().length, 1)
     assert.ok(submissions[2].prompt.includes("third question"))
     assert.ok(!submissions[2].prompt.includes("first question"))
     assert.ok(!submissions[2].prompt.includes("second question"))
@@ -1666,7 +1666,7 @@ for (const siteId of ["duckai", "g4f", "askai", "t3-chat", "gemma", "infinall", 
       const retry = await runtime.chatTurn(credential.access, { model, messages, conversation_id: first.conversationId })
       assert.equal(retry.cached, true)
       assert.equal(submissions.length, 2)
-      assert.equal(context.pages().length, 2)
+      assert.equal(context.pages().length, runtime.reuseConnectedTab ? 1 : 2)
     } finally { await runtime.dispose(); await context.close() }
   })
 }
@@ -1799,10 +1799,10 @@ test("MCP agent tools use actual browser runtime, isolate agent conversations an
   const { createMcpServer } = await import("../../src/browser/mcp.mjs")
   const { Client } = await import("@modelcontextprotocol/sdk/client/index.js")
   const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js")
-  const { context, submissions } = await fixture({}, siteById("gemma"))
-  const runtime = new BrowserRuntime("gemma", { selectors, timeoutMs: 3000 })
+  const { context, submissions } = await fixture({}, siteById("g4f"))
+  const runtime = new BrowserRuntime("g4f", { selectors, timeoutMs: 3000 })
   runtime.context = async () => context
-  const harness = new BrowserHarness({ connections: { gemma: newProfileId() }, runtimeFactory: () => runtime })
+  const harness = new BrowserHarness({ connections: { g4f: newProfileId() }, runtimeFactory: () => runtime })
   const [a, b] = InMemoryTransport.createLinkedPair()
   const server = createMcpServer(harness)
   const client = new Client({ name: "chromium-agent-fixture", version: "1.0.0" })
@@ -1814,11 +1814,11 @@ test("MCP agent tools use actual browser runtime, isolate agent conversations an
   try {
     await server.connect(a)
     await client.connect(b)
-    const { models } = await call("multiverse_models", { site: "gemma" })
+    const { models } = await call("multiverse_models", { site: "g4f" })
     assert.equal(models.length, 2)
     assert.equal(submissions.length, 0)
     const messages = [{ role: "user", content: "planner first turn" }]
-    const input = { site: "gemma", model: models[0].id, messages, agent: "planner", conversationId: "shared-host-session" }
+    const input = { site: "g4f", model: models[0].id, messages, agent: "planner", conversationId: "shared-host-session" }
     const first = await call("multiverse_chat", input)
     const other = await call("multiverse_chat", { ...input, agent: "reviewer" })
     assert.notEqual(other.conversationId, first.conversationId)
@@ -1833,8 +1833,8 @@ test("MCP agent tools use actual browser runtime, isolate agent conversations an
     assert.ok(!submissions[2].prompt.includes("planner first turn"))
     assert.equal((await call("multiverse_chat", { ...input, conversationId: first.conversationId })).cached, true)
     assert.equal(submissions.length, 3)
-    assert.equal((await call("multiverse_close_conversation", { site: "gemma", conversationId: first.conversationId, agent: "reviewer" })).closed, false)
-    assert.equal((await call("multiverse_close_conversation", { site: "gemma", conversationId: first.conversationId, agent: "planner" })).closed, true)
+    assert.equal((await call("multiverse_close_conversation", { site: "g4f", conversationId: first.conversationId, agent: "reviewer" })).closed, false)
+    assert.equal((await call("multiverse_close_conversation", { site: "g4f", conversationId: first.conversationId, agent: "planner" })).closed, true)
     assert.equal(context.pages().length, 2) // catalogue + the other agent's tab
   } finally {
     await client.close(); await server.close(); await harness.dispose(); await context.close()
@@ -1852,7 +1852,7 @@ test("uncertain agent turn cannot be resent by changing host ID or UI model and 
     const messages = [{ role: "user", content: "one uncertain fixture turn" }]
     await assert.rejects(runtime.chatTurn(profile, { model: models[0], messages }, undefined, { key: "original-host-id", agent }), /BROWSER_RESPONSE_TIMEOUT/)
     assert.equal(submissions.length, 1)
-    assert.equal(context.pages().length, 1) // catalogue only; uncertain tab retired
+    assert.equal(context.pages().length, 1) // connected tab retained; uncertain conversation retired
     for (const model of models) {
       await assert.rejects(runtime.chatTurn(profile, { model, messages }, undefined, { key: "replacement-host-id", agent }), /BROWSER_TURN_UNCERTAIN/)
     }
@@ -1883,7 +1883,7 @@ test("cancelled queued close preserves the real fixture tab and its next exact c
     await assert.rejects(closing, { name: "AbortError" })
     await runtime.serial(profile, async () => {})
     assert.equal(entry.page.isClosed(), false)
-    assert.equal(context.pages().length, 2)
+    assert.equal(context.pages().length, 1)
     messages.push({ role: "assistant", content: first.text }, { role: "user", content: "follow-up after cancelled close" })
     const next = await runtime.chatTurn(profile, { model, messages, conversation_id: first.conversationId })
     assert.equal(next.conversationId, first.conversationId)
@@ -2161,7 +2161,7 @@ test("Gemma production map keeps ten enabled choices, delayed Send, final-only t
     assert.deepEqual(submissions.map(({ model }) => model), ["Fixture model 2", "Fixture model 2"])
     assert.ok(!submissions[1].prompt.includes("Gemma fixture first question"))
     assert.ok(!next.text.includes("Reasoning"))
-    assert.equal(context.pages().length, 2)
+    assert.equal(context.pages().length, 1)
     const { assertAnswerHistory } = await import("../../src/browser/ui.mjs")
     await assertAnswerHistory(entry.page, map, entry.answerHashes)
     await assert.rejects(assertAnswerHistory(entry.page, { ...map, assistant: ".chat-markdown" }, entry.answerHashes), /BROWSER_CONVERSATION_CONFLICT/)
@@ -2205,7 +2205,7 @@ test("Duck.ai complete production map reads enabled checked models and no longer
       (error) => error instanceof Error && !/BROWSER_MAPPING_REQUIRED/.test(error.message)
     )
     assert.equal(submissions.length, 0)
-    // chatTurn closes the fresh page it opened when the turn fails.
+    // A failed shared-tab turn keeps the connected page open.
     assert.equal(context.pages().length, 1)
   } finally { await runtime.dispose(); await context.close() }
 })
@@ -2371,6 +2371,14 @@ for (const lateRender of ["text", "duplicate", "busy", "error", "done"]) {
         setTimeout(() => answer.insertAdjacentHTML('beforeend', '<span class="fixture-done" style="display:inline-block;width:10px;height:10px"></span>'), 450)
       }))
     })
+    // The connected tab was already loaded: initialization scripts no
+    // longer rely on the runtime creating another document for every chat.
+    if (lateRender === "done") await context.pages()[0].evaluate(() => {
+      document.getElementById('send').addEventListener('click', () => {
+        const answer = document.querySelector('.answer:last-child')
+        setTimeout(() => answer.insertAdjacentHTML('beforeend', '<span class="fixture-done" style="display:inline-block;width:10px;height:10px"></span>'), 450)
+      })
+    })
     const runtime = new BrowserRuntime("duckai", { selectors: lateRender === "done" ? { ...selectors, busy: "#unmapped-stop", done: ".fixture-done" } : selectors, timeoutMs: lateRender === "done" ? 2200 : 4000 })
     runtime.context = async () => context
     const profile = newProfileId()
@@ -2438,16 +2446,16 @@ for (const lateRender of ["text", "duplicate", "busy", "error", "done"]) {
 
 for (const [status, code] of [[403, "BROWSER_ACCESS_DENIED"], [429, "BROWSER_RATE_LIMITED"]]) {
   for (const stage of ["authorize", "models", "chat"]) {
-    test(`browser ${stage} stops on document ${status} even if the error page has chat-shaped DOM`, async () => {
+    test(`g4f browser ${stage} stops on document ${status} even if the error page has chat-shaped DOM`, async () => {
       const context = await browser.newContext()
       let visits = 0, dispatches = 0
       await context.exposeBinding("recordSubmit", () => { dispatches++ })
       await context.route("**/*", (route) => {
-        if (route.request().url() !== site.url) return route.abort()
+        if (route.request().url() !== siteById("g4f").url) return route.abort()
         visits++
         return route.fulfill({ status: stage === "chat" && visits === 1 ? 200 : status, contentType: "text/html", body: html() })
       })
-      const runtime = new BrowserRuntime("duckai", { selectors, timeoutMs: 2000 })
+      const runtime = new BrowserRuntime("g4f", { selectors, timeoutMs: 2000 })
       runtime.context = async () => context
       const profile = newProfileId()
       try {
@@ -2673,6 +2681,220 @@ test("Infinall host accepts the value-only fixture and seeds refresh_token befor
   } finally {
     BrowserRuntime.prototype.context = original
     await plugin.dispose()
+    await context.close()
+  }
+})
+
+for (const id of ["gemma", "duckai"]) {
+  test(`${id}: ten concurrent host model probes reuse the original tab, never goto or create another page`, async () => {
+    const { context, page, submissions } = await fixture({}, siteById(id))
+    await page.locator("#models").evaluate((select) => {
+      select.replaceChildren(...Array.from({ length: 10 }, (_, i) => new Option(`Fixture model ${i}`, `value-${i}`)))
+    })
+    const runtime = new BrowserRuntime(id, { selectors, timeoutMs: 3000 })
+    runtime.context = async () => context
+    const newPage = context.newPage.bind(context), goto = page.goto.bind(page)
+    let created = 0, navigated = 0
+    context.newPage = async () => { created++; throw new Error("unexpected-new-tab") }
+    page.goto = async () => { navigated++; throw new Error("unexpected-navigation") }
+    const profile = newProfileId()
+    try {
+      const models = [...(await runtime.models(profile)).keys()]
+      const results = await Promise.all(models.map((model) => runtime.chatTurn(profile, { model, max_tokens: 16, messages: [{ role: "user", content: "same harmless fixture probe" }] })))
+      assert.equal(results.length, 10)
+      assert.equal(submissions.length, 10)
+      assert.deepEqual(submissions.map((row) => row.model), Array.from({ length: 10 }, (_, i) => `value-${i}`))
+      assert.ok(results.every((result) => result.text === "Fixture answer"))
+      assert.equal(created, 0)
+      assert.equal(navigated, 0)
+      assert.deepEqual(context.pages(), [page])
+      await runtime.models(profile)
+      assert.equal(created, 0)
+    } finally {
+      context.newPage = newPage
+      page.goto = goto
+      await runtime.dispose()
+      await context.close()
+    }
+  })
+}
+
+for (const id of ["gemma", "duckai"]) {
+  test(`${id}: closing the connected tab never creates a replacement tab or context`, async () => {
+    const { context, page, submissions } = await fixture({}, siteById(id))
+    const runtime = new BrowserRuntime(id, { selectors })
+    let contexts = 0
+    runtime.context = async () => { contexts++; return context }
+    const profile = newProfileId()
+    try {
+      const model = [...(await runtime.models(profile)).keys()][0]
+      const before = contexts
+      await page.close()
+      await assert.rejects(runtime.models(profile), /BROWSER_SESSION_TAB_CLOSED/)
+      await assert.rejects(runtime.chatTurn(profile, { model, messages: [{ role: "user", content: "do not reopen" }] }), /BROWSER_SESSION_TAB_CLOSED/)
+      assert.equal(contexts, before)
+      assert.equal(context.pages().length, 0)
+      assert.equal(submissions.length, 0)
+    } finally { await runtime.dispose(); await context.close() }
+  })
+  test(`${id}: an uncertain generation keeps its tab and cannot be cleared by the next independent probe`, async () => {
+    const { context, page, submissions } = await fixture({ neverDone: true }, siteById(id))
+    const runtime = new BrowserRuntime(id, { selectors, timeoutMs: 1000 })
+    runtime.context = async () => context
+    const profile = newProfileId()
+    try {
+      const [a, b] = [...(await runtime.models(profile)).keys()]
+      const request = { model: a, messages: [{ role: "user", content: "single uncertain fixture" }] }
+      await assert.rejects(runtime.chatTurn(profile, request), /BROWSER_RESPONSE_TIMEOUT/)
+      assert.equal(page.isClosed(), false)
+      await assert.rejects(runtime.chatTurn(profile, { ...request, model: b }), /BROWSER_TURN_UNCERTAIN/)
+      await assert.rejects(runtime.chatTurn(profile, { model: b, messages: [{ role: "user", content: "different independent probe" }] }), /BROWSER_CONVERSATION_BUSY/)
+      assert.equal(submissions.length, 1)
+      assert.deepEqual(context.pages(), [page])
+      assert.equal(await page.locator("#busy").isVisible(), true)
+    } finally { await runtime.dispose(); await context.close() }
+  })
+}
+
+test("shared tab keeps archived exact caches but refuses to append an old agent's history into another chat", async () => {
+  const { context, page, submissions } = await fixture()
+  const runtime = new BrowserRuntime("duckai", { selectors, timeoutMs: 3000 })
+  runtime.context = async () => context
+  const profile = newProfileId()
+  try {
+    const model = [...(await runtime.models(profile)).keys()][0]
+    const a = "a".repeat(64), b = "b".repeat(64)
+    const messages = [{ role: "user", content: "planner fixture" }]
+    const first = await runtime.chatTurn(profile, { model, messages }, undefined, { key: "planner", agent: a })
+    const second = await runtime.chatTurn(profile, { model, messages: [{ role: "user", content: "reviewer fixture" }] }, undefined, { key: "reviewer", agent: b })
+    assert.equal((await runtime.chatTurn(profile, { model, messages }, undefined, { key: first.conversationId, agent: a })).cached, true)
+    await assert.rejects(runtime.chatTurn(profile, { model, messages: [...messages, { role: "assistant", content: first.text }, { role: "user", content: "old followup must not send" }] }, undefined, { key: first.conversationId, agent: a }), /BROWSER_CONVERSATION_CLOSED/)
+    const next = await runtime.chatTurn(profile, { model, messages: [{ role: "user", content: "reviewer fixture" }, { role: "assistant", content: second.text }, { role: "user", content: "reviewer followup" }] }, undefined, { key: second.conversationId, agent: b })
+    assert.equal(next.conversationId, second.conversationId)
+    assert.equal(submissions.length, 3)
+    assert.equal(submissions[2].prompt.includes("planner"), false)
+    await runtime.closeConversation(profile, second.conversationId, b)
+    assert.deepEqual(context.pages(), [page])
+  } finally { await runtime.dispose(); await context.close() }
+})
+
+test("Gemma production custom picker selects all ten models on its original connected tab", async () => {
+  const { context, page, submissions } = await gemmaProductionFixture({ markerReplies: true })
+  const runtime = new BrowserRuntime("gemma", { timeoutMs: 4000 })
+  runtime.context = async () => context
+  const newPage = context.newPage.bind(context), goto = page.goto.bind(page)
+  context.newPage = async () => { throw new Error("unexpected-new-tab") }
+  page.goto = async () => { throw new Error("unexpected-navigation") }
+  const profile = newProfileId()
+  try {
+    const models = [...(await runtime.models(profile)).values()]
+    assert.equal(models.length, 10)
+    const results = await Promise.all(models.map(({ id }) => runtime.chatTurn(profile, { model: id, max_tokens: 16, messages: [{ role: "user", content: "same synthetic picker probe" }] })))
+    assert.ok(results.every(({ text }) => text === "ORCHID"))
+    assert.deepEqual(submissions.map(({ model }) => model), models.map(({ name }) => name))
+    assert.deepEqual(context.pages(), [page])
+  } finally {
+    context.newPage = newPage
+    page.goto = goto
+    await runtime.dispose()
+    await context.close()
+  }
+})
+
+test("cancelling a submitted shared-tab request preserves the tab and never retries or clears its generation", async () => {
+  const { context, page, submissions } = await fixture({ neverDone: true })
+  const runtime = new BrowserRuntime("duckai", { selectors, timeoutMs: 3000 })
+  runtime.context = async () => context
+  const profile = newProfileId(), controller = new AbortController()
+  await context.exposeBinding("abortSharedFixture", () => controller.abort())
+  await page.locator("#send").evaluate((send) => send.addEventListener("click", () => window.abortSharedFixture()))
+  try {
+    const model = [...(await runtime.models(profile)).keys()][0]
+    const request = { model, messages: [{ role: "user", content: "cancel this synthetic turn" }] }
+    await assert.rejects(runtime.chatTurn(profile, request, controller.signal), { name: "AbortError" })
+    // The queue waits for failed-turn bookkeeping, even when the host-facing
+    // abort raced it. Refresh is read-only and must not spawn another page.
+    await runtime.models(profile)
+    await assert.rejects(runtime.chatTurn(profile, request), /BROWSER_TURN_UNCERTAIN/)
+    assert.equal(submissions.length, 1)
+    assert.deepEqual(context.pages(), [page])
+    assert.equal(await page.locator("#busy").isVisible(), true)
+  } finally { await runtime.dispose(); await context.close() }
+})
+
+for (const id of ["gemma", "duckai"]) for (const [status, code] of [[403, "BROWSER_ACCESS_DENIED"], [429, "BROWSER_RATE_LIMITED"]]) {
+  test(`${id}: connected-tab document ${status} is retained as a stop, never reloaded as a model probe`, async () => {
+    const { navigateSite } = await import("../../src/browser/navigation.mjs")
+    const context = await browser.newContext()
+    const target = siteById(id)
+    let visits = 0
+    await context.route("**/*", (route) => {
+      if (route.request().url() !== target.url) return route.abort()
+      visits++
+      return route.fulfill({ status, contentType: "text/html", body: html() })
+    })
+    const page = await context.newPage()
+    const runtime = new BrowserRuntime(id, { selectors })
+    runtime.context = async () => context
+    const profile = newProfileId()
+    try {
+      await assert.rejects(navigateSite(page, target), new RegExp(code))
+      await assert.rejects(runtime.models(profile), new RegExp(code))
+      await assert.rejects(runtime.models(profile), new RegExp(code))
+      assert.equal(visits, 1)
+      assert.deepEqual(context.pages(), [page])
+    } finally { await runtime.dispose(); await context.close() }
+  })
+}
+
+test("Duck production checked custom picker selects each requested UI identity on the original tab", async () => {
+  const { context, page } = await fixture()
+  const selected = []
+  await context.exposeBinding("recordDuckFixture", (_source, model) => selected.push(model))
+  await page.locator("body").evaluate((body) => {
+    body.innerHTML = `<textarea name="user-prompt"></textarea><button type="submit" aria-label="Ask" disabled>Ask</button>
+      <button>New Chat</button><button aria-label="Stop generating" hidden>Stop</button>
+      <button data-testid="model-picker-button">Models</button><section id="duck-options" hidden>
+      <button role="menuitemradio" data-testid="fixture-a" aria-checked="true">Fixture A</button>
+      <button role="menuitemradio" data-testid="fixture-b" aria-checked="false">Fixture B</button>
+      <button role="menuitemradio" data-testid="fixture-c" aria-checked="false">Fixture C</button>
+      <button role="menuitemradio" data-testid="locked" disabled>Locked</button></section><main></main>`
+    const input = document.querySelector('textarea'), send = document.querySelector('[aria-label="Ask"]')
+    const busy = document.querySelector('[aria-label="Stop generating"]'), menu = document.getElementById('duck-options')
+    document.querySelector('[data-testid="model-picker-button"]').onclick = () => menu.hidden = false
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') menu.hidden = true })
+    document.querySelectorAll('[role="menuitemradio"]').forEach(option => option.onclick = () => {
+      document.querySelectorAll('[role="menuitemradio"]').forEach(row => row.setAttribute('aria-checked', String(row === option)))
+      menu.hidden = true
+    })
+    input.oninput = () => send.disabled = !input.value.trim()
+    document.querySelector('button:not([aria-label]):not([data-testid])').onclick = () => {
+      document.querySelector('main').replaceChildren(); input.value = ''; send.disabled = true
+    }
+    send.onclick = () => {
+      window.recordDuckFixture(document.querySelector('[aria-checked="true"]').getAttribute('data-testid'))
+      busy.hidden = false
+      document.querySelector('main').insertAdjacentHTML('beforeend', '<article><h3 data-response-heading="active">Duck.ai said</h3><div><div class="space-y-4 whitespace-normal">Partial</div></div></article>')
+      setTimeout(() => { document.querySelector('main article:last-child .space-y-4').textContent = 'Synthetic duck answer'; busy.hidden = true }, 350)
+    }
+  })
+  const runtime = new BrowserRuntime("duckai", { timeoutMs: 3000 }) // production selectors
+  runtime.context = async () => context
+  const newPage = context.newPage.bind(context), goto = page.goto.bind(page)
+  context.newPage = async () => { throw new Error("unexpected-new-tab") }
+  page.goto = async () => { throw new Error("unexpected-navigation") }
+  try {
+    const profile = newProfileId()
+    const models = [...(await runtime.models(profile)).keys()]
+    assert.equal(models.length, 3)
+    const replies = await Promise.all(models.map((model) => runtime.chatTurn(profile, { model, messages: [{ role: "user", content: "same synthetic duck model probe" }] })))
+    assert.ok(replies.every(({ text }) => text === "Synthetic duck answer"))
+    assert.deepEqual(selected, ["fixture-a", "fixture-b", "fixture-c"])
+    assert.deepEqual(context.pages(), [page])
+  } finally {
+    context.newPage = newPage
+    page.goto = goto
+    await runtime.dispose()
     await context.close()
   }
 })

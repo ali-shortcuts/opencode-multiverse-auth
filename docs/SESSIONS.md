@@ -70,7 +70,7 @@ Identity includes site, profile, agent scope, model and conversation key. OpenCo
 
 OpenCode 1.x hashes the host agent label. A harness must keep the same agent and conversation ID for the entire history. Do not reuse another agent's local `conv-*` ID. Independent agent sessions must not share a conversation key without distinct agent scopes. Same-profile work serializes; there is no account/session rotation or provider failover.
 
-A new conversation gets an isolated tab, explicit New Chat and an empty-history check. A follow-up reuses its tab and sends only the new user turn. Host history hashes and every accepted mapped assistant-answer hash are checked; same-count replacements and edits to older answers are rejected. Hidden site state and unmapped user-message DOM are not verified.
+Gemma and Duck.ai reuse the original connected website tab for every new conversation/model test: no new tab/window and no per-test navigation. Other sites retain isolated conversation tabs. Both paths use explicit New Chat and an empty-history check. A follow-up reuses its tab and sends only the new user turn. Host history hashes and every accepted mapped assistant-answer hash are checked; same-count replacements and edits to older answers are rejected. Hidden site state and unmapped user-message DOM are not verified.
 
 All supplied identity aliases are independently validated: `x-multiverse-conversation-id`, `x-opencode-session` and body `conversation_id` must agree when present. An invalid/empty body or alias cannot be hidden behind a valid primary header. Only generated `conv-<v4-UUID>` values are reserved runtime IDs; an ordinary host key such as `conv-host-session` remains a usable scoped key.
 
@@ -78,11 +78,13 @@ An exact uncertain request is remembered per site/account/agent, independently o
 
 Exact explicit-ID retries return the last cached response without dispatch. No-ID follow-up inference is allowed only for an unambiguous exact transcript prefix. Repeated no-ID initial requests and ambiguous branches require an explicit ID. Changed history/model, closed tabs, uncertain turns and expired/evicted IDs fail instead of creating a replacement chat.
 
-Defaults: eight managed conversation tabs plus one catalogue tab per profile, 20-minute idle expiry, 1024 remembered scopes. The profile queue bounds/sweeps activity. Metadata and the last response are memory-only; process restart does not resume website threads. Closing a tab does not delete server history.
+For Gemma/Duck.ai, the connected tab carries only the most recent live conversation. Starting another detaches earlier continuations, including other agents: they fail `BROWSER_CONVERSATION_CLOSED` rather than inject history into the wrong thread. Retained explicit-ID last-reply caches can still be read without sending. There is no guessed thread-URL restoration. Distinct enabled models may receive the same initial probe without colliding in no-ID duplicate guards; uncertain requests remain blocked across models. Closing/expiring/evicting local metadata leaves the website tab open. A closed connected tab/browser stops with `BROWSER_SESSION_TAB_CLOSED` until explicit reconnection; it is never replaced by a model test. On first process startup only, reopening a saved profile may navigate its existing blank tab to the fixed site root.
+
+For other sites, defaults are eight managed conversation tabs plus one catalogue tab per profile, 20-minute idle expiry, 1024 remembered scopes. The profile queue bounds/sweeps activity. Metadata and the last response are memory-only; process restart does not resume website threads. Closing a tab does not delete server history.
 
 ## Cancellation and agents with tools
 
-Cancellation closes the request tab and refuses uncertain replay. It cannot guarantee server-side generation/billing already started is cancelled. Host retries must also be disabled; the plugin sets retry count zero on its local compatibility path.
+Cancellation refuses uncertain replay. For Gemma/Duck.ai it leaves the connected tab and any already-started website generation untouched; a visible generation blocks new chat/probes instead of being cleared. For other sites it closes the request tab. It cannot guarantee server-side generation/billing already started is cancelled. Host retries must also be disabled; the plugin sets retry count zero on its local compatibility path.
 
 Website models remain text-only. Native function calling, attachments and native token streaming are not claimed. An external agent may use its own host tools and call this project's text bridge for advice; a website response cannot authorize shell/filesystem actions or modify policy. Treat returned website text as untrusted data.
 

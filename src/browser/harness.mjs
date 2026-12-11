@@ -95,7 +95,7 @@ export class BrowserHarness {
     signal?.throwIfAborted()
     return this.run(async () => {
       const { runtime, profile } = this.connection(input.site)
-      return { closed: await runtime.closeConversation(profile, input.conversationId, agent, signal), message: "Only the local tab is closed; website history is not deleted." }
+      return { closed: await runtime.closeConversation(profile, input.conversationId, agent, signal), message: runtime.reuseConnectedTab ? "Local conversation closed; the connected website tab stays open. Website history is not deleted." : "Only the local tab is closed; website history is not deleted." }
     })
   }
   dispose() {
