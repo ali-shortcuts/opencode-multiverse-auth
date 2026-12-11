@@ -29,7 +29,8 @@ const same = (a, b) => a.length === b.length && a.every((value, i) => value === 
 // One pool per site/account. Only hashes + last answer stay in memory; no
 // transcript, private URL or mapping to a website chat ID is written to disk.
 export class ConversationPool {
-  constructor({ maximum = 8, idleMs = 20 * 60_000, clock = Date.now } = {}) {
+  constructor({ maximum = 8, idleMs = 20 * 60_000, clock = Date.now, sharedPage = false } = {}) {
+    this.sharedPage = sharedPage
     this.maximum = maximum
     this.idleMs = idleMs
     this.clock = clock
@@ -38,9 +39,15 @@ export class ConversationPool {
     this.uncertain = new Set()
     this.closedRequests = new Set()
   }
+  closedFingerprint(keys, agent, model) {
+    return this.sharedPage ? digest(JSON.stringify([model, requestFingerprint(keys, agent)])) : requestFingerprint(keys, agent)
+  }
+  detachPage(page) {
+    if (this.sharedPage) for (const entry of this.entries.values()) if (entry.page === page) entry.detached = true
+  }
   find({ key = null, agent = "", model, keys }) {
     const fingerprint = requestFingerprint(keys, agent)
-    if (!key && this.closedRequests.has(fingerprint)) throw new Error("BROWSER_CONVERSATION_CLOSED")
+    if (!key && this.closedRequests.has(this.closedFingerprint(keys, agent, model))) throw new Error("BROWSER_CONVERSATION_CLOSED")
     let entry
     if (key) {
       entry = managedId(key) ? this.entries.get(key) : [...this.entries.values()].find((item) => item.scope === `${agent}\0${key}`)
@@ -51,7 +58,7 @@ export class ConversationPool {
         && keys.length === item.expected.length + 1 && same(keys.slice(0, -1), item.expected))
       if (matches.length > 1) throw new Error("BROWSER_CONVERSATION_ID_REQUIRED")
       entry = matches[0]
-      if (!entry && [...this.entries.values()].some((item) => item.agent === agent && same(keys, item.request))) throw new Error("BROWSER_CONVERSATION_ID_REQUIRED")
+      if (!entry && [...this.entries.values()].some((item) => item.agent === agent && (!this.sharedPage || item.model === model) && same(keys, item.request))) throw new Error("BROWSER_CONVERSATION_ID_REQUIRED")
     }
     if (!entry) {
       // Changing a host key or model is not permission to replay an uncertain
@@ -63,6 +70,7 @@ export class ConversationPool {
     if (entry.model !== model) throw new Error("BROWSER_CONVERSATION_CONFLICT")
     entry.lastUsed = this.clock()
     if (same(keys, entry.request)) return { entry, cached: true }
+    if (entry.detached) throw new Error("BROWSER_CONVERSATION_CLOSED: the connected tab now belongs to a newer conversation")
     if (this.uncertain.has(fingerprint)) throw new Error("BROWSER_TURN_UNCERTAIN")
     if (keys.length !== entry.expected.length + 1 || !same(keys.slice(0, -1), entry.expected)) throw new Error("BROWSER_CONVERSATION_CONFLICT")
     return { entry, cached: false }
@@ -73,6 +81,7 @@ export class ConversationPool {
       const oldest = [...this.entries.values()].sort((a, b) => a.lastUsed - b.lastUsed)[0]
       await this.retire(oldest)
     }
+    this.detachPage(page)
     const id = `conv-${randomUUID()}`
     const scope = key ? `${agent}\0${key}` : `${agent}\0${id}`
     this.usedScopes.add(scope)
@@ -84,7 +93,7 @@ export class ConversationPool {
     if (this.uncertain.size < 1024) this.uncertain.add(requestFingerprint(keys, agent))
   }
   complete(entry, keys, answer) {
-    entry.firstRequestHash ??= requestFingerprint(keys, entry.agent)
+    entry.firstRequestHash ??= this.closedFingerprint(keys, entry.agent, entry.model)
     entry.request = keys
     entry.expected = [...keys, digest(JSON.stringify(["assistant", answer]))]
     entry.answer = answer
@@ -96,13 +105,13 @@ export class ConversationPool {
   rememberClosed(entry) {
     this.entries.delete(entry.id)
     if (entry.firstRequestHash) this.closedRequests.add(entry.firstRequestHash)
-    if (entry.request.length) this.closedRequests.add(requestFingerprint(entry.request, entry.agent))
+    if (entry.request.length) this.closedRequests.add(this.closedFingerprint(entry.request, entry.agent, entry.model))
     entry.answer = ""
     entry.answerHashes = []
   }
   async retire(entry) {
     this.rememberClosed(entry)
-    await entry.page.close().catch(() => {})
+    if (!this.sharedPage) await entry.page.close().catch(() => {})
   }
   async sweep() {
     for (const entry of this.entries.values()) if (this.clock() - entry.lastUsed >= this.idleMs || entry.page.isClosed()) await this.retire(entry)
