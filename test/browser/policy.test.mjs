@@ -255,13 +255,20 @@ test("cookie-paste method declares one password prompt for the inline paste", as
       const prompt = method.prompts[0]
       expect(prompt.key).toBe("cookies")
       expect(prompt.type).toBe("password")
-      expect(prompt.message).toContain("Paste your own selected-site JSON cookie export")
+      expect(prompt.message).toContain("Paste your own selected-site cookie")
+      expect(prompt.message).toContain("name=value")
       expect(prompt.message).not.toContain("Google")
+      expect(prompt.placeholder).toContain("session=...")
       expect(typeof prompt.placeholder).toBe("string")
       expect(prompt.placeholder.length).toBeGreaterThan(0)
       expect(typeof prompt.validate).toBe("function")
-      expect(prompt.validate("invalid-json")).toContain("Invalid own-site JSON cookie export")
+      expect(prompt.validate("invalid-json")).toContain("Invalid own-site cookie paste")
+      expect(prompt.validate("invalid-json")).toContain("name=value")
       expect(prompt.validate("invalid-json")).not.toContain("invalid-json")
+      // A plain name=value paste is accepted, and a bare value is refused
+      // with guidance instead of being guessed at.
+      expect(prompt.validate("session=fixture-only")).toBeNull()
+      expect(prompt.validate("fixture-only")).toContain("name=value")
       const domain = new URL(site.url).hostname
       expect(prompt.validate(JSON.stringify([{ name: "session", value: "fixture-only", domain }]))).toBeNull()
       expect(prompt.validate(JSON.stringify([{ name: "session", value: "fixture-only", domain, expires: 1 }]))).toContain("A cookie has expired")
@@ -290,6 +297,10 @@ test("cookie-paste authorize passes the host's inputs through to the runtime", a
     const raw = await plugin.auth.methods[1].authorize(value)
     expect(raw.url).toBe("")
     await expect(raw.callback()).rejects.toThrow("BROWSER_LAUNCH_FAILED")
+    // A plain name=value paste reaches the launch the same way.
+    const plainFlow = await plugin.auth.methods[1].authorize("session=fixture-only")
+    expect(plainFlow.url).toBe("")
+    await expect(plainFlow.callback()).rejects.toThrow("BROWSER_LAUNCH_FAILED")
     // An invalid paste is refused before launch either way.
     await expect(plugin.auth.methods[1].authorize({ cookies: "invalid-json" })).rejects.toThrow("COOKIE_IMPORT_INVALID")
     await expect(plugin.auth.methods[1].authorize("invalid-json")).rejects.toThrow("COOKIE_IMPORT_INVALID")

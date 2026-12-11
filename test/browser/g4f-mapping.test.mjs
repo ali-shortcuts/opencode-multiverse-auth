@@ -73,7 +73,7 @@ describe("g4f map is partial: controls and busy proven, assistant removed as dis
         // toward observing the map, but chat stays unavailable until a
         // reviewed map exists (assistant was removed as disproven).
         expect(flow.instructions).toContain("Cookie entry is step 1")
-        expect(flow.instructions).toContain("paste your own selected-site JSON cookie export")
+        expect(flow.instructions).toContain("paste your own selected-site cookie into the empty local field (name=value, or the JSON export)")
         expect(flow.instructions).toContain("Chat stays unavailable until a reviewed map exists")
         expect(runtime.contexts.size).toBe(0)
       } finally {

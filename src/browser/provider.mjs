@@ -45,7 +45,7 @@ function cookiePastePromptError(value, site) {
     if (error?.message === "COOKIE_IMPORT_GOOGLE_NOT_ALLOWED") return `Google cookies are never accepted.${rowDetail}`
     if (error?.message === "COOKIE_IMPORT_WRONG_SITE") return `Cookies must belong to this site.${rowDetail}`
     if (error?.message === "COOKIE_IMPORT_EXPIRED") return `A cookie has expired.${rowDetail}`
-    return "Invalid own-site JSON cookie export. Paste only your own selected-site JSON export."
+    return "Invalid own-site cookie paste. Paste it as name=value (for example session=...) or paste the JSON export."
   }
 }
 export function responseFor(text, model, stream, conversationId) {
@@ -118,8 +118,9 @@ export function defineBrowserProvider(siteId) {
           // authorize(); Magpie passes inputs only when prompts are
           // declared (host.js authorize), so this declaration is what
           // makes the inline path reachable there. One password prompt
-          // (typed unseen) carries the own-site JSON export; the plugin
-          // validates it before any launch. Hosts that pass nothing keep
+          // (typed unseen) carries the own-site cookie paste — plain
+          // name=value, or the JSON export; the plugin validates it
+          // before any launch. Hosts that pass nothing keep
           // the loopback helper-page flow. The value is never stored,
           // logged or echoed by the plugin; it transits the host's own
           // input channel in the inline path, which the plugin cannot
@@ -127,8 +128,8 @@ export function defineBrowserProvider(siteId) {
           prompts: [{
             key: "cookies",
             type: "password",
-            message: "Paste your own selected-site JSON cookie export",
-            placeholder: "[{\"name\": \"session\", \"value\": \"...\", \"domain\": \"...\"}]",
+            message: "Paste your own selected-site cookie (name=value, or the JSON export)",
+            placeholder: "session=...",
             validate: (value) => cookiePastePromptError(value, site)
           }],
           authorize: (inputs) => runtime.authorize("cookie-paste", typeof inputs === "string" ? inputs : inputs?.cookies)
