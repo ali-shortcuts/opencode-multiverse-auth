@@ -164,3 +164,25 @@ test("unmapped cookie setup does not solicit a file or apply an upload before th
     await expect(helper.completion).rejects.toThrow("BROWSER_SIGN_IN_CANCELLED")
   } finally { helper.cancel() }
 })
+
+// Synthetic segments only: never put a real exported token in this fixture.
+const pastedToken = "fixtureHeader.fixturePayload.fixtureSignature"
+test("Infinall accepts the observed refresh_token value-only paste without decoding its contents", () => {
+  const rows = parseSiteCookies(`  ${pastedToken}\n`, siteById("infinall"))
+  expect(rows).toEqual([{ name: "refresh_token", value: pastedToken, domain: "app.infinall.ai", path: "/", secure: true, httpOnly: true, sameSite: "Lax" }])
+})
+test("value-only Infinall shortcut does not guess cookie names for another website", () => {
+  for (const id of ["arena", "askai", "t3-chat", "duckai", "gemma", "g4f"]) {
+    expect(() => parseSiteCookies(pastedToken, siteById(id))).toThrow(siteById(id).anonymous ? "COOKIE_IMPORT_INVALID" : "COOKIE_IMPORT_NAME_REQUIRED")
+    expect(parseSiteCookies(`session=${pastedToken}`, siteById(id))[0].name).toBe("session")
+  }
+})
+test("Infinall shortcut keeps explicit names, scopes, limits and malformed-text rejection", () => {
+  const site = siteById("infinall")
+  expect(parseSiteCookies(`another=${pastedToken}`, site)[0].name).toBe("another")
+  for (const text of ["broken-json", '"' + pastedToken + '"', `Bearer ${pastedToken}`, `${pastedToken}; Secure`, `${pastedToken}\n${pastedToken}`, "x".repeat(8193) + ".b.c"]) {
+    expect(() => parseSiteCookies(text, site)).toThrow("COOKIE_IMPORT_INVALID")
+  }
+  expect(() => parseSiteCookies(`refresh_token=${pastedToken}; Domain=accounts.google.com`, site)).toThrow("COOKIE_IMPORT_GOOGLE_NOT_ALLOWED")
+  expect(() => parseSiteCookies(`refresh_token=${pastedToken}; Domain=unrelated.test`, site)).toThrow("COOKIE_IMPORT_WRONG_SITE")
+})

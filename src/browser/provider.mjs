@@ -12,7 +12,7 @@ const CODES = new Set([
   "BROWSER_GOOGLE_NOT_AVAILABLE", "BROWSER_CONNECTIONS_CLEANUP_PENDING",
   "BROWSER_ACCESS_DENIED", "BROWSER_RATE_LIMITED", "BROWSER_SITE_UNAVAILABLE", "BROWSER_NAVIGATION_TIMEOUT", "BROWSER_NAVIGATION_FAILED",
   "BROWSER_RUNTIME_CLOSED", "BROWSER_SIGN_IN_IN_PROGRESS", "BROWSER_PROFILE_UNAVAILABLE", "BROWSER_MAPPING_REQUIRED", "BROWSER_LAYOUT_CHANGED", "BROWSER_UI_TIMEOUT", "BROWSER_CONTROL_OBSTRUCTED", "BROWSER_LOGIN_REQUIRED", "BROWSER_TEXT_ONLY",
-  "COOKIE_IMPORT_GOOGLE_NOT_ALLOWED",
+  "COOKIE_IMPORT_GOOGLE_NOT_ALLOWED", "COOKIE_IMPORT_NAME_REQUIRED",
   "BROWSER_SEND_DISABLED", "BROWSER_CHAT_NOT_EMPTY", "BROWSER_SITE_ERROR", "BROWSER_AMBIGUOUS_RESPONSE",
   "BROWSER_RESPONSE_TIMEOUT", "BROWSER_MODEL_UNAVAILABLE", "BROWSER_CATALOGUE_UNAVAILABLE",
   "BROWSER_CATALOGUE_AMBIGUOUS", "BROWSER_TRANSCRIPT_TOO_LARGE", "BROWSER_USER_TURN_REQUIRED",
@@ -42,10 +42,11 @@ function cookiePastePromptError(value, site) {
     const rowDetail = typeof error?.rowIndex === "number" && typeof error?.rule === "string"
       ? ` Cookie row ${error.rowIndex + 1}: ${error.rule}. No cookie name or value is shown.`
       : ""
+    if (error?.message === "COOKIE_IMPORT_NAME_REQUIRED") return "The pasted value has no cookie name. Copy the selected site's cookie name too and use name=value, or paste its JSON export. Cookie names are not guessed for this site."
     if (error?.message === "COOKIE_IMPORT_GOOGLE_NOT_ALLOWED") return `Google cookies are never accepted.${rowDetail}`
     if (error?.message === "COOKIE_IMPORT_WRONG_SITE") return `Cookies must belong to this site.${rowDetail}`
     if (error?.message === "COOKIE_IMPORT_EXPIRED") return `A cookie has expired.${rowDetail}`
-    return "Invalid own-site cookie paste. Paste it as name=value (for example session=...) or paste the JSON export."
+    return "Invalid own-site cookie paste. A value alone has no cookie name. Paste it as name=value (for example session=...) or paste the JSON export."
   }
 }
 export function responseFor(text, model, stream, conversationId) {
@@ -128,8 +129,10 @@ export function defineBrowserProvider(siteId) {
           prompts: [{
             key: "cookies",
             type: "password",
-            message: "Paste your own selected-site cookie (name=value, or the JSON export)",
-            placeholder: "session=...",
+            message: site.id === "infinall"
+              ? "Paste your own selected-site cookie (Infinall refresh_token value alone, name=value, or JSON export)"
+              : "Paste your own selected-site cookie (name=value, or the JSON export)",
+            placeholder: site.id === "infinall" ? "refresh_token=... (or its value alone)" : "session=...",
             validate: (value) => cookiePastePromptError(value, site)
           }],
           authorize: (inputs) => runtime.authorize("cookie-paste", typeof inputs === "string" ? inputs : inputs?.cookies)

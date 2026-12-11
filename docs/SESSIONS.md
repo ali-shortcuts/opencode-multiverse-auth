@@ -10,6 +10,10 @@ The plugin opens a visible browser with an isolated site/account profile. Select
 
 Duck.ai explicitly labels this method Guest (no registration). Guest eligibility does not establish free/unlimited chat. Infinall's observed UI was email-only; do not invent Google availability. Follow each website's normal access requirements.
 
+### Infinall value copied from DevTools
+
+The screenshot-directed Infinall shortcut accepts its observed three-part refresh_token value alone and binds it only to refresh_token at app.infinall.ai, with Secure and HttpOnly. The segments remain opaque: they are not decoded, verified, logged or used as HTTP bearer credentials. This shortcut is not enabled on other sites because a value alone does not establish the correct cookie name. Those sites retain name=value (copy the Name as well as Value) or the JSON export. Explicit named cookies/JSON keep their supplied names, scopes and validation rules. A single cookie may be insufficient for a website session; accepting its format proves neither authentication nor usable chat. Missing chat maps still block chat connection. Never paste cookie values in chat/issues; revoke a session if its token is exposed.
+
 ### Empty cookie field (host option two)
 
 The latest owner screenshot feedback replaces the previous manual-Google second entry. **Paste own site cookies** shows one empty local field, not a Google sign-in button or file picker. Selecting it launches no website browser. Only a valid selected-site paste (name=value, or a JSON export; 64 KiB /100 cookies maximum) starts an isolated browser, applies cookies and navigates to the fixed website. No Google/unrelated cookies or third-party sessions are accepted. Never paste cookies into chat or share them.

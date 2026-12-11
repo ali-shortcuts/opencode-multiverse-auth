@@ -25,6 +25,11 @@ for (const plugin of Object.values(plugins)) {
     assert.equal(hook.auth.methods.length, 2)
     assert.match(hook.auth.methods[1].label, /Paste own site cookies/)
     assert.doesNotMatch(hook.auth.methods[1].label, /Google/)
+    if (hook.auth.provider === "infinall") {
+      assert.equal(hook.auth.methods[1].prompts[0].validate("fixtureHeader.fixturePayload.fixtureSignature"), null)
+      assert.match(hook.auth.methods[1].prompts[0].message, /refresh_token/)
+    }
+    assert.equal(hook.auth.methods[0].prompts, undefined)
     assert.ok(hook.auth.methods.every((method) => method.type === "oauth" && typeof method.authorize === "function"))
   }
   finally { await hook.dispose() }

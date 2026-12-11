@@ -415,3 +415,23 @@ test("inline cookie paste for a missing map returns the observation directly and
     expect(seen.opened).toBe(2)
   }, "infinall")
 })
+
+test("Infinall value-only paste reaches one browser import without claiming missing-map chat readiness", async () => {
+  await fixture(async (runtime, seen) => {
+    const value = "fixtureHeader.fixturePayload.fixtureSignature"
+    const flow = await runtime.authorize("cookie-paste", value)
+    expect(flow.url).toBe("")
+    const result = await flow.callback()
+    expect(seen.opened).toBe(1)
+    expect(seen.added).toHaveLength(1)
+    expect(seen.added[0][0].name).toBe("refresh_token")
+    expect(seen.added[0][0].value).toBe(value)
+    expect(seen.added[0][0].httpOnly).toBe(true)
+    expect(seen.navigations).toEqual(["https://app.infinall.ai/"])
+    expect(result.type).toBe("failed")
+    expect(result.error).toContain("BROWSER_MAPPING_REQUIRED")
+    expect(JSON.stringify(result)).not.toContain(value)
+    expect(await flow.callback()).toEqual(result)
+    expect(seen.opened).toBe(1)
+  }, "infinall")
+})

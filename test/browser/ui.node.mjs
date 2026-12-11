@@ -2631,3 +2631,48 @@ test("cookie entry starts no site browser until valid paste, applies before navi
     await helperContext.close()
   }
 })
+
+test("Infinall host accepts the value-only fixture and seeds refresh_token before one website navigation", async () => {
+  const { defineBrowserProvider } = await import("../../src/browser/provider.mjs")
+  const context = await browser.newContext()
+  const target = siteById("infinall")
+  const token = "fixtureHeader.fixturePayload.fixtureSignature"
+  let visits = 0, unexpected = 0, launches = 0
+  await context.route("**/*", async (route) => {
+    if (route.request().url() !== target.url) { unexpected++; return route.abort() }
+    visits++
+    const cookies = await context.cookies(target.url)
+    assert.equal(cookies.length, 1)
+    assert.equal(cookies[0].name, "refresh_token")
+    assert.equal(cookies[0].value, token)
+    assert.equal(cookies[0].httpOnly, true)
+    assert.equal(cookies[0].secure, true)
+    return route.fulfill({ contentType: "text/html", body: html() })
+  })
+  const original = BrowserRuntime.prototype.context
+  BrowserRuntime.prototype.context = async () => { launches++; return context }
+  // Fixture-only map: no real production mapping or account is supplied.
+  const plugin = await defineBrowserProvider("infinall")({}, { selectors })
+  try {
+    const method = plugin.auth.methods[1]
+    assert.equal(method.prompts.length, 1)
+    assert.equal(method.prompts[0].validate(token), null)
+    assert.equal(launches, 0)
+    const flow = await method.authorize({ cookies: token })
+    assert.equal(flow.url, "")
+    const result = await flow.callback()
+    assert.equal(result.type, "success")
+    assert.equal(result.refresh, "browser:infinall")
+    assert.equal(JSON.stringify(result).includes(token), false)
+    assert.deepEqual(await flow.callback(), result)
+    assert.equal(launches, 1)
+    assert.equal(visits, 1)
+    assert.equal(unexpected, 0)
+    assert.equal(await context.pages()[0].locator(".answer").count(), 0)
+    assert.equal(plugin.auth.methods[0].prompts, undefined)
+  } finally {
+    BrowserRuntime.prototype.context = original
+    await plugin.dispose()
+    await context.close()
+  }
+})

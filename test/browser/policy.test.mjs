@@ -258,7 +258,7 @@ test("cookie-paste method declares one password prompt for the inline paste", as
       expect(prompt.message).toContain("Paste your own selected-site cookie")
       expect(prompt.message).toContain("name=value")
       expect(prompt.message).not.toContain("Google")
-      expect(prompt.placeholder).toContain("session=...")
+      expect(prompt.placeholder).toContain(site.id === "infinall" ? "refresh_token=..." : "session=...")
       expect(typeof prompt.placeholder).toBe("string")
       expect(prompt.placeholder.length).toBeGreaterThan(0)
       expect(typeof prompt.validate).toBe("function")
@@ -313,5 +313,26 @@ test("cookie-paste authorize passes the host's inputs through to the runtime", a
     if (previous === undefined) delete process.env.MULTIVERSE_BROWSER_DIR
     else process.env.MULTIVERSE_BROWSER_DIR = previous
     await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("Infinall prompt accepts the copied refresh_token value and explains the site-only binding", async () => {
+  const plugin = await defineBrowserProvider("infinall")({})
+  try {
+    const prompt = plugin.auth.methods[1].prompts[0]
+    expect(prompt.validate("fixtureHeader.fixturePayload.fixtureSignature")).toBeNull()
+    expect(prompt.message).toContain("refresh_token")
+    expect(plugin.auth.methods[0].prompts).toBeUndefined()
+  } finally { await plugin.dispose() }
+})
+test("other sites explain a missing cookie name without exposing pasted token contents", async () => {
+  for (const id of ["arena", "askai", "t3-chat"]) {
+    const plugin = await defineBrowserProvider(id)({})
+    try {
+      const message = plugin.auth.methods[1].prompts[0].validate("fixtureHeader.fixturePayload.fixtureSignature")
+      expect(message).toContain("cookie name")
+      expect(message).toContain("name=value")
+      expect(message).not.toContain("fixtureHeader")
+    } finally { await plugin.dispose() }
   }
 })

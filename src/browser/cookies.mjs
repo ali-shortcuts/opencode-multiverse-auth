@@ -6,8 +6,9 @@ import { navigateSite, navigationFailureCode } from "./navigation.mjs"
 // or one Set-Cookie line with attributes (`Domain`, `Path`, `Expires`,
 // `Max-Age`, `SameSite`, `Secure`, `HttpOnly`). Newlines separate pastes
 // too. The domain defaults to the selected site's own host, so a bare
-// `name=value` needs no domain. A bare value with no `=` is refused: the
-// name cannot be guessed. Known attribute names after the first pair
+// `name=value` needs no domain. Except for the separately reviewed Infinall
+// refresh_token shortcut below, a bare value needs an explicit cookie name.
+// Known attribute names after the first pair
 // belong to that cookie; any other `name=value` starts a new one.
 const PLAIN_ATTRIBUTES = new Set(["domain", "path", "expires", "max-age", "samesite"])
 function parsePlainCookies(text, host, now) {
@@ -112,6 +113,19 @@ export function parseSiteCookies(text, site, now = Date.now() / 1000) {
   if (typeof text !== "string" || Buffer.byteLength(text) > MAX_COOKIE_BYTES) throw new Error("COOKIE_IMPORT_INVALID")
   const host = new URL(site.url).hostname
   let rows
+  const trimmed = text.trim()
+  // Screenshot-reviewed Infinall cookie name only. Recognize the three
+  // opaque base64url-style segments; never decode, verify, log or infer
+  // identity/expiry from their contents. No cookie names are guessed for
+  // other sites. Explicit name=value and JSON always retain their names.
+  if (/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(trimmed)) {
+    if (site.id === "infinall") {
+      rows = [{ name: "refresh_token", value: trimmed, domain: host, secure: true, httpOnly: true }]
+      return validateCookieRows(rows, site, host, now)
+    }
+    if (!site.anonymous) throw new Error("COOKIE_IMPORT_NAME_REQUIRED")
+    // Preserve the existing guest-site parser behavior unchanged.
+  }
   try {
     const data = JSON.parse(text)
     rows = Array.isArray(data) ? data : data && Object.keys(data).length === 1 && Array.isArray(data.cookies) ? data.cookies : null
