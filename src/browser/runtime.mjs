@@ -525,8 +525,11 @@ export class BrowserRuntime {
           })
         }
         if (entry) {
-          if (entry.submitted) pool.markUncertain(keys, { agent: identity.agent })
-          await pool.retire(entry)
+          if (entry.submitted) {
+            pool.markUncertain(keys, { agent: identity.agent })
+            await pool.retire(entry)
+          } else if (entry.answers === 0) await pool.discardUnsubmitted(entry)
+          else await pool.retire(entry)
         } else if (!this.reuseConnectedTab) await page.close().catch(() => {})
         throw error
       } finally { signal?.removeEventListener("abort", abort) }

@@ -2830,6 +2830,36 @@ test("Gemma production custom picker selects all ten models on its original conn
   }
 })
 
+for (const id of ["duckai", "g4f"]) test(`${id}: a pre-submit UI failure releases the unused session ID so the same request can retry safely`, async () => {
+  const { context, page, submissions } = await fixture({}, siteById(id))
+  const runtime = new BrowserRuntime(id, { selectors, timeoutMs: 3000 })
+  runtime.context = async () => context
+  const originalSendTurn = runtime.sendTurn.bind(runtime)
+  let rejectBeforeSubmit = true
+  runtime.sendTurn = async (target, options) => {
+    if (rejectBeforeSubmit) {
+      rejectBeforeSubmit = false
+      await target.locator("#send").evaluate((send) => { send.disabled = true })
+    }
+    return originalSendTurn(target, options)
+  }
+  const profile = newProfileId()
+  try {
+    const model = [...(await runtime.models(profile)).keys()][0]
+    const request = { model, messages: [{ role: "user", content: "retry only because no Send occurred" }] }
+    await assert.rejects(runtime.chatTurn(profile, request, undefined, { key: "pre-submit-session" }), /BROWSER_SEND_DISABLED/)
+    assert.equal(submissions.length, 0)
+    assert.deepEqual(context.pages(), [page])
+    assert.equal(runtime.pool(profile).entries.size, 0)
+    assert.equal(runtime.pool(profile).usedScopes.size, 0)
+    await page.locator("#send").evaluate((send) => { send.disabled = false })
+    const retried = await runtime.chatTurn(profile, request, undefined, { key: "pre-submit-session" })
+    assert.equal(retried.text, "Fixture answer")
+    assert.equal(submissions.length, 1)
+    assert.equal(submissions[0].prompt.includes("retry only because no Send occurred"), true)
+  } finally { await runtime.dispose(); await context.close() }
+})
+
 test("cancelling a submitted shared-tab request preserves the tab and never retries or clears its generation", async () => {
   const { context, page, submissions } = await fixture({ neverDone: true })
   const runtime = new BrowserRuntime("duckai", { selectors, timeoutMs: 3000 })

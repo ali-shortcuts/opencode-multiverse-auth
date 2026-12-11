@@ -109,6 +109,18 @@ export class ConversationPool {
     entry.answer = ""
     entry.answerHashes = []
   }
+  async discardUnsubmitted(entry) {
+    // The first request was rejected before the single Send click. No
+    // website conversation has begun, so reserving this host scope forever
+    // would turn a safe retry into a false CLOSED error. Do not use this for
+    // a submitted/uncertain turn or any established conversation.
+    if (entry.submitted || entry.answers !== 0 || entry.request.length || entry.expected.length) throw new Error("BROWSER_CONVERSATION_CONFLICT")
+    this.entries.delete(entry.id)
+    this.usedScopes.delete(entry.scope)
+    entry.answer = ""
+    entry.answerHashes = []
+    if (!this.sharedPage) await entry.page.close().catch(() => {})
+  }
   async retire(entry) {
     this.rememberClosed(entry)
     if (!this.sharedPage) await entry.page.close().catch(() => {})
