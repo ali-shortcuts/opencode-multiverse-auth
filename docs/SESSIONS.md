@@ -12,7 +12,7 @@ Duck.ai explicitly labels this method Guest (no registration). Guest eligibility
 
 ### Empty cookie field (host option two)
 
-The latest owner screenshot feedback replaces the previous manual-Google second entry. **Paste own site cookies** shows one empty local JSON textarea, not a Google sign-in button or file picker. Selecting it launches no website browser. Only a valid selected-site export (64 KiB /100 cookies maximum) starts an isolated browser, applies cookies and navigates to the fixed website. No Google/unrelated cookies, raw Cookie headers or third-party sessions are accepted. Never paste cookies into chat or share them.
+The latest owner screenshot feedback replaces the previous manual-Google second entry. **Paste own site cookies** shows one empty local field, not a Google sign-in button or file picker. Selecting it launches no website browser. Only a valid selected-site paste (name=value, or a JSON export; 64 KiB /100 cookies maximum) starts an isolated browser, applies cookies and navigates to the fixed website. No Google/unrelated cookies or third-party sessions are accepted. Never paste cookies into chat or share them.
 
 For a missing chat map the empty field stays enabled as step 1 ("session first, chat map pending"): a valid paste starts the isolated browser so the map can be observed from the authenticated page. Confirmation then reports only what the live page shows — generic control counts only, never page text or a derived selector; assistant/done/error are always reported unobserved — and returns 409 with that observation, never a connection. Cookies alone cannot repair Duck.ai/Arena's missing chat integration: chat still requires a reviewed map. Cancel rather than repeatedly signing in. Invalid text can be corrected before launch; launch/mutation is one attempt, never a silent retry or fallback. Confirmation discovers usable chat/models, not identity. Nothing is written to host credentials or logs; normal isolated browser session storage remains sensitive.
 
@@ -46,7 +46,7 @@ This is not an HTTP Cookie transport. The file seeds a **fresh isolated browser*
 
 1. Select Import own site cookies only if you already hold a secure export of your own selected-site session.
 2. Upload it only on the plugin's nonce-protected loopback helper, never in chat, GitHub, configuration, a remote server or a model prompt.
-3. The importer accepts a JSON array or an object with only `cookies`: at most 64 KiB, 100 cookies and 8 KiB per value. Fixed site-domain scope is required; Infinall also permits its own fixed parent domain.
+3. The importer accepts a plain name=value paste (one or more cookies separated by `;`, with optional Set-Cookie attributes), a JSON array, or an object with only `cookies`: at most 64 KiB, 100 cookies and 8 KiB per value. Fixed site-domain scope is required; Infinall also permits its own fixed parent domain.
 4. Google/unrelated/expired/duplicate/partitioned cookies, malformed paths and insecure prefix/SameSite combinations are rejected. Cookie headers, Netscape files, localStorage and full storageState exports are unsupported.
 5. A file rejected during parsing may be corrected because no browser mutation occurred. Once browser mutation is attempted, any application/navigation failure requires a new connection; a second file cannot be mixed into the uncertain profile.
 6. Check the website and finish normal consent yourself. Import is not proof that the server accepts the session, account identity, plan or model entitlement.

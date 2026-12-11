@@ -5,6 +5,23 @@ import { confirmationPage } from "../../src/browser/confirmation.mjs"
 
 const cookie = { name: "session", value: "synthetic-only", domain: ".duck.ai", path: "/", httpOnly: true, secure: true, sameSite: "lax" }
 const parse = (rows) => parseSiteCookies(JSON.stringify(rows), siteById("duckai"))
+const plain = (text) => parseSiteCookies(text, siteById("duckai"))
+test("cookie import accepts a plain name=value paste, no JSON needed", () => {
+  expect(plain("session=synthetic-only")[0]).toEqual({ name: "session", value: "synthetic-only", domain: "duck.ai", path: "/", secure: true, httpOnly: false, sameSite: "Lax" })
+  expect(plain("session=synthetic-only; other=second")).toHaveLength(2)
+  expect(plain("token=abc==")[0].value).toBe("abc==")
+  expect(plain("session=synthetic-only\nsecond=two")).toHaveLength(2)
+  expect(plain("session=synthetic-only; Domain=.duck.ai; Path=/; Secure; HttpOnly; SameSite=Strict")[0]).toEqual({ name: "session", value: "synthetic-only", domain: ".duck.ai", path: "/", secure: true, httpOnly: true, sameSite: "Strict" })
+  expect(plain("session=synthetic-only; Max-Age=3600")[0].expires).toBeGreaterThan(Date.now() / 1000)
+  expect(() => plain("synthetic-only")).toThrow("COOKIE_IMPORT_INVALID")
+  expect(() => plain("session=")).toThrow("COOKIE_IMPORT_INVALID")
+  expect(() => plain("session=x; WeirdFlag")).toThrow("COOKIE_IMPORT_INVALID")
+  expect(() => plain("session=a; session=b")).toThrow("COOKIE_IMPORT_INVALID")
+  expect(() => plain("session=x; Domain=google.com")).toThrow("COOKIE_IMPORT_GOOGLE_NOT_ALLOWED")
+  expect(() => plain("session=x; Domain=example.com")).toThrow("COOKIE_IMPORT_WRONG_SITE")
+  expect(() => plain("session=x; Max-Age=0")).toThrow("COOKIE_IMPORT_EXPIRED")
+  expect(() => plain("session=x; Expires=Wed, 01 Jan 2020 00:00:00 GMT")).toThrow("COOKIE_IMPORT_EXPIRED")
+})
 test("cookie import accepts scoped JSON, normalizes browser fields, drops unrelated metadata", () => {
   expect(parse([cookie])[0]).toEqual({ ...cookie, sameSite: "Lax" })
   expect(parse({ cookies: [{ ...cookie, expirationDate: Date.now() / 1000 + 3600, storeId: "0" }] })[0].expires).toBeGreaterThan(Date.now() / 1000)

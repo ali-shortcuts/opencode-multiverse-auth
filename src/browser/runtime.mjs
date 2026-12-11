@@ -201,8 +201,8 @@ export class BrowserRuntime {
     return {
       url: helper.url, method: "auto",
       instructions: mappingRequired
-        ? "Cookie entry is step 1 for this site: paste your own selected-site JSON cookie export into the empty local field, never into host credentials or chat. No website browser or Google is opened by selecting this method. Only a valid own-site export starts the isolated browser on the authenticated site so the map can be observed. Confirming reports what the live page shows; it does not connect chat. Chat stays unavailable until a reviewed map exists. This method never clicks Google or falls back to browser login."
-        : "Paste your own selected-site JSON cookie export into the empty local field, never into host credentials or chat. No website browser or Google is opened by selecting this method. Only a valid own-site export starts the isolated browser; cookies are applied before visiting the fixed website. This method never clicks Google or falls back to browser login. Confirm only after usable chat/models are visible.",
+        ? "Cookie entry is step 1 for this site: paste your own selected-site cookie into the empty local field (name=value, or the JSON export), never into host credentials or chat. No website browser or Google is opened by selecting this method. Only a valid own-site paste starts the isolated browser on the authenticated site so the map can be observed. Confirming reports what the live page shows; it does not connect chat. Chat stays unavailable until a reviewed map exists. This method never clicks Google or falls back to browser login."
+        : "Paste your own selected-site cookie into the empty local field (name=value, or the JSON export), never into host credentials or chat. No website browser or Google is opened by selecting this method. Only a valid own-site paste starts the isolated browser; cookies are applied before visiting the fixed website. This method never clicks Google or falls back to browser login. Confirm only after usable chat/models are visible.",
       callback: () => completed
     }
   }
