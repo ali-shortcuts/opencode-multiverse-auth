@@ -1,4 +1,12 @@
-# Unreleased — observed Gemma guest flow and browser stability
+# Changelog
+
+All notable changes to this project are documented here, following
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [6.0.1] - 2026-12-09
 
 - Harden the dynamic model registry against inherited source lookups and prototype-named lane IDs. Unknown inherited names are ignored, and `snapshot()` preserves `__proto__` as an ordinary data key; add a regression alongside the prior cache-isolation coverage.
 
@@ -72,16 +80,18 @@
 - Harden new-chat settling, debounce-aware Send readiness, checked/current-model preservation, already-open/closing model menus, stable terminal responses and final error checks.
 - Fail clearly on actual pointer interception and UI timeouts without force or removing website overlays. Do not promise Google where it was not observed.
 - Test actual access gates: Arena Send opened a Google sign-in dialog; AskAI form reached chat UI/trial offers; Infinall remained email-gated; T3 was not retried after 429. Duck.ai still had no confirmed final response after the new 120-second probe, with no retry.
-- Local final checks: typecheck, 361 unit tests and 56 Chromium fixture tests; packed-consumer smoke and production dependency audit pass. No npm publication or PR merge.
+- Historical local checkpoint: typecheck, 361 unit tests and 56 Chromium fixture tests; packed-consumer smoke and production dependency audit passed. These counts are not the current validation result.
+- Release checks build TypeScript outputs before tests and verify exports from the installed package tarball.
+- Package TypeScript metadata points to generated plugin declarations; documentation describes the browser-only runtime rather than a standalone HTTP gateway.
 
-# 6.0.1 — Browser setup hotfix (unreleased test build)
+### Browser setup hotfix
 
 - Fix the premature `BROWSER_MAPPING_REQUIRED` exception that prevented the browser/guest setup window from opening on unmapped sites.
 - Open the website for sign-in/inspection, while refusing successful credential confirmation/model discovery when the chat map is absent. Cookie mode still imports before navigating.
 - Show an explicit bilingual missing-map notice and a safe actionable confirmation error. Retrying sign-in/import does not supply a map.
 - Add per-site/per-method regression tests. This does not implement the six missing maps or establish live chat readiness.
 
-# 6.0.0 — Browser-only architecture (unreleased)
+### Browser-only architecture
 
 Follow-up upgrade requested by the owner:
 - Two valid host browser flows per site: browser/guest, or explicit loopback JSON import of the owner's site cookies into an isolated browser. No direct HTTP cookie adapter.
@@ -101,20 +111,6 @@ Follow-up upgrade requested by the owner:
 - Breaking: reconnect in the host, remove obsolete saved provider registrations/options, install the new package, and complete local selector mapping. This release is NOT a claim of seven ready-to-use provider integrations.
 
 ---
-
-# Changelog
-
-All notable changes to this project are documented here, following
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
-[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
-
-## [Unreleased]
-
-### Fixed
-
-- Release verification now builds TypeScript outputs before tests and checks installed package exports.
-- Package TypeScript metadata points to the generated plugin declaration.
-- Release documentation no longer describes the registry surface as a standalone HTTP gateway.
 
 ## [5.0.0] - 2026-12-09
 
@@ -445,6 +441,7 @@ All notable changes to this project are documented here, following
 - Protocol notes last verified 2026-12-05 (PROTOCOL-ARENA.md,
   PROTOCOL-INFINALL.md).
 
-[Unreleased]: https://github.com/ali-shortcuts/opencode-multiverse-auth/compare/v5.0.0...HEAD
+[Unreleased]: https://github.com/ali-shortcuts/opencode-multiverse-auth/compare/v6.0.1...HEAD
+[6.0.1]: https://github.com/ali-shortcuts/opencode-multiverse-auth/releases/tag/v6.0.1
 [5.0.0]: https://github.com/ali-shortcuts/opencode-multiverse-auth/releases/tag/v5.0.0
 [2.2.0]: https://github.com/ali-shortcuts/opencode-multiverse-auth/releases/tag/v2.2.0
