@@ -1,6 +1,6 @@
 # Infinall — browser-only connection
 
-The v5 HTTP/protocol adapter has been removed. No direct endpoint, API key, pasted token or token-refresh integration is supported. The optional own-site JSON cookie import seeds only the isolated local browser; it is not an HTTP adapter or proof of a valid login.
+The v5 HTTP/protocol adapter has been removed. No direct endpoint, API key, pasted token or token-refresh integration is supported. Host option two is an own-site cookie paste through the host's masked prompt where supported, with a nonce-protected local-helper fallback if the host supplies no prompt value. The separate legacy CLI `--cookies` JSON-file path seeds only the isolated local browser; it is not a protocol/API integration or proof of login. Because Infinall's chat map is incomplete, host cookie entry only opens a session for observation and never authorizes chat.
 
 ## Current browser evidence (2026-12-09)
 

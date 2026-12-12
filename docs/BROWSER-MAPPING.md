@@ -6,8 +6,8 @@ Read [READINESS.md](READINESS.md) first. Exactly seven website origins are allow
 
 | ID | Default URL | Default map / observed access |
 |---|---|---|
-| `duckai` | `https://duck.ai/` | Partial controls/radio-picker defaults; assistant/completion acceptance missing. Six enabled radio choices observed. No completed live runtime reply. |
-| `g4f` | `https://g4f.dev/chat/` | Source-reviewed native-select map. Live catalogue observed; controls later pointer-intercepted. Completed chat unverified. |
+| `duckai` | `https://duck.ai/` | Reviewed controls, radio picker, one-turn assistant selector and role-based error selector; no explicit `done` marker. Stop-detach plus stable-text completion passes the offline map gate. Six enabled radio choices observed; full runtime reply/follow-up remains unverified. |
+| `g4f` | `https://g4f.dev/chat/` | Partial source-reviewed composer/send/new-chat/busy/native-select controls; assistant selector removed after live DOM disproved it. Offline map gate fails. Live catalogue observed; controls later pointer-intercepted. Completed chat unverified. |
 | `askai` | `https://askai.free/` | No map: live guest DOM 2026-12-10 shows no chat composer/picker on / or /ai-chat; stale #messageInput/#sendButton/#newChatButton removed. Trial/email offers and hidden Google link; no usable-chat acceptance. |
 | `t3-chat` | `https://t3.chat/` | Incomplete; prior 429 not retried. |
 | `gemma` | `https://gemmaai.online/chat` | Reviewed final-answer map; recorded initial guest flow and independent alternate-enabled-UI-model two-turn/cache flow. Google/cookie/installed host remain unverified. |
@@ -80,9 +80,11 @@ The same picker replacement rule applies between saved browser.json options and 
 
 After native selection, the bridge requires one selected enabled non-hidden option with the requested value and normalized displayed label; a disabled/busy select is not confirmation. Runtime continuation checks use that same observation. A second read after composer input, before the final history/error checks and Send, refuses model drift without reselecting or sending. These DOM snapshots do not independently verify a backend model, prevent every possible later website race, or establish a live-site mapping.
 
-## Partial defaults are not executable chat maps
+## Offline map completeness versus live acceptance
 
-Duck.ai retains its reviewed composer, Ask, New Chat, Stop and complete radio picker but no assistant/done/error. AskAI has no map: its three previously observed IDs were removed after the 2026-12-10 live re-check proved them absent on / and /ai-chat. requireChatMapping still fails before confirmation/discovery/chat for both sites. A future verified answer/lifecycle override can extend these defaults, but a synthetic selector must never be promoted as a live assistant marker. T3/Infinall/Arena remain without guessed defaults; G4F's obstruction must be resolved normally before changing its reviewed map. Gemma's narrow final-answer selector remains unchanged.
+Duck.ai and Gemma currently pass `requireChatMapping`; this is a structural setup check, not live runtime acceptance. Duck.ai has a one-turn, DOM-reviewed assistant selector plus a role-based error selector. No terminal marker was observed inside the answer, so completion uses Stop-detach plus 300 ms text stability. Whether the `active` heading remains on older turns is unverified; multi-turn answer counting and a full runtime reply/follow-up still require separately authorized evidence. Its `liveChatVerified` flag remains false.
+
+G4F has reviewed composer, Send, New Chat, busy and native model-select controls but no safe assistant selector; its offline mapping gate fails. The previously proposed assistant selector was removed after live DOM disproved it. AskAI has no map: its three previously observed IDs were removed after the live re-check proved them absent on / and /ai-chat. T3, Infinall and Arena also remain mapping-incomplete without guessed defaults. These five sites fail `requireChatMapping`; a selector must never be inferred from a public form or model menu. G4F obstruction must be resolved normally before changing its reviewed controls. Gemma's narrow final-answer selector remains unchanged.
 
 ## Pre-Send custom-model verification
 

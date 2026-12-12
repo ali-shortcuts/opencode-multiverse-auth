@@ -29,18 +29,18 @@ Work only with reviewed visible UI. For each site: obtain an accessible allowed 
 
 ### S1 — Duck.ai
 
-- [x] Observe six enabled menu choices and preservation of the checked model without sending.
-- [x] Promote only the reviewed Duck.ai controls and complete radio picker to partial production defaults; share these with the no-dispatch inspector. Leave assistant/done/error absent and connection fail-closed.
-- [ ] Review final-assistant, busy/terminal and error selectors from an actual accessible session.
-- [ ] Complete and fixture-test the custom model picker and full chat map.
-- [ ] Verify one complete runtime reply and exact same-tab follow-up under a separately authorized, non-replayed scenario.
-- [ ] Complete the applicable Phase 3 gates.
+- [x] Observe six enabled menu choices, preserve the checked model without sending, and review the empty idle New Chat state.
+- [x] Add the assistant selector from one completed guest DOM and the role-based error selector from observed alerts; retain no guessed `done` marker. The offline `requireChatMapping` check now passes, with completion defined as Stop detachment plus stable text.
+- [x] Fixture-test the production controls/radio picker and structural map contract. The one-turn `active` heading semantics across older answers remain explicitly unverified.
+- [ ] Verify multi-turn assistant answer counting, one complete BrowserRuntime reply, and exact same-tab follow-up/cache in a separately authorized, non-replayed scenario.
+- [x] Record Duck.ai Google as not offered from the reviewed UI; never fabricate a Google path or fallback.
+- [ ] Complete the remaining applicable Phase 3 gates, including own-site cookie and installed-host acceptance where relevant.
 
-**Boundary:** earlier OK/READY outcomes are uncertain; the cancelled PING run `48366464268` has unknown dispatch. Never resend those scenarios, change models/accounts to replay them, or infer success from later idle preparation. No Google login is invented for this site.
+**Boundary:** earlier OK/READY outcomes are uncertain; the cancelled PING run `48366464268` has unknown dispatch. Never resend those scenarios, change models/accounts to replay them, or infer success from later idle preparation. No Google login is invented for this site, and `liveChatVerified` remains false.
 
 ### S2 — G4F
 
-- [x] Review a native-select default map and observe the live catalogue.
+- [x] Review the native-select controls/catalogue and remove the disproved assistant selector; retain a partial fail-closed map (`mappingReady:false`).
 - [ ] Obtain normally actionable controls without iframe/overlay interception.
 - [ ] If the supported UI has moved, review its actual frame/control layout and add a dedicated fixture before changing the driver.
 - [ ] Verify complete response, same-tab follow-up and the Phase 3 gates.
@@ -173,7 +173,7 @@ Continue automatically through safe local changes and regression/delivery gates.
 
 ## Owner-plan implementation checkpoint
 
-The executable local portions of the owner-supplied plan are implemented: Gemma production-map regression; Duck.ai partial reviewed controls/picker; AskAI partial controls; and tests that partial maps are never counted as complete. T3/Infinall/Arena stay without guessed defaults; G4F stays unchanged pending normal access and obstruction resolution. No generic runtime or browser UI bypass was added.
+The locally executable mapping work now includes Gemma's production-map regression; Duck.ai's reviewed assistant/error selectors and complete radio picker (offline mapping passes, live runtime acceptance pending); AskAI's reviewed public controls; and regressions that distinguish mapping completeness from live acceptance. G4F remains partial with its disproved assistant selector removed; G4F, AskAI, T3, Infinall and Arena are the five mapping-incomplete sites. T3/Infinall/Arena stay without guessed defaults. No generic runtime or browser UI bypass was added.
 
 An independent Gemma second-enabled-model guest review is available with an explicit CI push opt-in, graphical browser and a new non-sensitive ORCHID scenario. It refuses reruns (`GITHUB_RUN_ATTEMPT` must be 1), uses only an alternate actually enabled UI choice, checkpoints possible dispatch before clicking, stops on failure/challenge, never falls back, follows up only on a confirmed exact reply, and reads completed cache without a third attempt. It is not a replay of OK/READY/DONE/PING or an authenticated-host test. Its live result must be recorded separately; implementing or fixture-testing the runner does not check the live gate.
 
@@ -230,10 +230,17 @@ Independent live execution result: run **48462454104**, job **148865963401** pas
 - [x] Cover real-file injected cleanup/rename failures, concurrent writes and actual CLI save handling; 475 unit tests /46 files /2406 assertions and 117 intercepted Chromium tests pass.
 - [ ] Live Google, installed desktop host acceptance and missing website maps remain unchanged/unverified.
 
-## Latest owner screenshot correction: empty cookie field
+## Latest owner revision: masked cookie prompt with helper fallback
 
-- [x] Replace host option two's manual-Google route with an empty local own-site JSON textarea; no file picker, Google action or website browser before valid import.
+- [x] Replace host option two's manual-Google route with own-site cookie entry; use the host's masked prompt where supported and a nonce-protected empty local-helper field only when no prompt input is supplied. No file picker, Google action or website browser before valid import.
 - [x] Validate the complete selected-site data before lazy browser launch, apply once before navigation, keep pending/cancel/cleanup safe and refuse retry/fallback after launch/mutation failure.
-- [x] Keep missing-map input/confirmation disabled before parsing or opening a site browser; cookie entry is not completion of Duck.ai/Arena mappings.
-- [x] Verify 483 unit tests /46 files /2483 assertions and 118 intercepted Chromium tests, including the exact missing-map host method and mapped form import/confirmation fixtures.
-- [ ] Real own-site cookie acceptance, incomplete production chat maps and installed desktop-host acceptance remain open. Earlier manual-Google host-option tasks are superseded, not proof of this new cookie mode's live readiness.
+- [x] Keep missing-map cookie entry enabled only as step 1 for authenticated-page observation. The inline path reports `BROWSER_MAPPING_REQUIRED`; helper confirmation returns 409 with bounded observation. Neither connects or sends chat. Browser-mode confirmation and legacy CLI cookie-file import remain blocked while the map is missing.
+- [x] Verify 483 unit tests /46 files /2483 assertions and 118 intercepted Chromium tests, including the missing-map host method and mapped form import/confirmation fixtures. The current full suite has since been revalidated at 557 tests /50 files /3062 assertions.
+- [ ] Real own-site cookie acceptance, incomplete production chat maps and installed desktop-host acceptance remain open. Earlier manual-Google host-option tasks are superseded, not proof of this cookie mode's live readiness.
+
+## Model-registry prototype-key hardening
+
+- [x] Reject inherited property names as refresh sources; only own configured lane IDs can be refreshed.
+- [x] Preserve a lane named `__proto__` as an enumerable snapshot data key without altering the snapshot object's prototype.
+- [x] Add a regression for inherited `toString` lookup and a null-prototype source registry; full suite passes **557 tests /50 files /3062 assertions**, typecheck and build pass.
+- [ ] Live website/account/installed-host gates above remain unchanged; this local registry fix does not affect site readiness.

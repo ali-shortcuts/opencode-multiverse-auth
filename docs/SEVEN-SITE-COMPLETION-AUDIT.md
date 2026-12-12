@@ -1,6 +1,6 @@
 # Seven-site completion audit
 
-**Later owner revision:** host option two is now manual Google sign-in on the website where offered, not cookie import. Earlier cookie-method descriptions below describe that audit's baseline; the explicit legacy CLI cookie path remains separate. See [SESSIONS](SESSIONS.md) for the current host methods. No live acceptance flag changed.
+**Latest owner revision:** host option two is own-site cookie entry through a masked host prompt where supported, with a nonce-protected local-helper fallback when no prompt value is supplied. Earlier manual-Google and empty-field descriptions below are historical/superseded. The explicit legacy CLI Google/file paths remain separate. See [SESSIONS](SESSIONS.md) for the current host methods. No live acceptance flag changed.
 
 This audit records the owner-directed completion pass on the existing 6.0.1 build. **No site is promoted to full live acceptance.** Implementation fixes and local tests are distinguished from earlier live browser evidence. See [READINESS](READINESS.md), [the live evidence ledger](PUBLIC-UI-REVIEW.md), [the execution checklist](COMPLETION-PLAN.md) and [installation](INSTALL-MAGPIE.md).
 
@@ -10,7 +10,7 @@ This audit records the owner-directed completion pass on the existing 6.0.1 buil
 - This environment has no account-authorized graphical website session or installed Magpie/OpenCode client. Outbound access is restricted to code/package hosts. No new live website requests or CI research dispatches were made in this pass. This is not a new seven-site live probe.
 - `/home/ubuntu/site-probe-results/` and `/home/ubuntu/site-specific-reports/final-seven-site-plan.md` are not present here. The owner's observations attributed to those paths are recorded as owner-reported, not independently reproduced. The linked CI evidence remains the independent record.
 - No uncertain Duck/Gemma scenario was replayed; T3's 429 was not retried. No account/trial creation, automatic login, hidden retry, overlay removal, forced click, HTTP fallback, proxy, stealth or access-gate bypass was added.
-- The existing production selectors in `src/browser/sites.mjs` are unchanged. No fixture selector is a new live-verified selector.
+- At this audit's original checkpoint, production selectors in `src/browser/sites.mjs` were unchanged and no fixture selector was promoted. Later owner-directed follow-ups added Duck.ai's narrowly observed assistant/error selectors and removed G4F's disproved assistant selector; the current status table below reflects those follow-ups. No fixture-only selector is promoted as live evidence.
 
 ## Execution TODOs
 
@@ -47,35 +47,33 @@ Doctor is an **offline configuration check**, not a browser access, installed-Ch
 
 | Site | Doctor mappingReady | liveChatVerified | Final classification | Reason |
 |---|---|---|---|---|
-| Duck.ai | false | false | mapping incomplete | Reviewed controls/picker exist; no verified assistant/final lifecycle. |
-| G4F | true | false | site blocked | Complete-shaped map exists, but independently observed pointer interception prevented acceptance. Current access has not been retested. |
-| AskAI.free | false | false | mapping incomplete | No map: stale IDs removed after 2026-12-10 live re-check; usable authorized chat, response lifecycle and picker are unverified. |
-| T3 Chat | false | false | site blocked | Recorded HTTP 429; no retry and no verified map behind it. |
+| Duck.ai | true | false | live acceptance pending | A later one-turn DOM review supplied assistant/error selectors and the offline map gate now passes; older-turn counting, runtime reply/continuation and host gates remain unverified. |
+| G4F | false | false | mapping incomplete / access blocked | Reviewed controls/catalogue remain partial; the assistant selector was removed after live DOM disproved it. A separate run observed pointer interception. |
+| AskAI.free | false | false | mapping incomplete | No map: stale IDs removed after the live re-check; usable authorized chat, response lifecycle and picker are unverified. |
+| T3 Chat | false | false | site blocked / mapping incomplete | Recorded HTTP 429; no retry and no verified full map behind it. |
 | Gemma AI | true | false | host unverified | Initial and alternate-UI-model guest flows observed; account/cookie and actual installed-host gates remain open. |
-| Infinall | false | false | site blocked | Independent email-login gate; owner separately reported CloudFront 403. No authorized chat DOM. |
-| Arena | false | false | site blocked | Independent Google/email-login gate after one Send; owner separately reported Cloudflare 403. No accepted chat/model DOM. |
+| Infinall | false | false | site blocked / mapping incomplete | Independent email-login gate; owner separately reported CloudFront 403. No authorized chat DOM. |
+| Arena | false | false | site blocked / mapping incomplete | Independent Google/email-login gate after one Send; owner separately reported Cloudflare 403. No accepted chat/model DOM. |
 
 No row is `ready`. A site's external gate is not a plugin installation failure. `mappingReady:true` is structural only, not a claim that selectors still match an accessible live page.
 
 ## Duck.ai
 
-- **Root cause:** incomplete response/lifecycle mapping, plus earlier uncertain live turns. A model catalogue does not establish a completed response.
-- **Files changed:** shared `src/browser/ui.mjs` and its regression fixture; no Duck production selector edits in this pass.
-- **Selectors verified previously:** `textarea[name="user-prompt"]`, `button[type="submit"][aria-label="Ask"]`, `button:has-text("New Chat")`, `button[aria-label="Stop generating"]`, `button[data-testid="model-picker-button"]`, `button[role="menuitemradio"]`, identity `data-testid`. These are partial controls, not a full response map. No assistant/done/error selector is invented.
-- **External blocker/evidence:** six selectable UI choices, repeated discovery, checked-model preservation and empty New Chat observed in run 48354418109. Preparation runs 48368854688 and 48370063669 confirmed checked Mistral Small 4 with zero sends. Earlier OK/READY responses were not confirmed; PING run 48366464268 ended with unknown dispatch. None is eligible for replay.
-- **Tests passed:** production partial-map rejection, radio discovery/preservation, synthetic two-turn/cache and external/post-input drift rejection. No secret/raw transcript is artifacted.
-- **Tests not possible:** fresh authorized final-assistant/lifecycle observation, completed live follow-up/cache, second model, authenticated/cookie and installed-host acceptance.
-- **Exact next action:** in a separately authorized, normally accessible graphical session, inspect the visible DOM of an already completed response and terminal state without resending any uncertain scenario. Add only a repeatably unique final-answer/lifecycle map with reviewed fixtures. Only then perform a distinct authorized two-turn/cache acceptance scenario.
+- **Current classification:** `doctor --json` reports `mappingReady:true`, but `liveChatVerified` remains false. A model catalogue and a structurally complete map do not establish a completed runtime response.
+- **Reviewed map:** composer, Ask, New Chat, Stop/busy, assistant, error, and the radio picker are configured. The assistant selector came from a one-turn completed guest DOM review; a role-based alert was observed in stalled runs. No terminal marker was observed inside the answer, so completion uses Stop detachment plus 300 ms text stability. Whether the `active` heading remains on older turns is unverified.
+- **Narrow live evidence:** six selectable UI choices, repeated discovery, checked-model preservation and empty New Chat observed in run 48354418109. Preparation runs 48368854688 and 48370063669 confirmed checked Mistral Small 4 with zero sends. Earlier OK/READY responses were not confirmed; PING run 48366464268 ended with unknown dispatch. None is eligible for replay.
+- **Tests passed:** production-map contract/`requireChatMapping`, radio discovery and preservation, synthetic lifecycle/cache and post-input drift rejection. No secret/raw transcript is artifacted.
+- **Tests not possible:** multi-turn assistant-count semantics, a fresh authorized full runtime reply/follow-up/cache, cookie acceptance and installed-host acceptance.
+- **Exact next action:** in a separately authorized, normally accessible graphical session, use a distinct non-sensitive scenario to verify a complete BrowserRuntime reply and same-tab follow-up/cache. Do not resend any earlier uncertain scenario or infer success from idle preparation.
 
 ## G4F Chat
 
-- **Root cause:** independently observed iframe/overlay pointer interception, not demonstrated to be a selector-only defect.
-- **Files changed:** shared DOM fail-closed checks/tests only; no G4F map/frame driver change.
-- **Selectors already mapped:** `#userInput`, `#sendButton`, `button[aria-label="Start a new conversation"]`, `.message:has(> .assistant) .content_inner`, `.stop_generating:not(.stop_generating-hidden)`, `#model`. Catalogue/sidebar evidence is not live verification of the assistant/completion map.
-- **External blocker/evidence:** run 48358565260 stopped at interception with zero sends and no bypass. The owner's backend 404/403, challenge JavaScript error and No available adapters report is additional triage, not an independently repeated network diagnosis. No endpoint was called or replayed here.
-- **Tests passed:** native catalogue/selection/disabled options, obstruction classification, unknown-overlay cleanup safeguards, timeout/site-error/no-replay fixtures.
-- **Tests not possible:** observing normal challenge resolution in an authorized desktop, live final answer/terminal/error markers, continuation/cache and installed-host acceptance.
-- **Exact next action:** observe normal website setup/challenge resolution in a permitted Chrome session. If obstruction persists, stop with `BROWSER_CONTROL_OBSTRUCTED`; do not change the map. Implement a specific frame driver only if the real chat controls—not an obstruction—are confirmed inside a supported frame, with dedicated fixtures.
+- **Current classification:** `doctor --json` reports `mappingReady:false` and `liveChatVerified:false`. The partial map has reviewed composer, Send, New Chat, busy and native model-select controls, but no safe assistant selector.
+- **Map status:** the former `.message:has(> .assistant) .content_inner` assistant selector was removed after live DOM disproved it. Catalogue/sidebar evidence is not live verification of the assistant/completion map.
+- **External blocker/evidence:** run 48358565260 stopped at iframe/overlay pointer interception with zero sends and no bypass. The owner's backend 404/403, challenge JavaScript error and No available adapters report is additional triage, not an independently repeated network diagnosis. No endpoint was called or replayed here.
+- **Tests passed:** native catalogue/selection/disabled options, partial-map refusal, obstruction classification, unknown-overlay cleanup safeguards, timeout/site-error/no-replay fixtures.
+- **Tests not possible:** observing normal challenge resolution in an authorized desktop, a reviewed assistant/final lifecycle, continuation/cache and installed-host acceptance.
+- **Exact next action:** observe normal website setup/challenge resolution in a permitted Chrome session. If obstruction persists, stop with `BROWSER_CONTROL_OBSTRUCTED`; do not restore the disproved selector. Implement a specific frame driver only if real chat controls—not an obstruction—are confirmed inside a supported frame, with dedicated fixtures.
 
 ## AskAI.free
 

@@ -4,7 +4,7 @@ Review date: 2026-12-09. Public pages and website DOM are untrusted evidence, no
 
 ## Per-site summary
 
-The authoritative current matrix is [READINESS.md](READINESS.md). G4F and Gemma have default maps; five mappings are incomplete. Only the explicitly recorded Gemma guest runtime flow completed two turns. No seven-site readiness claim is made.
+The authoritative current matrix is [READINESS.md](READINESS.md). Duck.ai and Gemma pass the offline structural map check; G4F, AskAI, T3, Infinall and Arena remain mapping-incomplete. Only the explicitly recorded Gemma guest runtime flow completed two turns. Duck.ai's one-turn assistant DOM review is narrower than full runtime/continuation acceptance. No seven-site readiness claim is made.
 
 ## Chronological browser record
 
@@ -43,4 +43,4 @@ Focused diagnostics persist atomic phase checkpoints, mark possible dispatch bef
 
 ## What still needs real evidence
 
-Completed response and exact follow-up for the five incomplete maps and G4F; Gemma authentication/host paths beyond the recorded alternate-enabled-UI-model guest check; real selectable session models and account gates; installed Magpie/OpenCode acceptance. Host fixtures, a public model label or a successful cookie parse cannot substitute for these checks.
+Completed response and exact follow-up for the five mapping-incomplete sites (including G4F); Duck.ai runtime/continuation acceptance; Gemma authentication/host paths beyond the recorded alternate-enabled-UI-model guest check; real selectable session models and account gates; installed Magpie/OpenCode acceptance. Host fixtures, a public model label or a successful cookie parse cannot substitute for these checks.

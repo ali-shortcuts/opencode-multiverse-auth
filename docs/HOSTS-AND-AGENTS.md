@@ -6,7 +6,7 @@ All website operations stay browser-only. Host protocols below are **local compa
 
 | Host / use | Implemented surface | Tested here | Not claimed |
 |---|---|---|---|
-| Magpie / OpenCode 1.x | Seven named plugin exports; browser/guest and local cookie-entry confirmation; model discovery; local fetch bridge; session/agent headers; host actions where available | Hook contracts, installed-package imports and synthetic browser flows | Installed Magpie end-to-end acceptance, every site's authentication/chat |
+| Magpie / OpenCode 1.x | Seven named plugin exports; browser/guest and own-site cookie entry (masked host prompt where supported, local-helper fallback otherwise); model discovery; local fetch bridge; session/agent headers; host actions where available | Hook contracts, installed-package imports and synthetic browser flows | Installed Magpie end-to-end acceptance, every site's authentication/chat |
 | OpenCode 2.x | Package-root `setup`; integration methods; live-account local fetch; model refresh; cleanup | Synthetic setup, streamed requests, two turns, account switching, cache and disconnect | Features absent from the 2.x host contract, native website tool calls |
 | Claude Code | **Stdio MCP tool server** exposing browser text advice, model discovery and scoped conversations | Standard MCP SDK handshake/tools/cancellation, installed stdio process, synthetic browser agent flow; installed Claude Code 2.1.337 stdio health check | Replacement of Claude Code's primary Anthropic model, an Anthropic HTTP endpoint, or an actual installed Claude Code session |
 | Other MCP-capable agents | Same local stdio tools | Standard SDK client/server protocol | Every third-party MCP client's behavior/version |
@@ -25,7 +25,7 @@ Agent scopes are **logical isolation**, not authentication principals or a secur
 
 ## Host option two versus explicit CLI authorization
 
-The latest host option two is an empty own-site JSON cookie textarea, not manual Google. It starts no website browser before valid import and stays disabled for missing maps. Explicit CLI --google/--cookies below are separate compatibility paths, not the current second host entry.
+Host option two is **Paste own site cookies**, not manual Google. A host that supports prompts receives one password-masked own-site paste (name=value or the bounded JSON export); the plugin validates it before launching a website browser. If the host passes no prompt value, the method falls back to an empty nonce-protected local-helper field. No website browser opens before a valid paste. With a missing map, cookie entry stays enabled only as step 1 so the authenticated page can be observed; the attempt still returns `BROWSER_MAPPING_REQUIRED` and cannot connect or send chat. Browser-mode confirmation and the separate legacy CLI `--cookies` file path remain blocked until a reviewed map exists. Explicit CLI `--google`/`--cookies` below are separate compatibility paths, not additional host entries.
 
 ## Local authorization for harness/MCP use
 

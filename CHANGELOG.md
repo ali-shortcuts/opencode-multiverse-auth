@@ -1,24 +1,36 @@
-# Unreleased — observed Gemma guest flow and browser stability
+# Changelog
+
+All notable changes to this project are documented here, following
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [6.0.1] - 2026-12-09
+
+- Harden the dynamic model registry against inherited source lookups and prototype-named lane IDs. Unknown inherited names are ignored, and `snapshot()` preserves `__proto__` as an ordinary data key; add a regression alongside the prior cache-isolation coverage.
+
+- Update site-map status from the latest reviewed selectors: Duck.ai's one-turn assistant/error selectors now pass the offline mapping gate, while full runtime/continuation acceptance remains unverified; remove G4F's disproved assistant selector and keep its mapping gate closed. All seven liveChatVerified flags remain false.
 
 - Accept the screenshot-observed Infinall three-part refresh_token value directly, bound only to that own-site cookie with Secure/HttpOnly. Preserve explicit named/JSON inputs, validation bounds, guest behavior and all saved settings. Clarify missing cookie-name errors elsewhere without guessing names or decoding/logging tokens. Format acceptance is not login or chat readiness.
 
-- Follow screenshot feedback: host option two is now an empty local own-site JSON cookie textarea, not manual Google. Defer website-browser creation until valid import; validate before launch, apply once before fixed-site navigation and keep missing-map entry disabled. No Google action, file picker, credential logging, silent retry or false chat readiness. Explicit CLI Google/file modes remain separate.
+- Follow the latest host-entry revision: option two accepts own-site cookie text through one masked prompt where supported, with a nonce-protected local-helper fallback when no prompt value is supplied. Validate before browser/profile launch, apply once before fixed-site navigation and keep missing-map entry enabled only as step 1 for authenticated-page observation; it never connects or sends chat. Browser-mode confirmation and legacy CLI cookie-file import stay blocked while maps are missing. No Google action, file picker, credential logging, silent retry or false chat readiness. Explicit CLI Google/file modes remain separate.
 
 - Preserve a committed connection/profile when registry-lock cleanup fails after atomic rename. Return typed cleanupPending status, report a bounded CLI warning, retain uncertain locks and preserve primary pre-commit errors; never delete an already referenced profile or retry the write as cleanup.
 
 - Expose explicit manual website Google authorization through the local --google CLI flag for harness/MCP setup; reject mixed mode flags, save only after confirmation, preserve bounded access/cancellation errors and redact cleanup failures. Never retry, fall back to cookies or delete a successfully saved profile during cleanup; add command and intercepted CLI/runtime regressions without claiming Google identity acceptance.
 
-- Replace the second Magpie/OpenCode host method with manual website Google sign-in where offered, not cookie import. Add a separate browser mode with no automatic Google click, credential/token handling, cookie upload or guest fallback; report reviewed Duck.ai/Infinall unavailability. Preserve missing-map refusal, cancellation, isolated profiles and the separate explicit legacy CLI cookie path.
+- Intermediate host-method revision (superseded by the latest cookie-entry bullet above): replace option two with manual website Google sign-in where offered, not cookie import. The tests still document that no automatic Google click, credential/token handling or guest fallback was added; this is not the current host option.
 
 - Guard browser document navigation at setup/catalogue/new-chat/cookie import: preserve bounded 403/429/other document/network/timeout failures without false connection, model discovery or Send. Keep denied DOM inspection blocked without automatic navigation; explain cookie access failures while retaining single-mutation cleanup. Add six reproduced access regressions, two cookie Chromium cases and unit coverage; no endpoint replay, body/header inspection, selector changes or live access retry.
 
 - Revalidate response acceptance after asynchronous prior-history checks: observe mapped errors/terminal state again and take a final count/text snapshot before returning or caching. Require late text to settle again; refuse extra responses, resumed generation, new errors or withdrawn explicit completion as stale success. Five reproduced BrowserRuntime regressions preserve same-tab/cache or uncertain no-replay as applicable; production maps and live readiness are unchanged.
 
-- Stop the missing-map cookie loop shown in Duck.ai/T3 setup screenshots: hide cookie uploads and reject import before parsing/browser mutation while confirmation is mapping-blocked; preserve cancellation and mapped own-site import. Explain browser-managed cookies instead of suggesting an extractor or repeated Google login; correct host instructions/method labels. Add unit and intercepted Chromium regressions without changing site maps or live acceptance.
+- Earlier missing-map guard (legacy CLI cookie-file/browser-confirmation path; later host cookie entry has a separate step-1 observation flow): hide the file upload and reject import before parsing/browser mutation when confirmation is map-blocked; preserve cancellation and mapped own-site import. Explain browser-managed cookies instead of suggesting an extractor or repeated Google login. This historical guard does not disable the current host cookie-paste prompt/fallback.
 
 - Fail closed when no model picker is mapped instead of advertising a synthetic current model. Recheck custom text/radio model identity after composer input, refuse drift before Send, and refuse attribute selection with no observable checked state before a click. Add six reproduced Chromium rejection regressions; retain all production selectors and false live-acceptance flags. Record a seven-site completion audit and build-specific installation/replacement/restart instructions without claiming actual Magpie acceptance.
 
-- Implement owner-directed Gemma-first mapping work: preserve Gemma production defaults with exact-selector two-turn/reasoning/cache fixtures; retain only reviewed Duck.ai controls/radio picker and AskAI controls as partial defaults. Keep both incomplete/fail-closed and retain ten setup guards. Do not invent defaults for inaccessible T3/Infinall/Arena or bypass G4F obstruction.
+- Historical owner-directed Gemma-first mapping checkpoint (before later Duck.ai/G4F selector follow-ups): preserve Gemma production defaults with exact-selector two-turn/reasoning/cache fixtures; at that checkpoint Duck.ai controls/radio picker and AskAI controls were partial defaults. Later updates added Duck.ai's observed assistant/error selectors and removed G4F's disproved assistant selector; see READINESS.md for the current five incomplete maps. No inaccessible-site defaults or obstruction bypass were added.
 - Add a separately opted-in, first-attempt-only graphical Gemma alternate-enabled-model guest review with a new independent scenario, atomic pre-Send checkpoints, no fallback/retry and same-tab follow-up/completed cache checks. Fixture success is not live or authenticated-host acceptance.
 
 - Preserve same-helper Back/Cancel controls on not-ready, missing-map and cookie-import recovery responses without automatic validation retries or new profiles. Cancel a pending authorization when its isolated website browser closes; remove the listener when the flow settles and keep personal/helper browser contexts untouched. Missing live maps remain unchanged.
@@ -68,16 +80,18 @@
 - Harden new-chat settling, debounce-aware Send readiness, checked/current-model preservation, already-open/closing model menus, stable terminal responses and final error checks.
 - Fail clearly on actual pointer interception and UI timeouts without force or removing website overlays. Do not promise Google where it was not observed.
 - Test actual access gates: Arena Send opened a Google sign-in dialog; AskAI form reached chat UI/trial offers; Infinall remained email-gated; T3 was not retried after 429. Duck.ai still had no confirmed final response after the new 120-second probe, with no retry.
-- Local final checks: typecheck, 361 unit tests and 56 Chromium fixture tests; packed-consumer smoke and production dependency audit pass. No npm publication or PR merge.
+- Historical local checkpoint: typecheck, 361 unit tests and 56 Chromium fixture tests; packed-consumer smoke and production dependency audit passed. These counts are not the current validation result.
+- Release checks build TypeScript outputs before tests and verify exports from the installed package tarball.
+- Package TypeScript metadata points to generated plugin declarations; documentation describes the browser-only runtime rather than a standalone HTTP gateway.
 
-# 6.0.1 — Browser setup hotfix (unreleased test build)
+### Browser setup hotfix
 
 - Fix the premature `BROWSER_MAPPING_REQUIRED` exception that prevented the browser/guest setup window from opening on unmapped sites.
 - Open the website for sign-in/inspection, while refusing successful credential confirmation/model discovery when the chat map is absent. Cookie mode still imports before navigating.
 - Show an explicit bilingual missing-map notice and a safe actionable confirmation error. Retrying sign-in/import does not supply a map.
 - Add per-site/per-method regression tests. This does not implement the six missing maps or establish live chat readiness.
 
-# 6.0.0 — Browser-only architecture (unreleased)
+### Browser-only architecture
 
 Follow-up upgrade requested by the owner:
 - Two valid host browser flows per site: browser/guest, or explicit loopback JSON import of the owner's site cookies into an isolated browser. No direct HTTP cookie adapter.
@@ -97,20 +111,6 @@ Follow-up upgrade requested by the owner:
 - Breaking: reconnect in the host, remove obsolete saved provider registrations/options, install the new package, and complete local selector mapping. This release is NOT a claim of seven ready-to-use provider integrations.
 
 ---
-
-# Changelog
-
-All notable changes to this project are documented here, following
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
-[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
-
-## [Unreleased]
-
-### Fixed
-
-- Release verification now builds TypeScript outputs before tests and checks installed package exports.
-- Package TypeScript metadata points to the generated plugin declaration.
-- Release documentation no longer describes the registry surface as a standalone HTTP gateway.
 
 ## [5.0.0] - 2026-12-09
 
@@ -441,6 +441,7 @@ All notable changes to this project are documented here, following
 - Protocol notes last verified 2026-12-05 (PROTOCOL-ARENA.md,
   PROTOCOL-INFINALL.md).
 
-[Unreleased]: https://github.com/ali-shortcuts/opencode-multiverse-auth/compare/v5.0.0...HEAD
+[Unreleased]: https://github.com/ali-shortcuts/opencode-multiverse-auth/compare/v6.0.1...HEAD
+[6.0.1]: https://github.com/ali-shortcuts/opencode-multiverse-auth/releases/tag/v6.0.1
 [5.0.0]: https://github.com/ali-shortcuts/opencode-multiverse-auth/releases/tag/v5.0.0
 [2.2.0]: https://github.com/ali-shortcuts/opencode-multiverse-auth/releases/tag/v2.2.0

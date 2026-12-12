@@ -1,6 +1,6 @@
 # T3 Chat — browser-only connection
 
-The v5 HTTP/protocol adapter has been removed. No direct endpoint, API key, pasted token or token-refresh integration is supported. The optional own-site JSON cookie import seeds only the isolated local browser; it is not an HTTP adapter or proof of a valid login.
+The v5 HTTP/protocol adapter has been removed. No direct endpoint, API key, pasted token or token-refresh integration is supported. The separate legacy CLI `--cookies` JSON-file path seeds only the isolated local browser; it is not an HTTP adapter or proof of a valid login. Current host option two is a masked own-site-cookie prompt where supported, with a local-helper fallback only when the host supplies no prompt value. T3's missing chat map means host cookie entry can open a session for observation but authorization remains `BROWSER_MAPPING_REQUIRED` and never connects or sends chat; browser-mode confirmation and legacy CLI cookie-file import remain blocked while the map is incomplete.
 
 ## Current browser evidence (2026-12-09)
 
@@ -16,7 +16,7 @@ No selector is proposed here. T3 Chat has no production map at all: composer, se
 - **B4 assistant, B5 busy/done, B6 error:** from an ALREADY completed response inspected read-only — final-answer element with 0/1/2-answer counts, terminal marker inside the answer (or "none observed"), and a reviewed error marker (or "none observed"). No raw chat text.
 - **B7 model picker:** native `<select>` or custom trigger/menu, identity attribute, checked-state proof, disabled rows excluded.
 - **B9 Google:** whether a Google option is actually offered in the reviewed guest UI. Until observed, `manualGoogleStatus("t3-chat")` stays "if-offered" (unobserved default, not proof of an offer). If not offered, it becomes "not-offered" and the Google path fails closed with BROWSER_GOOGLE_NOT_AVAILABLE. The plugin never clicks Google and never captures cookies/tokens.
-- **B10 cookie import:** explicit site-only paste via the existing cookie-paste path (max 64 KiB, max 100 cookies, domain must be t3.chat, no Google cookies). Import stays refused with BROWSER_MAPPING_REQUIRED while the map is missing — no cookie file can repair it.
+- **B10 cookie entry:** the host's masked own-site-cookie prompt (or its local-helper fallback) accepts a valid t3.chat paste as step 1 when the chat map is missing, so the authenticated page can be observed. Authorization still returns `BROWSER_MAPPING_REQUIRED` and never connects or sends chat. Limits remain 64 KiB/100 cookies with fixed t3.chat domains and no Google cookies. The separate legacy CLI cookie-file flow remains refused before import while the map is missing; neither path can repair the map by itself.
 
 Until B8 is resolved, B1–B7 cannot even be inspected. Until B1–B7 are supplied, no plugin turn, follow-up, cache test, or installed-host acceptance can be attempted for T3 Chat.
 

@@ -25,6 +25,13 @@ interface CacheEntry {
   fetchedAt: number;
 }
 
+function copyModels(models: ModelInfo[]): ModelInfo[] {
+  return models.map((model) => ({
+    ...model,
+    ...(model.metadata ? { metadata: { ...model.metadata } } : {})
+  }));
+}
+
 export class ModelRegistry {
   private readonly sources: Record<string, () => Promise<ModelInfo[]>>;
   private readonly ttlMs: number;
@@ -48,21 +55,21 @@ export class ModelRegistry {
   }
 
   async refreshLane(laneId: string): Promise<ModelInfo[]> {
-    const source = this.sources[laneId];
+    const source = Object.hasOwn(this.sources, laneId) ? this.sources[laneId] : undefined;
     if (!source) return [];
     const inFlight = this.refreshingLanes.get(laneId);
-    if (inFlight) return inFlight;
+    if (inFlight) return copyModels(await inFlight);
     const refresh = (async () => {
       try {
         const models = await source();
-        this.cache.set(laneId, { models, fetchedAt: this.clock() });
+        this.cache.set(laneId, { models: copyModels(models), fetchedAt: this.clock() });
         this.errors.delete(laneId);
         this.logger?.debug("registry_models_fetched", { lane: laneId, count: models.length });
         return models;
       } catch (err) {
         const hadGood = this.cache.has(laneId);
         const message = err instanceof Error ? err.message : String(err);
-        this.errors.set(laneId, { message, at: new Date().toISOString() });
+        this.errors.set(laneId, { message, at: new Date(this.clock()).toISOString() });
         this.logger?.warn("registry_models_fetch_failed", {
           lane: laneId,
           hadGood,
@@ -74,7 +81,7 @@ export class ModelRegistry {
       }
     })().finally(() => this.refreshingLanes.delete(laneId));
     this.refreshingLanes.set(laneId, refresh);
-    return refresh;
+    return copyModels(await refresh);
   }
 
   async refreshAll(): Promise<void> {
@@ -88,7 +95,7 @@ export class ModelRegistry {
   }
 
   getModels(laneId: string): ModelInfo[] {
-    return this.cache.get(laneId)?.models ?? [];
+    return copyModels(this.cache.get(laneId)?.models ?? []);
   }
 
   isFresh(laneId: string): boolean {
@@ -128,7 +135,14 @@ export class ModelRegistry {
   snapshot(): Record<string, ModelInfo[]> {
     const out: Record<string, ModelInfo[]> = {};
     for (const [laneId, entry] of this.cache) {
-      if (entry.models.length > 0) out[laneId] = entry.models;
+      if (entry.models.length > 0) {
+        Object.defineProperty(out, laneId, {
+          configurable: true,
+          enumerable: true,
+          value: copyModels(entry.models),
+          writable: true
+        });
+      }
     }
     return out;
   }
