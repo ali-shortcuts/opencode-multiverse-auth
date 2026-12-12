@@ -2,7 +2,7 @@
 
 Date: 2026-12-09. **This is an experimental build, not a completed seven-site integration.** Browser launch, a model menu, synthetic tests and green CI do not establish a completed live conversation.
 
-**Latest local validation:** 549 unit tests / 50 files / 3013 assertions and **130 intercepted Chromium tests** pass, including the owner-revised empty cookie field for host option two with lazy website-browser launch. Browser-document, final-render, missing-map and model-selection guards remain covered. These do not change the live website evidence below. The [completion audit](SEVEN-SITE-COMPLETION-AUDIT.md) records each site's root cause, evidence limits, unavailable tests and next permitted action.
+**Latest local validation:** 556 unit tests / 50 files / 3056 assertions and **147 intercepted Chromium tests** pass. Build, typecheck and the production dependency audit also pass. A reproduced model-registry defect—mutable refresh/model/snapshot results could corrupt its last-good cache—now has regression tests and a defensive-copy fix. Browser-document, final-render, missing-map and model-selection guards remain covered. These local fixtures do not change the live website evidence below. The [completion audit](SEVEN-SITE-COMPLETION-AUDIT.md) records each site's root cause, evidence limits, unavailable tests and next permitted action.
 
 Execution order, remaining TODOs and completion criteria are tracked in [COMPLETION-PLAN.md](COMPLETION-PLAN.md). That checklist does not promote unverified website or host paths to ready.
 

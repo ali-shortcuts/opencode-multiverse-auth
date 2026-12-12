@@ -53,4 +53,43 @@ describe("TypeScript registry contract", () => {
     expect(calls).toBe(2)
     expect(stale).toEqual([{ id: "fixture-model", laneId: "fixture" }])
   })
+
+  test("returned refresh, model and snapshot arrays cannot mutate the last-good cache", async () => {
+    const registry = new ModelRegistry({
+      sources: { fixture: async () => [{
+        id: "fixture-model", laneId: "fixture", metadata: { source: "live" }
+      }] }
+    })
+    const expected = [{ id: "fixture-model", laneId: "fixture", metadata: { source: "live" } }]
+    const refreshed = await registry.refreshLane("fixture")
+    refreshed[0].id = "corrupted"
+    refreshed[0].metadata.source = "corrupted"
+    const listed = registry.getModels("fixture")
+    listed[0].id = "corrupted-again"
+    listed[0].metadata.source = "corrupted-again"
+    const snapshot = registry.snapshot()
+    snapshot.fixture[0].id = "snapshot-corruption"
+    snapshot.fixture[0].metadata.source = "snapshot-corruption"
+    expect(registry.getModels("fixture")).toEqual(expected)
+  })
+
+  test("refreshAll isolates lane failures and timestamps diagnostics with the injected clock", async () => {
+    const now = Date.UTC(2026, 11, 9, 12)
+    const registry = new ModelRegistry({
+      clock: () => now,
+      sources: {
+        healthy: async () => [{ id: "healthy-model", laneId: "healthy" }],
+        unavailable: async () => { throw new Error("fixture unavailable") }
+      }
+    })
+    await expect(registry.refreshAll()).resolves.toBeUndefined()
+    expect(registry.laneIds()).toEqual(["healthy", "unavailable"])
+    expect(registry.lastGoodAt("healthy")).toBe(now)
+    expect(registry.isFresh("healthy")).toBe(true)
+    expect(registry.lastError("unavailable")).toEqual({
+      message: "fixture unavailable", at: new Date(now).toISOString()
+    })
+    expect(await registry.refreshLane("unknown")).toEqual([])
+    expect(registry.snapshot()).toEqual({ healthy: [{ id: "healthy-model", laneId: "healthy" }] })
+  })
 })
