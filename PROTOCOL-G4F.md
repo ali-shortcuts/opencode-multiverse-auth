@@ -1,6 +1,6 @@
 # G4F Chat — browser-only connection
 
-The v5 HTTP/protocol adapter has been removed. No direct endpoint, API key, pasted token or token-refresh integration is supported. The optional own-site JSON cookie import seeds only the isolated local browser; it is not an HTTP adapter or proof of a valid login.
+The v5 HTTP/protocol adapter has been removed. No direct endpoint, API key, pasted token or token-refresh integration is supported. The separate legacy CLI `--cookies` JSON-file path seeds only the isolated local browser; it is not an HTTP adapter or proof of a valid login. Current host option two is a masked own-site-cookie prompt where supported, with a local-helper fallback only when the host supplies no prompt value. Because G4F has no safe assistant selector, cookie entry can open a session for observation but authorization remains `BROWSER_MAPPING_REQUIRED` and never connects or sends chat; browser-mode confirmation and the legacy CLI cookie-file import remain blocked while the map is incomplete.
 
 ## Current browser evidence (2026-12-09)
 

@@ -9,7 +9,7 @@ const duck = {
   error: 'p[role="alert"]',
   modelTrigger: 'button[data-testid="model-picker-button"]', modelOptions: 'button[role="menuitemradio"]', modelIdAttribute: "data-testid"
 }
-test("Duck.ai exposes the reviewed controls/picker and the live assistant/error mapping", () => {
+test("Duck.ai exposes reviewed controls/picker and assistant/error selectors", () => {
   const map = selectorMap(siteById("duckai"))
   expect(map).toEqual(duck)
   expect(map.done).toBeUndefined()
