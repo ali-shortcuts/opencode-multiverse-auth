@@ -4,7 +4,7 @@ The v5 HTTP/protocol adapter has been removed. No direct endpoint, API key, past
 
 ## Current browser evidence (2026-12-09)
 
-The native UI catalogue is readable (118 deduplicated identities in the latest READY review). The source-reviewed default chat map is still not live accepted. In the new runtime flow, New Chat was blocked by pointer interception: an iframe/overlay covered controls that appeared visible/enabled. Zero messages were dispatched in that flow. The plugin must not remove that layer, accept terms or force clicks. Resolve website access manually in normal use. Full replies and same-tab continuation remain unverified.
+The native UI catalogue is readable (118 deduplicated identities in the latest READY review). The current default map covers composer, Send, New Chat, busy and the native model selector, but no safe assistant selector; the offline `requireChatMapping` check therefore fails. The previously proposed assistant selector was removed after live DOM disproved it. In a separate runtime flow, New Chat was blocked by pointer interception: an iframe/overlay covered controls that appeared visible/enabled. Zero messages were dispatched in that flow. The plugin must not remove that layer, accept terms or force clicks. Resolve website access manually in normal use. Full replies and same-tab continuation remain unverified.
 
 **Not a live-verified integration.** Use website Google sign-in manually only where actually offered, or guest access where permitted. Never bypass CAPTCHA, access gates, quota, payment or browser restrictions. Never silently resend an uncertain message or switch models to obtain a reply.
 

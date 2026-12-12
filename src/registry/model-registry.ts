@@ -55,7 +55,7 @@ export class ModelRegistry {
   }
 
   async refreshLane(laneId: string): Promise<ModelInfo[]> {
-    const source = this.sources[laneId];
+    const source = Object.hasOwn(this.sources, laneId) ? this.sources[laneId] : undefined;
     if (!source) return [];
     const inFlight = this.refreshingLanes.get(laneId);
     if (inFlight) return copyModels(await inFlight);
@@ -135,7 +135,14 @@ export class ModelRegistry {
   snapshot(): Record<string, ModelInfo[]> {
     const out: Record<string, ModelInfo[]> = {};
     for (const [laneId, entry] of this.cache) {
-      if (entry.models.length > 0) out[laneId] = copyModels(entry.models);
+      if (entry.models.length > 0) {
+        Object.defineProperty(out, laneId, {
+          configurable: true,
+          enumerable: true,
+          value: copyModels(entry.models),
+          writable: true
+        });
+      }
     }
     return out;
   }

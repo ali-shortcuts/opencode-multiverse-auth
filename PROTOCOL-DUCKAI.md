@@ -1,6 +1,6 @@
 # Duck.ai — browser-only connection
 
-The v5 HTTP/protocol adapter has been removed. No direct endpoint, key, cookie-paste or token-refresh integration is supported. The user may import their own Duck.ai cookie JSON into the isolated local browser through the browser-confirmation helper; this does not create an HTTP adapter or prove login validity.
+The v5 HTTP/protocol adapter has been removed. No direct endpoint, API-key or token-refresh transport is supported. User-owned Duck.ai cookie text is a separate local-browser seeding method, never a website protocol/API integration: the host's masked prompt is used where supported, with a local-helper fallback otherwise. This does not create an HTTP adapter or prove login validity.
 
 ## Observed evidence (2026-12-09)
 
@@ -11,7 +11,7 @@ The v5 HTTP/protocol adapter has been removed. No direct endpoint, key, cookie-p
 
 ## Implementation boundaries
 
-The shared read-only `discoverUIModels` helper can inspect the reviewed picker independently of a complete chat map. It does **not** relax full connection confirmation or `discoverModels`, which still require a reviewed assistant/completion map. The reviewed controls and radio picker are now partial production defaults, shared by `scripts/review-duckai-ui.mjs`. The assistant selector is now mapped from live DOM evidence (see "Live assistant evidence (2026-12-10)" below); `done` is intentionally absent (completion is Stop detach plus 300 ms text stability) and `error` is role-based `p[role="alert"]`. This is still not full live acceptance: `liveChatVerified` remains false.
+The shared read-only `discoverUIModels` helper can inspect the reviewed picker independently of a complete chat map. It does **not** relax full connection confirmation or `discoverModels`, which still require a reviewed assistant/completion map. The current production map combines reviewed controls and radio picker with the assistant selector derived from live DOM evidence (see "Live assistant evidence (2026-12-10)" below) and the role-based `p[role="alert"]` error selector. `done` is intentionally absent: completion is Stop detachment plus 300 ms text stability. This passes the offline mapping gate but is still not full live acceptance; `liveChatVerified` remains false and the selector's older-turn behavior is unverified.
 
 Custom radio selection now dismisses an already checked model without reactivating it. On continuation, `preserveCurrent` refuses a changed or unprovable selection rather than silently switching the website model. Tests cover two turns in the same synthetic tab, sending only the new turn, zero model clicks, and rejection of external model drift before another dispatch.
 
@@ -20,7 +20,7 @@ Custom radio selection now dismisses an already checked model without reactivati
 ## Two auth sections (2026-12-10)
 
 - **Google — not offered, fails closed.** Duck.ai has no Continue with Google button. `authorize("google")` throws `BROWSER_GOOGLE_NOT_AVAILABLE` before any profile or browser launch, with a per-site message naming guest access and cookie paste as the real methods. It never falls back to guest or cookies, never clicks Google, and never captures Google cookies.
-- **Cookie paste — explicit, site-only, map gate now passes.** The host offers `authorize("cookie-paste")`: the owner pastes their own `duck.ai` JSON export into an empty local field (max 64 KiB, max 100 cookies, no Google cookies — `COOKIE_IMPORT_GOOGLE_NOT_ALLOWED` — no expired/duplicate/partitioned cookies, fresh profile, one mutation only). The chat map now has its assistant selector, so `requireChatMapping` passes and import/confirmation are no longer refused with `BROWSER_MAPPING_REQUIRED`; validation itself is unchanged. Imported-cookie acceptance is still unverified live. No automatic cookie capture from any browser is built.
+- **Cookie paste — explicit, site-only, map gate now passes.** The host offers `authorize("cookie-paste")`: provide your own `duck.ai` cookie through the masked host prompt where supported, or the empty local-helper fallback if the host supplies no prompt value (max 64 KiB, max 100 cookies, no Google cookies — `COOKIE_IMPORT_GOOGLE_NOT_ALLOWED` — no expired/duplicate/partitioned cookies, fresh profile, one mutation only). The reviewed chat map now passes `requireChatMapping`, so import/confirmation are not refused with `BROWSER_MAPPING_REQUIRED`; validation itself is unchanged. Imported-cookie acceptance is still unverified live. No automatic cookie capture from any browser is built.
 
 ## Verified user-message locator (2026-12-10)
 

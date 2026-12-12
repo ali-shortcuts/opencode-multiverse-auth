@@ -53,11 +53,11 @@ test("partial maps remain setup-only and are not counted as completed maps", () 
   expect(() => requireChatMapping(siteById("t3-chat").selectors)).toThrow("BROWSER_MAPPING_REQUIRED: configure assistant; see docs/BROWSER-MAPPING.md")
 })
 
-test("partial Duck.ai defaults permit a future reviewed answer map but reject invalid/mixed picker overrides", () => {
-  // Fixture-only selectors, not proposed live selectors.
-  const complete = selectorMap(siteById("duckai"), { assistant: ".fixture-final-answer" })
-  expect(() => requireChatMapping(complete)).not.toThrow()
-  expect(complete.modelTrigger).toBe(duck.modelTrigger)
+test("Duck.ai defaults permit reviewed selector overrides but reject invalid/mixed picker overrides", () => {
+  // Fixture-only overrides, not proposed live selectors.
+  const overridden = selectorMap(siteById("duckai"), { assistant: ".fixture-final-answer" })
+  expect(() => requireChatMapping(overridden)).not.toThrow()
+  expect(overridden.modelTrigger).toBe(duck.modelTrigger)
   for (const fields of [{ modelSelect: "#fixture", modelTrigger: "#fixture-trigger" }, { modelIdAttribute: "onclick" }, { assistant: "" }]) {
     expect(() => selectorMap(siteById("duckai"), fields)).toThrow()
   }

@@ -92,4 +92,23 @@ describe("TypeScript registry contract", () => {
     expect(await registry.refreshLane("unknown")).toEqual([])
     expect(registry.snapshot()).toEqual({ healthy: [{ id: "healthy-model", laneId: "healthy" }] })
   })
+
+  test("prototype-named lanes remain data and unknown inherited names are not sources", async () => {
+    const sources = {}
+    Object.defineProperty(sources, "__proto__", {
+      configurable: true,
+      enumerable: true,
+      value: async () => [{ id: "special-model", laneId: "__proto__" }],
+      writable: true
+    })
+    const registry = new ModelRegistry({ sources })
+    expect(registry.laneIds()).toEqual(["__proto__"])
+    expect(await registry.refreshLane("toString")).toEqual([])
+    expect(registry.lastError("toString")).toBeUndefined()
+    await registry.refreshAll()
+    const snapshot = registry.snapshot()
+    expect(Object.getPrototypeOf(snapshot)).toBe(Object.prototype)
+    expect(Object.hasOwn(snapshot, "__proto__")).toBe(true)
+    expect(snapshot.__proto__).toEqual([{ id: "special-model", laneId: "__proto__" }])
+  })
 })

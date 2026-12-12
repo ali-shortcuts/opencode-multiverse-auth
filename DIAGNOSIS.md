@@ -14,7 +14,7 @@ Run:
 node bin/opencode-multiverse-auth.mjs doctor --json
 ```
 
-Doctor is offline and does not read a profile or test an upstream API. Exit 1 is expected while mappings are incomplete. G4F and Gemma have complete-shaped maps; five default chat maps remain incomplete (Duck.ai and AskAI retain partial controls). All seven liveChatVerified flags remain false. Gemma has recorded guest two-turn/cache evidence including an alternate enabled UI model, not full account/cookie/installed-host acceptance. A present map is not a live access test. See the [current per-site audit](docs/SEVEN-SITE-COMPLETION-AUDIT.md).
+Doctor is offline and does not read a profile or test an upstream API. Exit 1 is expected while mappings are incomplete. Duck.ai and Gemma currently pass the structural `requireChatMapping` check; five default maps remain incomplete (G4F, AskAI, T3, Infinall and Arena). Duck.ai's assistant/error selectors are based on narrow DOM evidence, not full runtime acceptance. All seven `liveChatVerified` flags remain false. Gemma has recorded guest two-turn/cache evidence including an alternate enabled UI model, not full account/cookie/installed-host acceptance. A present map is not a live access test. See the [current per-site audit](docs/SEVEN-SITE-COMPLETION-AUDIT.md).
 
 | Diagnostic | Meaning / next step |
 |---|---|
@@ -24,7 +24,7 @@ Doctor is offline and does not read a profile or test an upstream API. Exit 1 is
 | `BROWSER_SITE_UNAVAILABLE` | The document returned another HTTP error, such as 404/5xx. This is not proof of a bad plugin installation. |
 | `BROWSER_NAVIGATION_FAILED` / `BROWSER_NAVIGATION_TIMEOUT` | Browser navigation failed, timed out or produced no usable document response. No raw browser error, private URL or response body is exposed. |
 | `BROWSER_LAUNCH_FAILED` | Install desktop Chrome/Edge, use a graphical local session, check channel/executable path, close conflicting profile users. |
-| `BROWSER_LOGIN_REQUIRED` | Finish the website's Google sign-in where offered, or guest consent where supported. Never paste a cookie into the host. |
+| `BROWSER_LOGIN_REQUIRED` | Use the site's manual Google sign-in where offered or guest consent where supported; alternatively select the explicit **Paste own site cookies** host method and supply only your own selected-site cookie. Never paste cookie values into chat or unrelated host/config fields. |
 | `BROWSER_LAYOUT_CHANGED` | A mapped control is absent or ambiguous. Review selectors in the current UI. |
 | `BROWSER_CHAT_NOT_EMPTY` | New Chat did not clear old answers. Stop rather than mixing history. |
 | `BROWSER_CATALOGUE_UNAVAILABLE` / `AMBIGUOUS` | No reviewed picker, no usable enabled-only list, or ambiguous UI identities. No synthetic current-model placeholder is advertised. Review the map. |
@@ -39,7 +39,7 @@ Doctor is offline and does not read a profile or test an upstream API. Exit 1 is
 | `BROWSER_UNSUPPORTED_PARAMETER` / `TEXT_ONLY` | Omit API-only parameters, tools and attachments. The bridge is text-only. |
 | `BROWSER_ONLY_POLICY` | Unsupported transport/configuration/request option. Only fixed-site browser UI is allowed. |
 
-Google may refuse an automation-controlled browser. The plugin does not bypass that refusal. Duck.ai must not be forced into invented Google OAuth. The local confirmation page is not Google's callback and contains no credential form.
+Google may refuse an automation-controlled browser. The plugin does not bypass that refusal. Duck.ai must not be forced into invented Google OAuth. The browser-mode confirmation page is not Google's callback and contains no credential form; the separate cookie-entry method accepts only the owner's selected-site cookie through the masked prompt or local-helper fallback.
 
 See [mapping guide](docs/BROWSER-MAPPING.md), [test evidence](docs/TESTING.md), [README](README.md) and [security model](SECURITY.md). The recorded direct sandbox browser navigation to all seven sites failed with `net::ERR_CONNECTION_CLOSED`; local synthetic Chromium tests passed. These are different kinds of evidence.
 
